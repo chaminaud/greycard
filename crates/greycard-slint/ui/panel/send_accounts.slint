@@ -1,0 +1,311 @@
+// The accounts Send to sends to, over the export sheet from its Config
+// button: the list at the left, with + and - under it, and the account
+// chosen at the right: its service, its name, what its plugin asks to
+// be set up (a server, a key), and Connect, which checks them and
+// lists the albums. Each field is kept as it is typed.
+
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { PanelButton, ScrollPane } from "../controls.slint";
+import { SendField } from "../structs.slint";
+
+export component SendAccountsSheet inherits Rectangle {
+    in-out property <bool> open;
+    /// The accounts by name, and the one shown at the right.
+    in property <[string]> accounts;
+    in-out property <int> index;
+    callback selected(int);
+    /// The account shown: its service's name, its own name, and its
+    /// fields.
+    in property <string> service;
+    in-out property <string> name;
+    callback renamed(string);
+    in property <[SendField]> fields;
+    callback field-edited(int, string);
+    /// Whether the account lists albums, which Connect fetches; one
+    /// that does not (a command) is only checked.
+    in property <bool> lists: true;
+    /// Said under the fields, when the plugin has more to say.
+    in property <string> hint;
+    /// The services + adds an account of: with one, + adds it at once;
+    /// with more, + asks which.
+    in property <[string]> plugin-names;
+    callback add(int);
+    /// - takes out the account shown, once asked.
+    callback remove();
+    callback connect();
+    in property <bool> connecting;
+    in property <string> line;
+    in property <bool> line-warn;
+    /// The window gone: the sheet under it takes the keys again.
+    callback closed();
+    property <bool> confirm-remove: false;
+    property <bool> choosing: false;
+    property <length> row-height: Theme.control-height - 4px;
+    property <length> list-width: 180px;
+    property <length> label-column: clamp(max(max(widest-service.preferred-width, widest-name.preferred-width),
+        max(widest-server.preferred-width, max(widest-key.preferred-width, widest-command.preferred-width))) + Theme.space-2, 68px, 150px);
+    property <bool> has-account: root.index >= 0 && root.index < root.accounts.length;
+
+    function close() {
+        root.open = false;
+        root.closed();
+    }
+
+    background: #00000060;
+    TouchArea { clicked => { root.close(); } }
+    card := Rectangle {
+        width: 640px;
+        height: min(body.preferred-height + 2px, root.height - 2 * Theme.space-5);
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000099;
+        clip: true;
+        TouchArea { }
+        keys := FocusScope {
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    if (root.choosing) {
+                        root.choosing = false;
+                    } else if (root.confirm-remove) {
+                        root.confirm-remove = false;
+                    } else {
+                        root.close();
+                    }
+                    return accept;
+                }
+                return reject;
+            }
+            body := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-4;
+                VerticalLayout {
+                    spacing: Theme.space-1;
+                    Text {
+                        // The accounts window's title
+                        text: @tr("Publish to: accounts");
+                        font-size: Theme.font-lg;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: @tr("The services an export can be sent to. Keys are kept apart from the settings and the presets.");
+                        wrap: word-wrap;
+                        font-size: Theme.font-sm;
+                        color: Theme.text-secondary;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-4;
+                    // The accounts, + and - under them.
+                    VerticalLayout {
+                        width: root.list-width;
+                        spacing: Theme.space-2;
+                        Rectangle {
+                            min-height: 6 * root.row-height + 4px;
+                            vertical-stretch: 1;
+                            border-radius: Theme.radius-md;
+                            background: Theme.base;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            if root.accounts.length == 0: Text {
+                                // The accounts window, before any account is added
+                                text: @tr("No account yet: + adds one.");
+                                width: parent.width - 2 * Theme.space-3;
+                                x: Theme.space-3;
+                                y: Theme.space-3;
+                                wrap: word-wrap;
+                                font-size: Theme.font-sm;
+                                color: Theme.text-muted;
+                            }
+                            ScrollPane {
+                                VerticalLayout {
+                                    padding: 2px;
+                                    spacing: 2px;
+                                    alignment: start;
+                                    for account[i] in root.accounts: Rectangle {
+                                        property <bool> on: i == root.index;
+                                        height: root.row-height;
+                                        border-radius: Theme.radius-sm;
+                                        background: on ? Theme.accent-muted : (row-touch.has-hover ? Theme.hover : transparent);
+                                        accessible-role: list-item;
+                                        accessible-label: account;
+                                        accessible-item-selected: on;
+                                        accessible-action-default => { root.confirm-remove = false; root.selected(i); }
+                                        Text {
+                                            x: Theme.space-2;
+                                            width: parent.width - 2 * Theme.space-2;
+                                            text: account;
+                                            color: on ? Theme.text-strong : Theme.text;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        row-touch := TouchArea {
+                                            clicked => { root.confirm-remove = false; root.selected(i); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-1;
+                            alignment: start;
+                            add-button := PanelButton {
+                                width: Theme.control-height;
+                                icon: @image-url("../icons/plus.svg");
+                                // The accounts window: add an account
+                                words: @tr("Add an account");
+                                enabled: root.plugin-names.length > 0;
+                                clicked => {
+                                    root.confirm-remove = false;
+                                    if (root.plugin-names.length == 1) {
+                                        root.add(0);
+                                    } else {
+                                        root.choosing = !root.choosing;
+                                    }
+                                }
+                            }
+                            remove-button := PanelButton {
+                                width: Theme.control-height;
+                                icon: @image-url("../icons/minus.svg");
+                                // The accounts window: remove the account shown
+                                words: @tr("Remove the account");
+                                enabled: root.has-account;
+                                clicked => { root.choosing = false; root.confirm-remove = true; }
+                            }
+                        }
+                        // + with more than one service: which one.
+                        if root.choosing: VerticalLayout {
+                            spacing: 2px;
+                            for plugin[i] in root.plugin-names: PanelButton {
+                                text: plugin;
+                                clicked => { root.choosing = false; root.add(i); }
+                            }
+                        }
+                    }
+                    // The account shown.
+                    if !root.has-account: Rectangle { horizontal-stretch: 1; }
+                    if root.has-account: VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: Theme.space-2;
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Text { text: @tr("Service"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                            Text {
+                                text: root.service;
+                                height: Theme.control-height;
+                                horizontal-stretch: 1;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                vertical-alignment: center;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            account-name-words := Text { accessible-role: none; text: @tr("Name"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                            LineEdit {
+                                accessible-label: account-name-words.text;
+                                horizontal-stretch: 1;
+                                text <=> root.name;
+                                // The accounts window: an account's name, as Send to lists it
+                                placeholder-text: @tr("Home");
+                                edited(t) => { root.renamed(t); }
+                            }
+                        }
+                        for field[i] in root.fields: HorizontalLayout {
+                            spacing: Theme.space-2;
+                            field-words := Text { accessible-role: none; text: field.label; width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                            LineEdit {
+                                accessible-label: field-words.text;
+                                horizontal-stretch: 1;
+                                text: field.value;
+                                input-type: field.secret ? InputType.password : InputType.text;
+                                placeholder-text: field.placeholder;
+                                edited(t) => { root.field-edited(i, t); }
+                                accepted(t) => { root.connect(); }
+                            }
+                        }
+                        if root.hint != "": HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Rectangle { width: root.label-column; }
+                            Text {
+                                text: root.hint;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Rectangle { width: root.label-column; }
+                            Text {
+                                text: root.connecting ? @tr("Connecting...") : (root.line != "" ? root.line : " ");
+                                color: root.line-warn ? Theme.warn-yellow : Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+                            connect-button := PanelButton {
+                                // Send to: check the server and the key, and fetch the albums;
+                                // for a command, check that its program is found
+                                text: root.lists ? @tr("Connect") : @tr("Check");
+                                enabled: !root.connecting;
+                                clicked => { root.connect(); keys.focus(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.border; }
+                if !root.confirm-remove: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Rectangle { horizontal-stretch: 1; }
+                    close-button := PanelButton {
+                        text: @tr("Close");
+                        primary: true;
+                        clicked => { root.close(); }
+                    }
+                }
+                if root.confirm-remove: HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Text {
+                        // The accounts window: {} is the account's name
+                        text: @tr("Remove {}? A preset that sends to it will send nowhere.", root.name);
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                    PanelButton {
+                        text: @tr("Cancel");
+                        clicked => { root.confirm-remove = false; keys.focus(); }
+                    }
+                    PanelButton {
+                        text: @tr("Remove");
+                        primary: true;
+                        clicked => { root.confirm-remove = false; root.remove(); keys.focus(); }
+                    }
+                }
+            }
+        }
+    }
+    // Laid out and never drawn, for the label column's width.
+    Rectangle {
+        width: 0px;
+        height: 0px;
+        widest-service := Text { text: @tr("Service"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-name := Text { text: @tr("Name"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-server := Text { text: @tr("Server"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-key := Text { text: @tr("API key"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-command := Text { text: @tr("Command"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+    }
+}

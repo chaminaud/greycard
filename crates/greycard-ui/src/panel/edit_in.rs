@@ -942,6 +942,7 @@ fn start(
             settings,
             preset: None,
             stems: vec![stem_of(&source)],
+            send: None,
         },
         OnExists::Increment,
     );

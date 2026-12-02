@@ -21,6 +21,7 @@ members = [
     "crates/greycard-film",
     "crates/ort-dylib",
     "crates/greycard-version",
+    "crates/greycard-publish",
 ]
 # Slint's femtovg renderer with issue 271's text fix (vendor/README.md):
 # a copy, not a member, patched in below.
