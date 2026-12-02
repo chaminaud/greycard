@@ -187,6 +187,10 @@ pub(crate) fn read_sheet(app: &App) -> Sheet {
         border: app.get_export_border(),
         border_width: app.get_export_border_width(),
         border_color: app.get_export_border_color().into(),
+        send: app.get_export_send().into(),
+        send_keep: app.get_export_send_keep(),
+        send_album: app.get_export_send_album().into(),
+        send_album_name: app.get_export_send_album_name().into(),
     }
 }
 
@@ -215,6 +219,11 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     app.set_export_border(s.border);
     app.set_export_border_width(s.border_width);
     app.set_export_border_color(s.border_color.as_str().into());
+    app.set_export_send(s.send.as_str().into());
+    app.set_export_send_keep(s.send_keep);
+    app.set_export_send_album(s.send_album.as_str().into());
+    app.set_export_send_album_name(s.send_album_name.as_str().into());
+    crate::panel::send::show(app);
 }
 
 /// The picker's word for no preset. A preset cannot take it as a
@@ -1606,6 +1615,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         let line = exported_line(&path, seconds, note.as_deref(), &left_out);
                         state.borrow_mut().work.export_one_line = Some((set.clone(), line));
                     }
+                    crate::panel::send::written(&set, &path);
                     crate::panel::history::record_export(
                         &mut state.borrow_mut(),
                         app,
@@ -1672,6 +1682,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // The queue's entry: what is left of it kept, and the next
             // begun unless the set was stopped.
             crate::panel::export_queue::set_done(&mut st, app, &set, &tally, &line);
+            drop(st);
+            // Send to: what the set wrote sent on.
+            crate::panel::send::set_done(app, &set, &tally);
         }
     }
 }
@@ -2040,6 +2053,7 @@ pub(crate) fn start_set(
         settings,
         preset,
         stems,
+        send,
     } = set;
     // The settings' author and copyright as they stand now, whichever
     // sheet, preset, or queue entry the set was asked from.
@@ -2097,6 +2111,14 @@ pub(crate) fn start_set(
     app.set_export_running(true);
     app.set_export_stopping(false);
     st.work.exporting = Some(set.clone());
+    match send {
+        // A batch run quits once the files are written: no send.
+        Some(send) if st.window.batch => {
+            tracing::warn!("a batch run sends nothing to {}", send.plugin.name());
+        }
+        Some(send) => crate::panel::send::begin(&set, send),
+        None => {}
+    }
     WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.send(Job::ExportSet {
@@ -2118,6 +2140,8 @@ pub(crate) struct Pending {
     pub(crate) settings: export::Settings,
     pub(crate) preset: Option<String>,
     pub(crate) stems: Vec<String>,
+    /// Where the files go once written (Send to), none for nowhere.
+    pub(crate) send: Option<crate::panel::send::SendTo>,
 }
 
 /// `start_set`, unless the policy is Overwrite and some of the files
@@ -2500,6 +2524,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             app.set_export_output_sharpened(any_output_sharpens(&st, &app));
+            drop(st);
+            crate::panel::send::connect_once(&app);
         });
     }
     {
@@ -2784,7 +2810,41 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
         app.set_export_open(true);
         return;
     }
+    // Send to that cannot send: said before anything is written.
+    if let Some(why) = crate::panel::send::problem(&sheet) {
+        app.set_status(tr!("not exported: {why}", why = why).into());
+        app.set_export_open(true);
+        return;
+    }
+    let mut send = crate::panel::send::send_of(&sheet);
     let on_exists = sheet.on_exists();
+    // Sent and not kept: into a scratch folder of the set's own, with
+    // no subfolder and no look at the Folder row, removed once sent.
+    if let Some(to) = send.as_mut().filter(|_| !sheet.to_folder()) {
+        let folder = match crate::panel::send::scratch_folder() {
+            Ok(folder) => folder,
+            Err(e) => {
+                tracing::warn!("send to: no scratch folder: {e}");
+                app.set_status(tr!("not exported: {why}", why = e).into());
+                return;
+            }
+        };
+        to.scratch = Some(folder.clone());
+        remember_exported(&state.borrow());
+        let mut st = state.borrow_mut();
+        let stems = set_stems(&st, &frames, &sheet.name);
+        let set = Pending {
+            frames,
+            folder: Some(folder),
+            sub: None,
+            settings,
+            preset,
+            stems,
+            send,
+        };
+        start_or_ask(&mut st, app, set, on_exists);
+        return;
+    }
     let sub = match sheet.subfolder() {
         Err(e) => {
             app.set_status(tr!("not exported: {why}", why = e).into());
@@ -2807,6 +2867,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             settings,
             preset,
             stems,
+            send,
         };
         start_or_ask(&mut st, app, set, on_exists);
         return;
@@ -2837,6 +2898,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             settings,
             preset,
             stems,
+            send,
         };
         start_or_ask(&mut st, app, set, on_exists);
     };

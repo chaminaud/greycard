@@ -187,7 +187,8 @@ Built, as of 0.13.0:
   with a way back, delete to the trash.
 - **Export.** Embedded profiles and EXIF, Adobe RGB beside sRGB,
   Display P3, Rec.2020, and a grey space, presets, watermark, border,
-  a queue that survives a restart, a headless `--export`.
+  a queue that survives a restart, a headless `--export`, and a set
+  sent on to an Immich album or to a command run on each file.
 - **Merge.** A bracket to HDR, on a tripod or by hand, frames shot
   turning to a panorama, and a focus stack, each to a linear DNG that edits as a
   raw, with the frames denoised first if asked.

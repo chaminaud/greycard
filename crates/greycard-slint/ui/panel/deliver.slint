@@ -6,7 +6,7 @@
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { EditSlider, Steps, Toggle, PanelButton, Segmented, ScrollPane, SliderKeys } from "../controls.slint";
-import { QueueRow } from "../structs.slint";
+import { QueueRow, SendField } from "../structs.slint";
 
 // Nine places for a watermark, three by three, one chosen.
 component PositionGrid inherits Rectangle {
@@ -175,6 +175,34 @@ export component ExportSheet inherits Rectangle {
     in-out property <bool> export-border;
     in-out property <float> export-border-width;
     in-out property <string> export-border-color;
+    /// Send to: the account the files go to once written, by its id
+    /// (empty for none); whether they are also kept in the folder; the
+    /// album, by its id, "+new" for one made by name, or empty for
+    /// none; and the album's name.
+    in-out property <string> export-send;
+    in-out property <bool> export-send-keep;
+    in-out property <string> export-send-album;
+    in-out property <string> export-send-album-name;
+    /// The accounts' words, None first, and the one chosen.
+    in property <[string]> send-account-labels;
+    in-out property <int> send-account-index;
+    callback send-account-chosen(int);
+    /// Config: the accounts window, over the sheet.
+    callback send-config();
+    /// The line under the album: what the last Connect came to, in the
+    /// warning's color for a failure.
+    in property <bool> send-connecting;
+    in property <string> send-line;
+    in property <bool> send-line-warn;
+    /// The albums: No album, New album, then the server's.
+    in property <[string]> send-album-labels;
+    in-out property <int> send-album-index;
+    callback send-album-chosen(int);
+    /// Whether the account sends into albums: a command does not.
+    in property <bool> send-albums: true;
+    /// The files go to the folder: always, unless they are sent and
+    /// not to be kept.
+    property <bool> to-folder: root.export-send == "" || root.export-send-keep;
     /// The border's band in pixels on the export, as the export works
     /// it out: a share of the long edge, at least one.
     pure function border-band() -> int {
@@ -210,7 +238,7 @@ export component ExportSheet inherits Rectangle {
     in property <int> key-passed;
     changed key-passed => { keys.key-pressed(SliderKeys.passed-key); }
     property <string> new-name;
-    property <length> sheet-width: 420px + root.label-column - 68px;
+    property <length> sheet-width: 600px + root.label-column - 68px;
 
     background: #000000a0;
     TouchArea { clicked => { root.export-open = false; } }
@@ -682,6 +710,66 @@ export component ExportSheet inherits Rectangle {
                             font-size: Theme.font-sm;
                             wrap: word-wrap;
                         }
+                        // Border and Publish to apart: what the file
+                        // is, then where it goes.
+                        Rectangle { height: 1px; background: Theme.border; }
+                        // Send to: once the files are written, an
+                        // account sends them on, to a service and into
+                        // an album; Config sets the accounts up.
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            send-words := Text { accessible-role: none; text: @tr("Publish to"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                            send-accounts := ComboBox {
+                                accessible-label: send-words.text;
+                                horizontal-stretch: 1;
+                                model: root.send-account-labels;
+                                current-index <=> root.send-account-index;
+                                selected(v) => { root.send-account-chosen(self.current-index); }
+                            }
+                            send-config-button := PanelButton {
+                                // Send to: the button that opens the accounts window
+                                text: @tr("Config...");
+                                icon: @image-url("../icons/settings.svg");
+                                clicked => { root.send-config(); }
+                            }
+                        }
+                        if root.export-send != "": VerticalLayout {
+                            spacing: Theme.space-2;
+                            if root.send-albums: HorizontalLayout {
+                                spacing: Theme.space-2;
+                                album-words := Text { accessible-role: none; text: @tr("Album"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                ComboBox {
+                                    accessible-label: album-words.text;
+                                    horizontal-stretch: 1;
+                                    model: root.send-album-labels;
+                                    current-index <=> root.send-album-index;
+                                    selected(v) => { root.send-album-chosen(self.current-index); }
+                                }
+                            }
+                            if root.send-albums && root.export-send-album == "+new": HorizontalLayout {
+                                spacing: Theme.space-2;
+                                album-name-words := Text { accessible-role: none; text: @tr("Name"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                LineEdit {
+                                    accessible-label: album-name-words.text;
+                                    horizontal-stretch: 1;
+                                    text <=> root.export-send-album-name;
+                                    // Send to: the new album's name, which the user replaces
+                                    placeholder-text: @tr("New album's name");
+                                }
+                            }
+                            if root.send-connecting || root.send-line != "": HorizontalLayout {
+                                spacing: Theme.space-2;
+                                Rectangle { width: root.label-column; }
+                                Text {
+                                    text: root.send-connecting ? @tr("Connecting...") : root.send-line;
+                                    color: root.send-line-warn ? Theme.warn-yellow : Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
@@ -692,12 +780,25 @@ export component ExportSheet inherits Rectangle {
                     // Where Export writes, in the footer rather than among
                     // the choices: it is what the button below acts on, so
                     // it stays in view with it however short the window.
+                    // Sent somewhere, the files may also be kept in
+                    // the folder, or only sent.
+                    if root.export-send != "": HorizontalLayout {
+                        spacing: Theme.space-2;
+                        Rectangle { width: root.label-column; }
+                        keep-toggle := Toggle {
+                            // Send to: keep the files sent in the export folder too
+                            label: @tr("Also write the files to the folder");
+                            checked <=> root.export-send-keep;
+                            horizontal-stretch: 1;
+                        }
+                    }
                     HorizontalLayout {
                         spacing: Theme.space-2;
-                        Text { text: @tr("Folder"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                        Text { text: @tr("Folder"); width: root.label-column; overflow: elide; color: root.to-folder ? Theme.text : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; }
                         folder-line-text := Text {
-                            text: root.folder-line;
-                            color: Theme.text-secondary;
+                            // Send to: in the Folder row when the files are only sent
+                            text: root.to-folder ? root.folder-line : @tr("None: the files are only sent");
+                            color: root.to-folder ? Theme.text-secondary : Theme.text-muted;
                             font-size: Theme.font-sm;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -705,6 +806,7 @@ export component ExportSheet inherits Rectangle {
                         }
                         folder-choose-button := PanelButton {
                             text: @tr("Choose...");
+                            enabled: root.to-folder;
                             clicked => { root.export-folder-choose(); keys.focus(); }
                         }
                     }
@@ -863,7 +965,7 @@ export component ExportSheet inherits Rectangle {
         max(max(max(widest-preset.preferred-width, widest-name.preferred-width), max(widest-format.preferred-width, widest-long-edge.preferred-width)),
             max(max(widest-pixels.preferred-width, widest-sharpen.preferred-width), max(widest-color.preferred-width, widest-metadata.preferred-width))),
         max(max(max(widest-subfolder.preferred-width, widest-if-it-exists.preferred-width), max(widest-watermark.preferred-width, widest-text.preferred-width)),
-            max(max(widest-image.preferred-width, widest-border.preferred-width), widest-folder.preferred-width)),
+            max(max(widest-image.preferred-width, widest-border.preferred-width), max(widest-folder.preferred-width, max(widest-send.preferred-width, widest-album.preferred-width)))),
         max(widest-quality.preferred-width, widest-width.preferred-width) + Theme.space-2), 68px, 150px);
     // The watermark's sliders, beside its grid, by their own labels.
     property <length> mark-column: clamp(max(max(widest-size.preferred-width, widest-margin.preferred-width), widest-opacity.preferred-width) + Theme.space-2, 68px, 150px);
@@ -891,6 +993,8 @@ export component ExportSheet inherits Rectangle {
         widest-border := Text { text: @tr("Border"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-width := Text { text: @tr("Width"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-folder := Text { text: @tr("Folder"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-send := Text { text: @tr("Publish to"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-album := Text { text: @tr("Album"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-size := Text { text: @tr("Size"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-margin := Text { text: @tr("Margin"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-opacity := Text { text: @tr("Opacity"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }

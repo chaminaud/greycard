@@ -1161,6 +1161,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
+    panel::send::install(app);
     panel::export_queue::install(app, &state, &worker);
     panel::queue_view::install(app, &state, &worker);
     panel::edit::install(app, &state, &worker);

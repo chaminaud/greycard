@@ -20,6 +20,7 @@ members = [
     "crates/greycard-match",
     "crates/ort-dylib",
     "crates/greycard-version",
+    "crates/greycard-publish",
 ]
 
 [workspace.package]

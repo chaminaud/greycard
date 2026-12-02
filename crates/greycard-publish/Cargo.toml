@@ -1,0 +1,24 @@
+[package]
+name = "greycard-publish"
+version.workspace = true
+description = "Where an export goes after it is written: the plugins that send exported files to a service, Immich first"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+# The scratch folder's removal the tests share, and nothing else.
+greycard-core = { path = "../greycard-core", features = ["testing"] }

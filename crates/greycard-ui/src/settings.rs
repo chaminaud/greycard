@@ -1384,6 +1384,10 @@ mod tests {
             border: true,
             border_width: 2.5,
             border_color: "Match".into(),
+            send: "immich".into(),
+            send_keep: false,
+            send_album: "+new".into(),
+            send_album_name: "Trip".into(),
         };
         let mine = Settings {
             shared: Shared {

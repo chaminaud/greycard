@@ -86,7 +86,32 @@ pub struct Sheet {
     /// One of `border::Color::name`.
     #[serde(rename = "export_border_color")]
     pub border_color: String,
+    /// The account the files are sent to once written, by its id
+    /// (`greycard_publish::store::Account::id`); empty for none. The
+    /// account's setup, its key among it, is never here: a preset and a
+    /// queued set name where they go, and the accounts' own file says
+    /// how.
+    #[serde(rename = "export_send")]
+    pub send: String,
+    /// With an account to send to, whether the files are also kept in
+    /// the folder the sheet names. Off, they are written to a scratch
+    /// folder, sent, and removed. Without an account it is not read:
+    /// the files always go to the folder.
+    #[serde(rename = "export_send_keep")]
+    pub send_keep: bool,
+    /// The album they go into: its id on the service, [`NEW_ALBUM`] for
+    /// one made by `send_album_name`, or empty for none.
+    #[serde(rename = "export_send_album")]
+    pub send_album: String,
+    /// The album's name: the chosen one's, shown before the list is
+    /// fetched, or the new one's.
+    #[serde(rename = "export_send_album_name")]
+    pub send_album_name: String,
 }
+
+/// `Sheet::send_album` for an album made by its name, found by it when
+/// one of that name is there. No service's id reads so.
+pub const NEW_ALBUM: &str = "+new";
 
 impl Default for Sheet {
     fn default() -> Self {
@@ -113,6 +138,10 @@ impl Default for Sheet {
             border: false,
             border_width: 5.0,
             border_color: BorderColor::default().name().into(),
+            send: String::new(),
+            send_keep: true,
+            send_album: String::new(),
+            send_album_name: String::new(),
         }
     }
 }
@@ -131,6 +160,12 @@ fn sentence(reason: &str) -> String {
 }
 
 impl Sheet {
+    /// Whether the files go to the folder the sheet names: always,
+    /// unless they are sent and not to be kept.
+    pub fn to_folder(&self) -> bool {
+        self.send.is_empty() || self.send_keep
+    }
+
     /// The export these choices ask for. A name from another version
     /// is the default's. A text or image mark with nothing to draw is
     /// still asked for, so the export refuses it rather than write the

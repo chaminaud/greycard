@@ -36,12 +36,13 @@ const EDGES: &[(&str, &[&str])] = &[
     ),
     ("greycard-slint", &[]),
     ("greycard-version", &[]),
+    ("greycard-publish", &[]),
     ("greycard-i18n-probe", &[]),
     (
         "greycard-ui",
         &[
             "core", "edit", "edit-io", "lens", "gpu", "render", "ai", "library", "match", "engine",
-            "viewport", "slint", "version",
+            "viewport", "slint", "version", "publish",
         ],
     ),
     (
@@ -58,7 +59,7 @@ const EDGES: &[(&str, &[&str])] = &[
 /// The looser set: a dev-dependency may name any crate the crate's
 /// normal dependencies name (most do, to switch on a `testing`
 /// feature), and these besides, which only its tests use.
-const DEV_ONLY: &[(&str, &str)] = &[("ort-dylib", "core")];
+const DEV_ONLY: &[(&str, &str)] = &[("ort-dylib", "core"), ("greycard-publish", "core")];
 
 /// The window's sites that name core's develop outside a test, each to
 /// move behind the engine or the edit; the list only shrinks. A file

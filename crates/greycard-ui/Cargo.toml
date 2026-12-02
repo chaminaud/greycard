@@ -45,6 +45,9 @@ greycard-engine = { path = "../greycard-engine" }
 # The viewport's renderer and its shader, the scopes' binning, and
 # the monitor's display table.
 greycard-viewport = { path = "../greycard-viewport" }
+# Send to on the export sheet: the plugins that send an export on to
+# a service, Immich first.
+greycard-publish = { path = "../greycard-publish" }
 # winit's window behind Slint's, for the monitor the window opens on.
 slint.workspace = true
 bytemuck.workspace = true

@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
-import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, QueueRow, Panes, TabPanes } from "structs.slint";
+import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, QueueRow, SendField, Panes, TabPanes } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
@@ -46,6 +46,7 @@ import { LightroomSheet } from "panel/lightroom-sheet.slint";
 import { RawTherapeeSheet } from "panel/rawtherapee-sheet.slint";
 import { SyncSheet } from "panel/sync-sheet.slint";
 import { ExportSheet } from "panel/deliver.slint";
+import { SendAccountsSheet } from "panel/send_accounts.slint";
 import { ImportSheet } from "panel/import-sheet.slint";
 import { SettingsSheet } from "panel/settings-sheet.slint";
 export { LanguageWords } from "panel/settings-sheet.slint";
@@ -2764,6 +2765,48 @@ export component App inherits Window {
     in-out property <bool> export-border: false;
     in-out property <float> export-border-width: 5;
     in-out property <string> export-border-color: "White";
+    /// Send to: the account the files go to once written, by id (empty
+    /// for none), whether they are also kept in the folder, the album
+    /// by id ("+new" for one made by name, empty for none), and the
+    /// album's name; the sheet's rows for them (see `ExportSheet`).
+    in-out property <string> export-send: "";
+    in-out property <bool> export-send-keep: true;
+    in-out property <string> export-send-album: "";
+    in-out property <string> export-send-album-name: "";
+    /// The accounts' words, None first, and the one the sheet sends to.
+    in property <[string]> send-account-labels: [];
+    in-out property <int> send-account-index: 0;
+    callback send-account-chosen(int);
+    in property <bool> send-connecting: false;
+    in property <string> send-line: "";
+    in property <bool> send-line-warn: false;
+    in property <[string]> send-album-labels: [];
+    in-out property <int> send-album-index: 0;
+    /// Whether the sheet's account sends into albums: a command does not.
+    in property <bool> send-albums: true;
+    callback send-album-chosen(int);
+    /// The accounts window, over the export sheet (see
+    /// `SendAccountsSheet`): the accounts, the one shown, its service,
+    /// its name and its fields; the services + adds an account of; and
+    /// Connect, which checks the account shown and lists its albums.
+    in-out property <bool> send-config-open: false;
+    callback send-config-opened();
+    in property <[string]> send-config-accounts: [];
+    in-out property <int> send-config-index: 0;
+    callback send-config-selected(int);
+    in property <string> send-config-service: "";
+    in-out property <string> send-config-name: "";
+    callback send-config-renamed(string);
+    in property <[SendField]> send-fields: [];
+    /// Whether the account shown lists albums (Connect) or is only
+    /// checked (Check), and what is said under its fields.
+    in property <bool> send-config-lists: true;
+    in property <string> send-config-hint: "";
+    callback send-field-edited(int, string);
+    in property <[string]> send-plugin-names: [];
+    callback send-account-add(int);
+    callback send-account-remove();
+    callback send-connect();
     /// Ask the desktop for the watermark's PNG.
     callback export-mark-choose();
     /// The export presets by name, the one chosen (empty for none)
@@ -2802,6 +2845,10 @@ export component App inherits Window {
     changed export-border => { root.export-sheet-changed(); }
     changed export-border-width => { root.export-sheet-changed(); }
     changed export-border-color => { root.export-sheet-changed(); }
+    changed export-send => { root.export-sheet-changed(); }
+    changed export-send-keep => { root.export-sheet-changed(); }
+    changed export-send-album => { root.export-sheet-changed(); }
+    changed export-send-album-name => { root.export-sheet-changed(); }
     // The import sheet: frames from a card into a folder, renamed,
     // verified, backed up and given a preset. Ctrl+Shift+I or the
     // grid's Import button opens it, through Rust, which looks for a
@@ -7081,6 +7128,21 @@ export component App inherits Window {
         export-border <=> root.export-border;
         export-border-width <=> root.export-border-width;
         export-border-color <=> root.export-border-color;
+        export-send <=> root.export-send;
+        export-send-album <=> root.export-send-album;
+        export-send-album-name <=> root.export-send-album-name;
+        export-send-keep <=> root.export-send-keep;
+        send-account-labels: root.send-account-labels;
+        send-account-index <=> root.send-account-index;
+        send-account-chosen(i) => { root.send-account-chosen(i); }
+        send-config => { root.send-config-open = true; root.send-config-opened(); }
+        send-connecting: root.send-connecting;
+        send-line: root.send-line;
+        send-line-warn: root.send-line-warn;
+        send-album-labels: root.send-album-labels;
+        send-album-index <=> root.send-album-index;
+        send-album-chosen(i) => { root.send-album-chosen(i); }
+        send-albums: root.send-albums;
         export-mark-choose => { root.export-mark-choose(); }
         export-presets <=> root.export-presets;
         export-preset-labels: root.export-preset-labels;
@@ -7093,6 +7155,30 @@ export component App inherits Window {
         export-preset-exists(n) => { return root.export-preset-exists(n); }
         keys-back: root.export-keys-back;
         key-passed: root.export-key-passed;
+    }
+
+    // The accounts Send to sends to, over the export sheet, from its
+    // Config button; closed, the sheet has the keys again.
+    if root.export-open && root.send-config-open: SendAccountsSheet {
+        open <=> root.send-config-open;
+        accounts: root.send-config-accounts;
+        index <=> root.send-config-index;
+        selected(i) => { root.send-config-selected(i); }
+        service: root.send-config-service;
+        name <=> root.send-config-name;
+        renamed(t) => { root.send-config-renamed(t); }
+        fields: root.send-fields;
+        field-edited(i, t) => { root.send-field-edited(i, t); }
+        lists: root.send-config-lists;
+        hint: root.send-config-hint;
+        plugin-names: root.send-plugin-names;
+        add(i) => { root.send-account-add(i); }
+        remove => { root.send-account-remove(); }
+        connect => { root.send-connect(); }
+        connecting: root.send-connecting;
+        line: root.send-line;
+        line-warn: root.send-line-warn;
+        closed => { root.export-keys-back += 1; }
     }
 
     // The import sheet, over everything, until started or left.

@@ -566,13 +566,15 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
     // A subfolder the sheet was queued with that no longer reads as
     // one (a file edited by hand) goes beside each file, as an entry
     // with no folder always has.
-    let (folder, sub, settings, on_exists, preset, name) = (
+    let (mut folder, mut sub, settings, on_exists, preset, name, mut send, to_folder) = (
         entry.folder.clone(),
         entry.sheet.subfolder().ok().flatten(),
         entry.sheet.settings(),
         entry.sheet.on_exists(),
         entry.preset.clone(),
         entry.sheet.name.clone(),
+        crate::panel::send::send_of(&entry.sheet),
+        entry.sheet.to_folder(),
     );
     // The deleted versions out of the entry, and the places of the rest
     // moved up with them; the entry's own fields were read above. An
@@ -643,6 +645,18 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
     #[cfg(test)]
     let sent: Vec<PathBuf> = frames.iter().map(|f| f.0.clone()).collect();
     let stems = crate::panel::deliver::set_stems(st, &frames, &name);
+    // Sent and not kept: into a scratch folder, removed once sent; the
+    // queue's folder when none can be made, so nothing is lost.
+    if let Some(to) = send.as_mut().filter(|_| !to_folder) {
+        match crate::panel::send::scratch_folder() {
+            Ok(scratch) => {
+                to.scratch = Some(scratch.clone());
+                folder = Some(scratch);
+                sub = None;
+            }
+            Err(e) => tracing::warn!("send to: no scratch folder, so the files are kept: {e}"),
+        }
+    }
     let set = crate::panel::deliver::Pending {
         frames,
         folder,
@@ -650,6 +664,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         settings,
         preset,
         stems,
+        send,
     };
     let Some(set) = crate::panel::deliver::start_set(st, app, set, on_exists) else {
         st.work.queue_run = None;

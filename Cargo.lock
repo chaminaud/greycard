@@ -2185,6 +2185,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "greycard-publish"
+version = "0.13.1"
+dependencies = [
+ "greycard-core",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "greycard-render"
 version = "0.13.1"
 dependencies = [
@@ -2230,6 +2242,7 @@ dependencies = [
  "greycard-lens",
  "greycard-library",
  "greycard-match",
+ "greycard-publish",
  "greycard-render",
  "greycard-slint",
  "greycard-version",

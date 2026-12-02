@@ -321,7 +321,62 @@ queued twice shows twice.
   Cull. **Export** is for the queue's run here: an export of the
   chosen frames does nothing.
 
-## Edit in another app
+## Publish to
+
+An export can go on once its files are written: to an
+[Immich](https://immich.app) server, into one of its albums, or to a
+program of your choice, run on each file. Where it goes is an
+*account*, set up once under **Config...** beside the sheet's
+**Publish to** row: **+** adds one (Immich or Command), **-** takes
+the one shown out, and each field is kept as you type it. Two Immich
+servers, or two commands, are two accounts.
+
+**Immich.** Fill in:
+
+- **Server**: the address you open Immich at, such as
+  `http://nas.local:2283` or `https://photos.example.org`.
+- **API key**: made in Immich under **Account Settings > API Keys**.
+  It needs at least `asset.upload`, `album.read`, `album.create` and
+  `albumAsset.create`.
+
+**Connect** checks the two and lists your albums; the sheet does it by
+itself the first time it opens on the account. Under **Album**, pick
+one, **New album** and type its name, or **No album**. A new album
+whose name is already an album's goes into that one, so a second
+export under the same name joins the first. A file Immich already has
+is still put in the album, and not sent twice.
+
+**Command.** Type the program and its arguments, as you would in a
+terminal: greycard runs it once for each file written. In it,
+`{file}` is the file's full path, `{name}` its name, and `{folder}`
+its folder; with none of them, the path goes last. No shell runs it,
+so a file's name is always one argument; put a word with spaces in
+quotes. **Check** says whether the program is found. For instance:
+
+- `immich upload --album Trip {file}`, Immich's own command-line tool.
+- `rclone copy {file} remote:photos`, to any rclone remote.
+- For Flickr, any uploader that takes a file's path, such as a script
+  of your own on the Flickr API: `python3 /home/me/flickr-up.py
+  --set Trip {file}`.
+
+A run that ends in an error counts its file as failed, with the
+program's last line of error output, and the next file goes on.
+
+**Keep or only send.** With an account chosen, **Also write the
+files to the folder**, under the sheet, keeps them in the export
+folder too. Off, they are written to a temporary folder, sent, and
+removed.
+
+The accounts are kept in `export-plugin/accounts.json` in greycard's
+settings folder (`~/.config/greycard/` on Linux), readable by you
+alone on Linux and macOS, and never in a preset, the settings file,
+or the log. A preset keeps **Publish to** and the album, so a preset
+such as "Immich, Trip" sends each time, and so does a set in the
+export queue. Nothing is sent unless the sheet names an account.
+
+The files go after the whole set is written; the status line counts
+them out and says where they went. A stopped export sends nothing.
+
 
 To finish a frame in another editor, add its app once with **Add...**
 under **Settings > Editing > Export > Edit in**: an application on a

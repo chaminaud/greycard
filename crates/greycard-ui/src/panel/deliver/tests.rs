@@ -3263,3 +3263,146 @@ fn a_waiting_frame_its_header_measures_is_exported_on_the_first_press() {
     );
     crate::testing::remove_scratch(state, &dir);
 }
+
+/// Send to: a sheet whose plugin is not set up exports nothing and
+/// says why; set up, a set's written files go to the plugin once the
+/// set is done, into the album the sheet names, and a stopped set's
+/// go nowhere.
+#[test]
+fn a_set_sent_on_goes_once_it_is_done() {
+    use crate::panel::send::SENT;
+    use greycard_publish::Destination;
+    let app = crate::testing::window(2);
+    let dir = crate::testing::scratch_dir("export-send");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(dir.clone());
+    }
+    SENT.with(|s| s.borrow_mut().clear());
+
+    // The accounts window's +: an Immich account, which the sheet,
+    // sending nowhere, now sends to; its fields are Immich's.
+    app.invoke_send_config_opened();
+    app.invoke_send_account_add(0);
+    assert_eq!(app.get_export_send(), "immich");
+    assert_eq!(app.get_send_account_index(), 1);
+    assert_eq!(app.get_send_config_service(), "Immich");
+    let labels: Vec<String> = app
+        .get_send_fields()
+        .iter()
+        .map(|f| f.label.to_string())
+        .collect();
+    assert_eq!(labels, vec!["Server", "API key"]);
+    assert!(app.get_send_fields().row_data(1).unwrap().secret);
+
+    // Not set up: nothing is exported, and the sheet stays up.
+    app.invoke_export();
+    assert!(state.borrow().work.exporting.is_none());
+    assert_eq!(
+        app.get_status(),
+        "not exported: Immich is not set up: Server is empty"
+    );
+    assert!(app.get_export_open());
+
+    // Set up, into a new album with no name yet: still refused.
+    app.invoke_send_field_edited(0, "http://nas:2283".into());
+    app.invoke_send_field_edited(1, "KEY".into());
+    app.invoke_send_album_chosen(1);
+    assert_eq!(app.get_export_send_album(), crate::sheet::NEW_ALBUM);
+    app.invoke_export();
+    assert_eq!(app.get_status(), "not exported: the new album has no name");
+    app.set_export_send_album_name("Trip".into());
+    app.invoke_export();
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    let source = state.borrow().files[0].clone();
+    let path = dir.join("IMG_0000.jpg");
+    deliver(
+        &app,
+        Outcome::SetFrameDone {
+            set: set.clone(),
+            index: 0,
+            source,
+            edit: Edit::default(),
+            version: None,
+            done: queue::Done::Exported {
+                path: path.clone(),
+                seconds: 1.0,
+                note: None,
+                left_out: Vec::new(),
+            },
+        },
+    );
+    assert!(SENT.with(|s| s.borrow().is_empty()), "not before the end");
+    let tally = queue::Tally {
+        exported: 1,
+        ..queue::Tally::default()
+    };
+    deliver(&app, Outcome::SetDone { set, tally });
+    let sent = SENT.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0.plugin.id(), "immich");
+    assert_eq!(
+        sent[0].0.to,
+        Destination::New {
+            name: "Trip".into()
+        }
+    );
+    assert_eq!(sent[0].1, vec![path]);
+
+    // Stopped: what was written stays here.
+    app.invoke_export();
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    let tally = queue::Tally {
+        canceled: 1,
+        ..queue::Tally::default()
+    };
+    deliver(&app, Outcome::SetDone { set, tally });
+    assert!(SENT.with(|s| s.borrow().is_empty()));
+
+    // Only sent, not kept: written to a scratch folder of its own,
+    // never the Folder row's, which is removed once sent.
+    app.set_export_send_keep(false);
+    app.invoke_export();
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    let scratch = set.folder.clone().expect("a folder of its own");
+    assert!(scratch.is_dir());
+    assert_ne!(scratch, dir);
+    let tally = queue::Tally {
+        exported: 1,
+        ..queue::Tally::default()
+    };
+    let written = scratch.join("IMG_0000.jpg");
+    std::fs::write(&written, b"jpeg").unwrap();
+    let source = state.borrow().files[0].clone();
+    deliver(
+        &app,
+        Outcome::SetFrameDone {
+            set: set.clone(),
+            index: 0,
+            source,
+            edit: Edit::default(),
+            version: None,
+            done: queue::Done::Exported {
+                path: written.clone(),
+                seconds: 1.0,
+                note: None,
+                left_out: Vec::new(),
+            },
+        },
+    );
+    deliver(&app, Outcome::SetDone { set, tally });
+    let sent = SENT.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, vec![written]);
+    assert!(!scratch.exists(), "the scratch folder goes once sent");
+
+    // The account's -: the sheet sends nowhere.
+    app.invoke_send_account_remove();
+    assert_eq!(app.get_export_send(), "");
+    assert_eq!(app.get_send_account_index(), 0);
+    assert_eq!(app.get_send_fields().row_count(), 0);
+    crate::testing::remove_dir_retry(&dir);
+}
