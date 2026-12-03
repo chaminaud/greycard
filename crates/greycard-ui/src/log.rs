@@ -44,8 +44,9 @@ pub fn kept(n: usize) -> String {
 /// Of the library crate, the catalog import, whose night-long write
 /// says how far it is, and the listing and the export record, which
 /// were the editor's and keep its lines.
-const OURS: [&str; 14] = [
+const OURS: [&str; 15] = [
     "greycard_ui",
+    "greycard_publish",
     "greycard_film",
     "greycard_core",
     "greycard_edit",

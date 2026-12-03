@@ -69,6 +69,14 @@ export component LibraryBar inherits Rectangle {
     in property <string> status-line;
     in property <string> sync-note;
     callback sync-retry();
+    /// A send going, after the rest of the status: its words
+    /// ("Publishing to Immich: 3 of 12: ..."), the set's fraction sent,
+    /// and Stop, under way once pressed.
+    in property <bool> sending;
+    in property <string> send-progress;
+    in property <float> send-fraction;
+    in property <bool> send-stopping;
+    callback send-stop();
     callback focus-keys();
     in property <string> archive-text;
     in property <[string]> archive-choices;
@@ -213,6 +221,47 @@ export component LibraryBar inherits Rectangle {
                     TouchArea {
                         mouse-cursor: MouseCursor.pointer;
                         clicked => { root.sync-retry(); }
+                    }
+                }
+                // The send going: its bar, its words, and Stop.
+                if root.import-line == "" && root.sending: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 60px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: Theme.border;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * clamp(root.send-fraction, 0, 1);
+                            height: 100%;
+                            border-radius: 1.5px;
+                            background: Theme.accent;
+                        }
+                    }
+                }
+                if root.import-line == "" && root.sending: Text {
+                    text: root.send-progress;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 2;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                if root.import-line == "" && root.sending: grid-send-stop := Text {
+                    accessible-role: button;
+                    accessible-action-default => { root.send-stop(); }
+                    text: root.send-stopping ? @tr("Stopping...") : @tr("Stop");
+                    color: root.send-stopping ? Theme.text-secondary : Theme.accent;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        enabled: !root.send-stopping;
+                        clicked => { root.send-stop(); }
                     }
                 }
             }

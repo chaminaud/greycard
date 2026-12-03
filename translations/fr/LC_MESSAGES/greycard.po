@@ -58,7 +58,6 @@ msgstr "Épreuvage : {}"
 msgid "Proof: {} · gamut"
 msgstr "Épreuvage : {} · gamut"
 
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/app.slint
 msgid "File"
 msgstr "Fichier"
@@ -804,6 +803,32 @@ msgstr "Aucune application correspondante."
 msgid "No matching archives."
 msgstr "Aucune archive correspondante."
 
+#. The failed send's warning: take it away
+#: crates/greycard-slint/ui/app.slint
+msgid "Close the warning"
+msgstr "Fermer l'avertissement"
+
+#. The question when the window closes during a send
+#: crates/greycard-slint/ui/app.slint
+msgid "A send is under way"
+msgstr "Un envoi est en cours"
+
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"Closing stops it. The files already sent are put in their album first; the "
+"rest are not sent."
+msgstr ""
+"Fermer l'arrête. Les fichiers déjà envoyés sont d'abord mis dans leur "
+"album ; les autres ne sont pas envoyés."
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Keep sending"
+msgstr "Continuer l'envoi"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop and close"
+msgstr "Arrêter et fermer"
+
 # draft
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
@@ -1543,6 +1568,11 @@ msgid_plural "Export {n} frames"
 msgstr[0] "Exporter {n} photo"
 msgstr[1] "Exporter {n} photos"
 
+#. Export sheet: opening one of its sections folds the others
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "One section open at a time"
+msgstr "Une seule section ouverte à la fois"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "{} and {n} other, each under its own edit"
 msgid_plural "{} and {n} others, each under its own edit"
@@ -1581,7 +1611,7 @@ msgstr "Web 2048"
 msgid "Replace"
 msgstr "Remplacer"
 
-#. Export sheet: a heading over a group of rows
+#. VIEW: which picture is on screen, the camera's or the developed one
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Picture"
 msgstr "Photo"
@@ -1686,7 +1716,6 @@ msgid "None"
 msgstr "Aucun"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Name and path"
 msgstr "Nom et chemin"
@@ -1731,7 +1760,6 @@ msgid "Skip"
 msgstr "Ignorer"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Watermark and border"
 msgstr "Filigrane et bordure"
@@ -1808,10 +1836,43 @@ msgstr "Ajouté à l'extérieur de la photo ; le fichier mesure {} × {}."
 msgid "Added outside the picture."
 msgstr "Ajouté à l'extérieur de la photo."
 
+#. Export sheet: a heading over a group of rows
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Publish to"
+msgstr "Publier vers"
+
+#. Send to: the button that opens the accounts window
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Config..."
+msgstr "Configurer..."
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Album"
+msgstr "Album"
+
+#. Send to: the new album's name, which the user replaces
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "New album's name"
+msgstr "Nom du nouvel album"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Connecting..."
+msgstr "Connexion..."
+
+#. Send to: keep the files sent in the export folder too
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Also write the files to the folder"
+msgstr "Écrire aussi les fichiers dans le dossier"
+
 # draft
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Output folder"
 msgstr "Dossier de sortie"
+
+#. Send to: in the Folder row when the files are only sent
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "None: the files are only sent"
+msgstr "Aucun : les fichiers sont seulement envoyés"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -3755,6 +3816,69 @@ msgstr "Type de graphique"
 msgid "Selection"
 msgstr "Sélection"
 
+#. The accounts window's title
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Publish to: accounts"
+msgstr "Publier vers : comptes"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid ""
+"The services an export can be sent to. Keys are kept apart from the settings "
+"and the presets."
+msgstr ""
+"Les services vers lesquels un export peut être envoyé. Les clés sont gardées "
+"à part des réglages et des préréglages."
+
+#. The accounts window, before any account is added
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "No account yet: + adds one."
+msgstr "Aucun compte : + en ajoute un."
+
+#. The accounts window: add an account
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Add an account"
+msgstr "Ajouter un compte"
+
+#. The accounts window: remove the account shown
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove the account"
+msgstr "Retirer le compte"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Service"
+msgstr "Service"
+
+#. The accounts window: an account's name, as Send to lists it
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Home"
+msgstr "Maison"
+
+#. for a command, check that its program is found
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Connect"
+msgstr "Connecter"
+
+#. The accounts window: {} is the account's name
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove {}? A preset that sends to it will send nowhere."
+msgstr "Retirer {} ? Un préréglage qui y envoie n'enverra plus nulle part."
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Server"
+msgstr "Serveur"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "API key"
+msgstr "Clé d'API"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Command"
+msgstr "Commande"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Timeout (min)"
+msgstr "Délai (min)"
+
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Press a key"
@@ -3896,11 +4020,6 @@ msgstr "Afficher les pixels réels à partir de 200 %"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Keep the zoom between frames"
 msgstr "Conserver le zoom d'une photo à l'autre"
-
-#. Interface: the develop panel's sections
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "One section open at a time"
-msgstr "Une seule section ouverte à la fois"
 
 # draft
 #. Workspace: the menu bar drawn in the window (Linux)
@@ -10416,27 +10535,10 @@ msgstr "impossible de démarrer le déplacement ; rien n'a été déplacé"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
-msgid "the move stopped on an error"
-msgstr "une erreur a arrêté le déplacement"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
-msgid "nothing moved"
-msgstr "rien n'a été déplacé"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} sidecar stayed behind ({name}: {why})"
 msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
 msgstr[0] "; {n} fichier annexe est resté sur place ({name} : {why})"
 msgstr[1] "; {n} fichiers annexes sont restés sur place ({name} : {why})"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
-msgid "; {n} source file stayed behind ({name}: {why})"
-msgid_plural "; {n} source files stayed behind ({name}: {why})"
-msgstr[0] "; {n} fichier source est resté sur place ({name} : {why})"
-msgstr[1] "; {n} fichiers source sont restés sur place ({name} : {why})"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
@@ -10450,6 +10552,23 @@ msgstr[0] ""
 msgstr[1] ""
 "; {n} fichiers sont restés dans la destination après l'échec de l'annulation "
 "({name} : {why})"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "the move stopped on an error"
+msgstr "une erreur a arrêté le déplacement"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "nothing moved"
+msgstr "rien n'a été déplacé"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} source file stayed behind ({name}: {why})"
+msgid_plural "; {n} source files stayed behind ({name}: {why})"
+msgstr[0] "; {n} fichier source est resté sur place ({name} : {why})"
+msgstr[1] "; {n} fichiers source sont restés sur place ({name} : {why})"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
@@ -10854,6 +10973,134 @@ msgstr ""
 msgid "The fill is too large for this card. Use Patch."
 msgstr ""
 "Le remplissage est trop grand pour cette carte. Utilisez « Correctif »."
+
+#. Send to: the plugin that runs a program of the user's choice on each file
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "plugin"
+msgid "Command"
+msgstr "Commande"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid ""
+"Run once for each file written. {file} is the file's path, {name} its name, "
+"{folder} its folder; with none of them, the path goes last. No shell runs "
+"it: quote a word with spaces."
+msgstr ""
+"Lancée une fois pour chaque fichier écrit. {file} est le chemin du fichier, "
+"{name} son nom, {folder} son dossier ; sans aucun d'eux, le chemin va en "
+"dernier. Aucun shell ne la lance : mettez entre guillemets un mot qui "
+"contient des espaces."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the account {id} to send to is gone: choose another in Publish to"
+msgstr ""
+"le compte {id} où envoyer n'existe plus : choisissez-en un autre dans "
+"Publier vers"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} is not set up: {missing}"
+msgstr "{account} n'est pas configuré : {missing}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the new album has no name"
+msgstr "le nouvel album n'a pas de nom"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{field} is empty"
+msgstr "{field} est vide"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "send to"
+msgid "None"
+msgstr "Aucun"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "New album"
+msgstr "Nouvel album"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "No album"
+msgstr "Aucun album"
+
+#. Send to: a command plugin checked, its program found
+#: crates/greycard-ui/src/panel/send.rs
+msgid "ready: the program is found"
+msgstr "prêt : le programme est trouvé"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "connected: {n} album"
+msgid_plural "connected: {n} albums"
+msgstr[0] "connecté : {n} album"
+msgstr[1] "connecté : {n} albums"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: the account {name} is gone"
+msgstr "non envoyé : le compte {name} n'existe plus"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing into {album}..."
+msgstr "{account} : classement dans {album}..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing..."
+msgstr "{account} : classement..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}, {part}"
+msgstr "{account} : {i}/{n} {file}, {part}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}"
+msgstr "{account} : {i}/{n} {file}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} {i}/{n}, {percent} %"
+msgstr "{account} {i}/{n}, {percent} %"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " (+{n} set)"
+msgid_plural " (+{n} sets)"
+msgstr[0] " (+{n} lot)"
+msgstr[1] " (+{n} lots)"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "stopping the send... the window closes once what went is filed"
+msgstr ""
+"arrêt de l'envoi... la fenêtre se ferme une fois rangé ce qui est parti"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent to {plugin}: {why}"
+msgstr "non envoyé vers {plugin} : {why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: {why}"
+msgstr "non envoyé : {why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into the new album {album}"
+msgid_plural "{n} files sent to {plugin}, into the new album {album}"
+msgstr[0] "{n} fichier envoyé vers {plugin}, dans le nouvel album {album}"
+msgstr[1] "{n} fichiers envoyés vers {plugin}, dans le nouvel album {album}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into {album}"
+msgid_plural "{n} files sent to {plugin}, into {album}"
+msgstr[0] "{n} fichier envoyé vers {plugin}, dans {album}"
+msgstr[1] "{n} fichiers envoyés vers {plugin}, dans {album}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}"
+msgid_plural "{n} files sent to {plugin}"
+msgstr[0] "{n} fichier envoyé vers {plugin}"
+msgstr[1] "{n} fichiers envoyés vers {plugin}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " ({n} there already)"
+msgstr " ({n} déjà présents)"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} failed, {file} first: {why}"
+msgstr " ; {n} en échec, {file} d'abord : {why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

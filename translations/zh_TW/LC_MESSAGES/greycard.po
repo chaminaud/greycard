@@ -55,7 +55,6 @@ msgstr "校樣：{}"
 msgid "Proof: {} · gamut"
 msgstr "校樣：{} · 色域"
 
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/app.slint
 msgid "File"
 msgstr "檔案"
@@ -798,6 +797,30 @@ msgstr "沒有符合的應用程式。"
 msgid "No matching archives."
 msgstr "沒有符合的封存。"
 
+#. The failed send's warning: take it away
+#: crates/greycard-slint/ui/app.slint
+msgid "Close the warning"
+msgstr "關閉警告"
+
+#. The question when the window closes during a send
+#: crates/greycard-slint/ui/app.slint
+msgid "A send is under way"
+msgstr "正在傳送"
+
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"Closing stops it. The files already sent are put in their album first; the "
+"rest are not sent."
+msgstr "關閉會停止傳送。已傳送的檔案會先放入相簿；其餘的不再傳送。"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Keep sending"
+msgstr "繼續傳送"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop and close"
+msgstr "停止並關閉"
+
 # draft
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
@@ -1530,6 +1553,11 @@ msgid "Export {n} frame"
 msgid_plural "Export {n} frames"
 msgstr[0] "匯出 {n} 張相片"
 
+#. Export sheet: opening one of its sections folds the others
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "One section open at a time"
+msgstr "一次只展開一個區段"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "{} and {n} other, each under its own edit"
 msgid_plural "{} and {n} others, each under its own edit"
@@ -1567,7 +1595,7 @@ msgstr "Web 2048"
 msgid "Replace"
 msgstr "取代"
 
-#. Export sheet: a heading over a group of rows
+#. VIEW: which picture is on screen, the camera's or the developed one
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Picture"
 msgstr "影像"
@@ -1672,7 +1700,6 @@ msgid "None"
 msgstr "無"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Name and path"
 msgstr "名稱和路徑"
@@ -1717,7 +1744,6 @@ msgid "Skip"
 msgstr "跳過"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Watermark and border"
 msgstr "浮水印和邊框"
@@ -1794,10 +1820,43 @@ msgstr "加在影像之外；檔案為 {} × {}。"
 msgid "Added outside the picture."
 msgstr "加在影像之外。"
 
+#. Export sheet: a heading over a group of rows
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Publish to"
+msgstr "發佈到"
+
+#. Send to: the button that opens the accounts window
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Config..."
+msgstr "設定..."
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Album"
+msgstr "相簿"
+
+#. Send to: the new album's name, which the user replaces
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "New album's name"
+msgstr "新相簿的名稱"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Connecting..."
+msgstr "正在連線..."
+
+#. Send to: keep the files sent in the export folder too
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Also write the files to the folder"
+msgstr "同時將檔案寫入資料夾"
+
 # draft
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Output folder"
 msgstr "輸出資料夾"
+
+#. Send to: in the Folder row when the files are only sent
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "None: the files are only sent"
+msgstr "無：檔案只傳送"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -3703,6 +3762,67 @@ msgstr "示波器"
 msgid "Selection"
 msgstr "選取範圍"
 
+#. The accounts window's title
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Publish to: accounts"
+msgstr "發佈到：帳號"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid ""
+"The services an export can be sent to. Keys are kept apart from the settings "
+"and the presets."
+msgstr "匯出可以傳送到的服務。金鑰與設定和預設分開保存。"
+
+#. The accounts window, before any account is added
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "No account yet: + adds one."
+msgstr "還沒有帳號：+ 可新增一個。"
+
+#. The accounts window: add an account
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Add an account"
+msgstr "新增帳號"
+
+#. The accounts window: remove the account shown
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove the account"
+msgstr "移除帳號"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Service"
+msgstr "服務"
+
+#. The accounts window: an account's name, as Send to lists it
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Home"
+msgstr "家"
+
+#. for a command, check that its program is found
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Connect"
+msgstr "連線"
+
+#. The accounts window: {} is the account's name
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove {}? A preset that sends to it will send nowhere."
+msgstr "移除 {}？傳送到它的預設將不再傳送到任何地方。"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Server"
+msgstr "伺服器"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "API key"
+msgstr "API 金鑰"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Command"
+msgstr "指令"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Timeout (min)"
+msgstr "逾時（分鐘）"
+
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Press a key"
@@ -3842,11 +3962,6 @@ msgstr "在 200% 以上顯示實際像素"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Keep the zoom between frames"
 msgstr "切換相片時保持縮放"
-
-#. Interface: the develop panel's sections
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "One section open at a time"
-msgstr "一次只展開一個區段"
 
 # draft
 #. Workspace: the menu bar drawn in the window (Linux)
@@ -9868,6 +9983,20 @@ msgstr "無法開始移動；未移動任何內容"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] "；{n} 個附屬檔案留在了原處（{name}：{why}）"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid ""
+"; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural ""
+"; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] "；回復失敗，{n} 個檔案留在了目標位置（{name}：{why}）"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "the move stopped on an error"
 msgstr "移動因錯誤而停止"
 
@@ -9878,23 +10007,9 @@ msgstr "未移動任何內容"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
-msgid "; {n} sidecar stayed behind ({name}: {why})"
-msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
-msgstr[0] "；{n} 個附屬檔案留在了原處（{name}：{why}）"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} source file stayed behind ({name}: {why})"
 msgid_plural "; {n} source files stayed behind ({name}: {why})"
 msgstr[0] "；{n} 個來源檔案留在了原處（{name}：{why}）"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
-msgid ""
-"; {n} file stayed at the destination after rollback failed ({name}: {why})"
-msgid_plural ""
-"; {n} files stayed at the destination after rollback failed ({name}: {why})"
-msgstr[0] "；回復失敗，{n} 個檔案留在了目標位置（{name}：{why}）"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
@@ -10272,6 +10387,124 @@ msgstr ""
 #: crates/greycard-ui/src/panel/retouch.rs
 msgid "The fill is too large for this card. Use Patch."
 msgstr "填補區域對此顯示卡來說過大。請使用「修補」。"
+
+#. Send to: the plugin that runs a program of the user's choice on each file
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "plugin"
+msgid "Command"
+msgstr "指令"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid ""
+"Run once for each file written. {file} is the file's path, {name} its name, "
+"{folder} its folder; with none of them, the path goes last. No shell runs "
+"it: quote a word with spaces."
+msgstr ""
+"每寫出一個檔案執行一次。{file} 是檔案的路徑，{name} 是檔名，{folder} 是所在資"
+"料夾；三者都沒有時，路徑放在最後。不經過 shell 執行：含空格的字詞請加引號。"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the account {id} to send to is gone: choose another in Publish to"
+msgstr "要傳送到的帳號 {id} 已不存在：請在「發佈到」中另選一個"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} is not set up: {missing}"
+msgstr "{account} 尚未設定：{missing}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the new album has no name"
+msgstr "新相簿沒有名稱"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{field} is empty"
+msgstr "{field} 為空"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "send to"
+msgid "None"
+msgstr "無"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "New album"
+msgstr "新相簿"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "No album"
+msgstr "不放入相簿"
+
+#. Send to: a command plugin checked, its program found
+#: crates/greycard-ui/src/panel/send.rs
+msgid "ready: the program is found"
+msgstr "就緒：已找到該程式"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "connected: {n} album"
+msgid_plural "connected: {n} albums"
+msgstr[0] "已連線：{n} 個相簿"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: the account {name} is gone"
+msgstr "未傳送：帳號 {name} 已不存在"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing into {album}..."
+msgstr "{account}：正在歸入 {album}..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing..."
+msgstr "{account}：正在歸入..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}, {part}"
+msgstr "{account}：{i}/{n} {file}，{part}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}"
+msgstr "{account}：{i}/{n} {file}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} {i}/{n}, {percent} %"
+msgstr "{account} {i}/{n}，{percent}%"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " (+{n} set)"
+msgid_plural " (+{n} sets)"
+msgstr[0] "（+{n} 組）"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "stopping the send... the window closes once what went is filed"
+msgstr "正在停止傳送……已傳送的檔案歸入相簿後視窗將關閉"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent to {plugin}: {why}"
+msgstr "未傳送到 {plugin}：{why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: {why}"
+msgstr "未傳送：{why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into the new album {album}"
+msgid_plural "{n} files sent to {plugin}, into the new album {album}"
+msgstr[0] "已將 {n} 個檔案傳送到 {plugin}，放入新相簿 {album}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into {album}"
+msgid_plural "{n} files sent to {plugin}, into {album}"
+msgstr[0] "已將 {n} 個檔案傳送到 {plugin}，放入 {album}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}"
+msgid_plural "{n} files sent to {plugin}"
+msgstr[0] "已將 {n} 個檔案傳送到 {plugin}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " ({n} there already)"
+msgstr "（{n} 個已存在）"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} failed, {file} first: {why}"
+msgstr "；{n} 個失敗，首個為 {file}：{why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

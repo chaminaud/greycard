@@ -57,7 +57,6 @@ msgstr "校正：{}"
 msgid "Proof: {} · gamut"
 msgstr "校正：{} · 色域"
 
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/app.slint
 msgid "File"
 msgstr "ファイル"
@@ -801,6 +800,32 @@ msgstr "一致するアプリはありません。"
 msgid "No matching archives."
 msgstr "一致するアーカイブはありません。"
 
+#. The failed send's warning: take it away
+#: crates/greycard-slint/ui/app.slint
+msgid "Close the warning"
+msgstr "警告を閉じる"
+
+#. The question when the window closes during a send
+#: crates/greycard-slint/ui/app.slint
+msgid "A send is under way"
+msgstr "送信中です"
+
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"Closing stops it. The files already sent are put in their album first; the "
+"rest are not sent."
+msgstr ""
+"閉じると送信を止めます。送信済みのファイルは先にアルバムに入れられ、残りは送"
+"信されません。"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Keep sending"
+msgstr "送信を続ける"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop and close"
+msgstr "止めて閉じる"
+
 # draft
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
@@ -1535,6 +1560,11 @@ msgid "Export {n} frame"
 msgid_plural "Export {n} frames"
 msgstr[0] "{n}枚を書き出し"
 
+#. Export sheet: opening one of its sections folds the others
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "One section open at a time"
+msgstr "一度に1つのセクションだけ開く"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "{} and {n} other, each under its own edit"
 msgid_plural "{} and {n} others, each under its own edit"
@@ -1572,7 +1602,7 @@ msgstr "Web 2048"
 msgid "Replace"
 msgstr "置き換え"
 
-#. Export sheet: a heading over a group of rows
+#. VIEW: which picture is on screen, the camera's or the developed one
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Picture"
 msgstr "画像"
@@ -1677,7 +1707,6 @@ msgid "None"
 msgstr "なし"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Name and path"
 msgstr "名前とパス"
@@ -1722,7 +1751,6 @@ msgid "Skip"
 msgstr "スキップ"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Watermark and border"
 msgstr "透かしと枠"
@@ -1799,10 +1827,43 @@ msgstr "画像の外側に追加されます。ファイルは{} × {}になり�
 msgid "Added outside the picture."
 msgstr "画像の外側に追加されます。"
 
+#. Export sheet: a heading over a group of rows
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Publish to"
+msgstr "公開先"
+
+#. Send to: the button that opens the accounts window
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Config..."
+msgstr "設定..."
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Album"
+msgstr "アルバム"
+
+#. Send to: the new album's name, which the user replaces
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "New album's name"
+msgstr "新しいアルバムの名前"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Connecting..."
+msgstr "接続中..."
+
+#. Send to: keep the files sent in the export folder too
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Also write the files to the folder"
+msgstr "ファイルをフォルダーにも書き出す"
+
 # draft
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Output folder"
 msgstr "出力フォルダー"
+
+#. Send to: in the Folder row when the files are only sent
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "None: the files are only sent"
+msgstr "なし：ファイルは送信のみ"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -3719,6 +3780,68 @@ msgstr "スコープ"
 msgid "Selection"
 msgstr "選択"
 
+#. The accounts window's title
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Publish to: accounts"
+msgstr "公開先：アカウント"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid ""
+"The services an export can be sent to. Keys are kept apart from the settings "
+"and the presets."
+msgstr ""
+"書き出しを送れるサービスです。キーは設定やプリセットとは別に保管されます。"
+
+#. The accounts window, before any account is added
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "No account yet: + adds one."
+msgstr "アカウントはまだありません：+ で追加します。"
+
+#. The accounts window: add an account
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Add an account"
+msgstr "アカウントを追加"
+
+#. The accounts window: remove the account shown
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove the account"
+msgstr "アカウントを削除"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Service"
+msgstr "サービス"
+
+#. The accounts window: an account's name, as Send to lists it
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Home"
+msgstr "自宅"
+
+#. for a command, check that its program is found
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Connect"
+msgstr "接続"
+
+#. The accounts window: {} is the account's name
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove {}? A preset that sends to it will send nowhere."
+msgstr "{} を削除しますか？ここへ送るプリセットはどこにも送らなくなります。"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Server"
+msgstr "サーバー"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "API key"
+msgstr "API キー"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Command"
+msgstr "コマンド"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Timeout (min)"
+msgstr "タイムアウト（分）"
+
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Press a key"
@@ -3858,11 +3981,6 @@ msgstr "200% 以上で実際のピクセルを表示"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Keep the zoom between frames"
 msgstr "写真を切り替えてもズームを維持"
-
-#. Interface: the develop panel's sections
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "One section open at a time"
-msgstr "一度に1つのセクションだけ開く"
 
 # draft
 #. Workspace: the menu bar drawn in the window (Linux)
@@ -10040,6 +10158,21 @@ msgstr "移動を開始できませんでした。何も移動していません
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] "。サイドカー{n}個が移動せず残りました（{name}：{why}）"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid ""
+"; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural ""
+"; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] ""
+"。元に戻す処理に失敗し、{n}個のファイルが移動先に残りました（{name}：{why}）"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "the move stopped on an error"
 msgstr "エラーのため移動が停止しました"
 
@@ -10050,24 +10183,9 @@ msgstr "何も移動していません"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
-msgid "; {n} sidecar stayed behind ({name}: {why})"
-msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
-msgstr[0] "。サイドカー{n}個が移動せず残りました（{name}：{why}）"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} source file stayed behind ({name}: {why})"
 msgid_plural "; {n} source files stayed behind ({name}: {why})"
 msgstr[0] "。元のファイル{n}個が移動元に残りました（{name}：{why}）"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
-msgid ""
-"; {n} file stayed at the destination after rollback failed ({name}: {why})"
-msgid_plural ""
-"; {n} files stayed at the destination after rollback failed ({name}: {why})"
-msgstr[0] ""
-"。元に戻す処理に失敗し、{n}個のファイルが移動先に残りました（{name}：{why}）"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
@@ -10453,6 +10571,125 @@ msgid "The fill is too large for this card. Use Patch."
 msgstr ""
 "塗りつぶしがこのグラフィックカードには大きすぎます。「パッチ」を使ってくださ"
 "い。"
+
+#. Send to: the plugin that runs a program of the user's choice on each file
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "plugin"
+msgid "Command"
+msgstr "コマンド"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid ""
+"Run once for each file written. {file} is the file's path, {name} its name, "
+"{folder} its folder; with none of them, the path goes last. No shell runs "
+"it: quote a word with spaces."
+msgstr ""
+"書き出したファイルごとに 1 回実行します。{file} はファイルのパス、{name} は名"
+"前、{folder} はフォルダーです。どれもなければパスが最後に付きます。シェルは使"
+"わないので、空白を含む語は引用符で囲んでください。"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the account {id} to send to is gone: choose another in Publish to"
+msgstr "送り先のアカウント {id} がありません：公開先で別のものを選んでください"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} is not set up: {missing}"
+msgstr "{account} は設定されていません：{missing}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the new album has no name"
+msgstr "新しいアルバムに名前がありません"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{field} is empty"
+msgstr "{field} が空です"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "send to"
+msgid "None"
+msgstr "なし"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "New album"
+msgstr "新しいアルバム"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "No album"
+msgstr "アルバムなし"
+
+#. Send to: a command plugin checked, its program found
+#: crates/greycard-ui/src/panel/send.rs
+msgid "ready: the program is found"
+msgstr "準備完了：プログラムが見つかりました"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "connected: {n} album"
+msgid_plural "connected: {n} albums"
+msgstr[0] "接続しました：アルバム {n} 件"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: the account {name} is gone"
+msgstr "送信していません：アカウント {name} がありません"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing into {album}..."
+msgstr "{account}：{album} に整理中..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing..."
+msgstr "{account}：整理中..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}, {part}"
+msgstr "{account}：{i}/{n} {file}、{part}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}"
+msgstr "{account}：{i}/{n} {file}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} {i}/{n}, {percent} %"
+msgstr "{account} {i}/{n}、{percent} %"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " (+{n} set)"
+msgid_plural " (+{n} sets)"
+msgstr[0] "（+{n} セット）"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "stopping the send... the window closes once what went is filed"
+msgstr "送信を停止中... 送信済みのものがアルバムに入るとウィンドウが閉じます"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent to {plugin}: {why}"
+msgstr "{plugin} に送信していません：{why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: {why}"
+msgstr "送信していません：{why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into the new album {album}"
+msgid_plural "{n} files sent to {plugin}, into the new album {album}"
+msgstr[0] "{n} 件を {plugin} の新しいアルバム {album} に送信しました"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into {album}"
+msgid_plural "{n} files sent to {plugin}, into {album}"
+msgstr[0] "{n} 件を {plugin} の {album} に送信しました"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}"
+msgid_plural "{n} files sent to {plugin}"
+msgstr[0] "{n} 件を {plugin} に送信しました"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " ({n} there already)"
+msgstr "（{n} 件は既存）"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} failed, {file} first: {why}"
+msgstr "；{n} 件失敗、最初は {file}：{why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

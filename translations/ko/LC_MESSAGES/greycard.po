@@ -57,7 +57,6 @@ msgstr "교정: {}"
 msgid "Proof: {} · gamut"
 msgstr "교정: {} · 색역"
 
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/app.slint
 msgid "File"
 msgstr "파일"
@@ -801,6 +800,32 @@ msgstr "일치하는 앱이 없습니다."
 msgid "No matching archives."
 msgstr "일치하는 아카이브가 없습니다."
 
+#. The failed send's warning: take it away
+#: crates/greycard-slint/ui/app.slint
+msgid "Close the warning"
+msgstr "경고 닫기"
+
+#. The question when the window closes during a send
+#: crates/greycard-slint/ui/app.slint
+msgid "A send is under way"
+msgstr "보내는 중입니다"
+
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"Closing stops it. The files already sent are put in their album first; the "
+"rest are not sent."
+msgstr ""
+"닫으면 보내기가 멈춥니다. 이미 보낸 파일은 먼저 앨범에 넣고, 나머지는 보내지 "
+"않습니다."
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Keep sending"
+msgstr "계속 보내기"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Stop and close"
+msgstr "멈추고 닫기"
+
 # draft
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
@@ -1535,6 +1560,11 @@ msgid "Export {n} frame"
 msgid_plural "Export {n} frames"
 msgstr[0] "사진 {n}장 내보내기"
 
+#. Export sheet: opening one of its sections folds the others
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "One section open at a time"
+msgstr "한 번에 한 섹션만 열기"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "{} and {n} other, each under its own edit"
 msgid_plural "{} and {n} others, each under its own edit"
@@ -1572,7 +1602,7 @@ msgstr "Web 2048"
 msgid "Replace"
 msgstr "바꾸기"
 
-#. Export sheet: a heading over a group of rows
+#. VIEW: which picture is on screen, the camera's or the developed one
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Picture"
 msgstr "이미지"
@@ -1677,7 +1707,6 @@ msgid "None"
 msgstr "없음"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Name and path"
 msgstr "이름 및 경로"
@@ -1722,7 +1751,6 @@ msgid "Skip"
 msgstr "건너뛰기"
 
 # draft
-#. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Watermark and border"
 msgstr "워터마크 및 테두리"
@@ -1799,10 +1827,43 @@ msgstr "이미지 바깥에 추가됩니다. 파일 크기: {} × {}."
 msgid "Added outside the picture."
 msgstr "이미지 바깥에 추가됩니다."
 
+#. Export sheet: a heading over a group of rows
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Publish to"
+msgstr "게시 대상"
+
+#. Send to: the button that opens the accounts window
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Config..."
+msgstr "설정..."
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Album"
+msgstr "앨범"
+
+#. Send to: the new album's name, which the user replaces
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "New album's name"
+msgstr "새 앨범 이름"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Connecting..."
+msgstr "연결 중..."
+
+#. Send to: keep the files sent in the export folder too
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Also write the files to the folder"
+msgstr "파일을 폴더에도 쓰기"
+
 # draft
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Output folder"
 msgstr "출력 폴더"
+
+#. Send to: in the Folder row when the files are only sent
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "None: the files are only sent"
+msgstr "없음: 파일을 보내기만 합니다"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -3714,6 +3775,69 @@ msgstr "스코프"
 msgid "Selection"
 msgstr "선택 영역"
 
+#. The accounts window's title
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Publish to: accounts"
+msgstr "게시 대상: 계정"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid ""
+"The services an export can be sent to. Keys are kept apart from the settings "
+"and the presets."
+msgstr ""
+"내보내기를 보낼 수 있는 서비스입니다. 키는 설정과 프리셋과 따로 보관됩니다."
+
+#. The accounts window, before any account is added
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "No account yet: + adds one."
+msgstr "아직 계정이 없습니다: +로 추가합니다."
+
+#. The accounts window: add an account
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Add an account"
+msgstr "계정 추가"
+
+#. The accounts window: remove the account shown
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove the account"
+msgstr "계정 제거"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Service"
+msgstr "서비스"
+
+#. The accounts window: an account's name, as Send to lists it
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Home"
+msgstr "집"
+
+#. for a command, check that its program is found
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Connect"
+msgstr "연결"
+
+#. The accounts window: {} is the account's name
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Remove {}? A preset that sends to it will send nowhere."
+msgstr ""
+"{}을(를) 제거할까요? 여기로 보내는 프리셋은 아무 데도 보내지 않게 됩니다."
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Server"
+msgstr "서버"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "API key"
+msgstr "API 키"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Command"
+msgstr "명령"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint
+msgid "Timeout (min)"
+msgstr "제한 시간(분)"
+
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Press a key"
@@ -3853,11 +3977,6 @@ msgstr "200% 이상에서 실제 픽셀 표시"
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Keep the zoom between frames"
 msgstr "사진 간 확대/축소 유지"
-
-#. Interface: the develop panel's sections
-#: crates/greycard-slint/ui/panel/settings-sheet.slint
-msgid "One section open at a time"
-msgstr "한 번에 한 섹션만 열기"
 
 # draft
 #. Workspace: the menu bar drawn in the window (Linux)
@@ -10022,6 +10141,20 @@ msgstr "이동을 시작할 수 없습니다. 아무것도 이동하지 않았�
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] "; 사이드카 {n}개가 함께 이동하지 않았습니다({name}: {why})"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid ""
+"; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural ""
+"; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] "; 되돌리기에 실패하여 파일 {n}개가 대상에 남았습니다({name}: {why})"
+
+# draft
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "the move stopped on an error"
 msgstr "오류로 이동이 중지되었습니다"
 
@@ -10032,23 +10165,9 @@ msgstr "이동한 항목이 없습니다"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
-msgid "; {n} sidecar stayed behind ({name}: {why})"
-msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
-msgstr[0] "; 사이드카 {n}개가 함께 이동하지 않았습니다({name}: {why})"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} source file stayed behind ({name}: {why})"
 msgid_plural "; {n} source files stayed behind ({name}: {why})"
 msgstr[0] "; 원본 파일 {n}개가 원래 위치에 남았습니다({name}: {why})"
-
-# draft
-#: crates/greycard-ui/src/panel/move_frames.rs
-msgid ""
-"; {n} file stayed at the destination after rollback failed ({name}: {why})"
-msgid_plural ""
-"; {n} files stayed at the destination after rollback failed ({name}: {why})"
-msgstr[0] "; 되돌리기에 실패하여 파일 {n}개가 대상에 남았습니다({name}: {why})"
 
 # draft
 #: crates/greycard-ui/src/panel/move_frames.rs
@@ -10430,6 +10549,125 @@ msgstr ""
 #: crates/greycard-ui/src/panel/retouch.rs
 msgid "The fill is too large for this card. Use Patch."
 msgstr "채우기가 이 그래픽 카드에는 너무 큽니다. '패치'를 사용하십시오."
+
+#. Send to: the plugin that runs a program of the user's choice on each file
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "plugin"
+msgid "Command"
+msgstr "명령"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid ""
+"Run once for each file written. {file} is the file's path, {name} its name, "
+"{folder} its folder; with none of them, the path goes last. No shell runs "
+"it: quote a word with spaces."
+msgstr ""
+"쓴 파일마다 한 번 실행합니다. {file}은 파일 경로, {name}은 이름, {folder}는 "
+"폴더입니다. 셋 다 없으면 경로가 맨 끝에 붙습니다. 셸로 실행하지 않으므로 공백"
+"이 있는 단어는 따옴표로 묶으세요."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the account {id} to send to is gone: choose another in Publish to"
+msgstr "보낼 계정 {id}이(가) 없습니다: 게시 대상에서 다른 계정을 고르세요"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} is not set up: {missing}"
+msgstr "{account}이(가) 설정되지 않았습니다: {missing}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "the new album has no name"
+msgstr "새 앨범에 이름이 없습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{field} is empty"
+msgstr "{field}이(가) 비어 있습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgctxt "send to"
+msgid "None"
+msgstr "없음"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "New album"
+msgstr "새 앨범"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "No album"
+msgstr "앨범 없음"
+
+#. Send to: a command plugin checked, its program found
+#: crates/greycard-ui/src/panel/send.rs
+msgid "ready: the program is found"
+msgstr "준비됨: 프로그램을 찾았습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "connected: {n} album"
+msgid_plural "connected: {n} albums"
+msgstr[0] "연결됨: 앨범 {n}개"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: the account {name} is gone"
+msgstr "보내지 않음: 계정 {name}이(가) 없습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing into {album}..."
+msgstr "{account}: {album}에 넣는 중..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: filing..."
+msgstr "{account}: 넣는 중..."
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}, {part}"
+msgstr "{account}: {i}/{n} {file}, {part}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: {i}/{n} {file}"
+msgstr "{account}: {i}/{n} {file}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account} {i}/{n}, {percent} %"
+msgstr "{account} {i}/{n}, {percent}%"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " (+{n} set)"
+msgid_plural " (+{n} sets)"
+msgstr[0] " (+{n}세트)"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "stopping the send... the window closes once what went is filed"
+msgstr "보내기를 멈추는 중... 보낸 파일이 앨범에 들어가면 창이 닫힙니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent to {plugin}: {why}"
+msgstr "{plugin}(으)로 보내지 않음: {why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "not sent: {why}"
+msgstr "보내지 않음: {why}"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into the new album {album}"
+msgid_plural "{n} files sent to {plugin}, into the new album {album}"
+msgstr[0] "{n}개 파일을 {plugin}의 새 앨범 {album}(으)로 보냈습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}, into {album}"
+msgid_plural "{n} files sent to {plugin}, into {album}"
+msgstr[0] "{n}개 파일을 {plugin}의 {album}(으)로 보냈습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{n} file sent to {plugin}"
+msgid_plural "{n} files sent to {plugin}"
+msgstr[0] "{n}개 파일을 {plugin}(으)로 보냈습니다"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid " ({n} there already)"
+msgstr " ({n}개는 이미 있음)"
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} failed, {file} first: {why}"
+msgstr "; {n}개 실패, 처음은 {file}: {why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

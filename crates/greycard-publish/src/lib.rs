@@ -20,13 +20,16 @@
 pub mod command;
 pub mod immich;
 pub mod multipart;
+pub mod run;
 pub mod store;
 mod time;
 pub mod transport;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+pub use run::Run;
 
 /// A plugin's setup as typed: each [`Field`]'s value by its key.
 pub type Config = BTreeMap<String, String>;
@@ -120,6 +123,9 @@ pub enum Error {
     /// The server's answer made no sense.
     #[error("unexpected answer: {0}")]
     Answer(String),
+    /// The send was stopped while a file was going.
+    #[error("stopped")]
+    Canceled,
     #[error("{path}: {source}")]
     File {
         path: PathBuf,
@@ -157,16 +163,17 @@ pub trait Plugin: Send + Sync {
     /// setup: a wrong key or address is the error.
     fn targets(&self, config: &Config) -> Result<Vec<Target>>;
     /// Send `files` to `to` under `config`, saying each step to
-    /// `step`, and stopping between files once `cancel` is up. A file
-    /// that fails is counted and the rest go on; an error is the send
-    /// as a whole failing, before or after the files.
+    /// `step`, counting each file's bytes on `run`, and stopping once
+    /// `run` is stopped, between files or in one. A file that fails is
+    /// counted and the rest go on; an error is the send as a whole
+    /// failing, before or after the files.
     fn send(
         &self,
         config: &Config,
         to: &Destination,
         files: &[PathBuf],
         step: &mut dyn FnMut(Step),
-        cancel: &AtomicBool,
+        run: &Arc<Run>,
     ) -> Result<Report>;
 }
 
@@ -179,6 +186,24 @@ pub fn all() -> &'static [&'static dyn Plugin] {
 /// The plugin of that id.
 pub fn by_id(id: &str) -> Option<&'static dyn Plugin> {
     all().iter().copied().find(|p| p.id() == id)
+}
+
+/// A size for a log line: "48.2 MB", "312 KB".
+pub(crate) fn size_words(n: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    if n as f64 >= MB {
+        format!("{:.1} MB", n as f64 / MB)
+    } else {
+        format!("{:.0} KB", (n as f64 / 1024.0).ceil())
+    }
+}
+
+/// A rate for a log line, `n` bytes over `seconds`: "1.8 MB/s".
+pub(crate) fn rate_words(n: u64, seconds: f64) -> String {
+    if seconds <= 0.0 {
+        return "-".into();
+    }
+    format!("{}/s", size_words((n as f64 / seconds) as u64))
 }
 
 /// A file's name for a line.

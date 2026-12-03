@@ -1243,7 +1243,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return slint::CloseRequestResponse::HideWindow;
             };
             let mut st = state.borrow_mut();
-            if close_asked(&mut st, &app) || crate::panel::move_frames::close_asked(&mut st, &app) {
+            // An import landing, a move, or a send going keeps the
+            // window up until it is done or stopped.
+            if close_asked(&mut st, &app)
+                || crate::panel::move_frames::close_asked(&mut st, &app)
+                || crate::panel::send::close_asked(&app)
+            {
                 slint::CloseRequestResponse::KeepWindowShown
             } else {
                 slint::CloseRequestResponse::HideWindow

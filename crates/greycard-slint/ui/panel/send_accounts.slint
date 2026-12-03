@@ -44,7 +44,7 @@ export component SendAccountsSheet inherits Rectangle {
     property <length> row-height: Theme.control-height - 4px;
     property <length> list-width: 180px;
     property <length> label-column: clamp(max(max(widest-service.preferred-width, widest-name.preferred-width),
-        max(widest-server.preferred-width, max(widest-key.preferred-width, widest-command.preferred-width))) + Theme.space-2, 68px, 150px);
+        max(widest-server.preferred-width, max(widest-key.preferred-width, max(widest-command.preferred-width, widest-timeout.preferred-width)))) + Theme.space-2, 68px, 150px);
     property <bool> has-account: root.index >= 0 && root.index < root.accounts.length;
 
     function close() {
@@ -307,5 +307,6 @@ export component SendAccountsSheet inherits Rectangle {
         widest-server := Text { text: @tr("Server"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-key := Text { text: @tr("API key"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-command := Text { text: @tr("Command"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
+        widest-timeout := Text { text: @tr("Timeout (min)"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
     }
 }

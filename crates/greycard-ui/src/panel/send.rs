@@ -22,7 +22,7 @@
 //! are written.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -76,6 +76,13 @@ struct Held {
     going: Vec<Going>,
     /// The scratch folders made this run, to number the next.
     scratches: u32,
+    /// The sends waiting their turn, and the one going.
+    waiting: VecDeque<Job>,
+    current: Option<Current>,
+    /// Refreshes the card while a send goes.
+    ticker: Option<slint::Timer>,
+    /// The window is to close once the send going has stopped.
+    closing: bool,
 }
 
 thread_local! {
@@ -83,6 +90,9 @@ thread_local! {
     /// The sends a test's window would have started: no network in a test.
     #[cfg(test)]
     pub(crate) static SENT: RefCell<Vec<(SendTo, Vec<PathBuf>)>> = const { RefCell::new(Vec::new()) };
+    /// A test's sends kept going, so their card can be looked at.
+    #[cfg(test)]
+    static HOLD: RefCell<bool> = const { RefCell::new(false) };
 }
 
 /// A plugin field's words in the window's language, by its key; the
@@ -95,6 +105,8 @@ fn field_words(key: &str, english: &str) -> String {
         "api_key" => tr!("API key"),
         // Send to: the program run on each exported file, and its arguments
         "command" => tr!("Command"),
+        // Send to: the longest a command may run on one file, in minutes
+        "timeout" => tr!("Timeout (min)"),
         _ => english.to_string(),
     }
 }
@@ -192,11 +204,20 @@ pub(crate) fn problem(s: &Sheet) -> Option<String> {
 /// The first of `plugin`'s fields empty in `config`, in the window's
 /// words.
 fn missing(plugin: &dyn Plugin, config: &Config) -> Option<String> {
-    plugin
-        .fields()
-        .iter()
-        .find(|f| config.get(f.key).is_none_or(|v| v.trim().is_empty()))
-        .map(|f| tr!("{field} is empty", field = field_words(f.key, f.label)))
+    let said = plugin.missing(config)?;
+    // An empty field in the window's words; anything else (a timeout
+    // that is not a number) as the plugin says it.
+    Some(
+        plugin
+            .fields()
+            .iter()
+            .find(|f| {
+                said == format!("{} is empty", f.label)
+                    && config.get(f.key).is_none_or(|v| v.trim().is_empty())
+            })
+            .map(|f| tr!("{field} is empty", field = field_words(f.key, f.label)))
+            .unwrap_or(said),
+    )
 }
 
 /// A folder of its own for a set sent and not kept, in the system's
@@ -672,56 +693,373 @@ pub(crate) fn set_done(app: &App, set: &Arc<queue::Set>, tally: &queue::Tally) {
         return;
     };
     tracing::info!("sending {} to {name}", queue::frames(going.files.len()));
-    #[cfg(test)]
-    {
-        let _ = account;
-        if let Some(dir) = &going.send.scratch {
-            discard(dir);
-        }
-        SENT.with(|s| s.borrow_mut().push((going.send, going.files)));
-    }
-    #[cfg(not(test))]
-    spawn(app, going.send, account.config, going.files);
+    enqueue(
+        app,
+        Job {
+            send: going.send,
+            config: account.config,
+            files: going.files,
+        },
+    );
 }
 
-/// The send on a thread of its own, saying how it goes on the status
-/// line, and how it failed, in whole or in part, on the window's
-/// warning too.
-#[cfg(not(test))]
-fn spawn(app: &App, send: SendTo, config: Config, files: Vec<PathBuf>) {
-    use greycard_publish::Step;
-    use std::sync::atomic::AtomicBool;
-    let weak = app.as_weak();
-    let warned = app.as_weak();
-    let warn = move |line: String| {
-        let _ = warned.upgrade_in_event_loop(move |app| app.set_send_alert(line.into()));
+/// A send waiting its turn: sends go one at a time, in the order their
+/// sets ended, so two never share the uplink.
+struct Job {
+    send: SendTo,
+    config: Config,
+    files: Vec<PathBuf>,
+}
+
+/// The send going now, as its card shows it.
+struct Current {
+    run: Arc<publish::Run>,
+    name: String,
+    /// Each file's size, read as the send began: the bar's measure.
+    sizes: Vec<u64>,
+    /// The file going now, by its place and name.
+    index: usize,
+    file: String,
+    /// The album being filed into, once the files have gone.
+    filing: Option<String>,
+    /// When it began, for the log's line as it ends.
+    started: std::time::Instant,
+}
+
+/// When the window was asked to close with a send going: how long it
+/// waits for the send to stop and file what went before it closes
+/// anyway.
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// A job in line: started now when nothing else is going.
+fn enqueue(app: &App, job: Job) {
+    let idle = HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.current.is_some() {
+            tracing::info!(
+                "send to: {} waits its turn, {} ahead",
+                job.send.name,
+                h.waiting.len() + 1
+            );
+        }
+        h.waiting.push_back(job);
+        h.current.is_none()
+    });
+    if idle {
+        start_next(app);
+    } else {
+        refresh(app);
+    }
+}
+
+/// The next job in line started, or the card taken away when there is
+/// none.
+fn start_next(app: &App) {
+    let Some(job) = HELD.with(|h| h.borrow_mut().waiting.pop_front()) else {
+        app.set_send_running(false);
+        app.set_send_stopping(false);
+        HELD.with(|h| h.borrow_mut().ticker = None);
+        return;
     };
-    let say = move |line: String| {
-        let _ = weak.upgrade_in_event_loop(move |app| app.set_status(line.into()));
-    };
-    let run = move || {
-        let name = send.name.as_str();
-        let cancel = AtomicBool::new(false);
-        let mut step = |s: Step| {
-            say(match s {
-                Step::Sending {
-                    index,
-                    total,
-                    name: file,
-                } => tr!(
-                    "sending {i} of {n} to {plugin}: {file}...",
-                    i = index + 1,
-                    n = total,
-                    plugin = name,
-                    file = file
-                ),
-                Step::Filing { album } => tr!("filing into the album {album}...", album = album),
-            })
+    let run = publish::Run::new();
+    let sizes: Vec<u64> = job
+        .files
+        .iter()
+        .map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))
+        .collect();
+    tracing::info!(
+        "send to: {} ({}) starts: {}, {}, to {}",
+        job.send.name,
+        job.send.plugin.id(),
+        queue::frames(job.files.len()),
+        bytes(sizes.iter().sum()),
+        match &job.send.to {
+            Destination::Nowhere => "no album".to_string(),
+            Destination::Existing { name, .. } => format!("the album {name}"),
+            Destination::New { name } => format!("the album {name}, new or found by name"),
+        }
+    );
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        h.current = Some(Current {
+            run: run.clone(),
+            name: job.send.name.clone(),
+            sizes,
+            index: 0,
+            file: job
+                .files
+                .first()
+                .map(|f| publish_name(f))
+                .unwrap_or_default(),
+            filing: None,
+            started: std::time::Instant::now(),
+        });
+        if h.ticker.is_none() {
+            let timer = slint::Timer::default();
+            let weak = app.as_weak();
+            timer.start(
+                slint::TimerMode::Repeated,
+                std::time::Duration::from_millis(250),
+                move || {
+                    if let Some(app) = weak.upgrade() {
+                        refresh(&app);
+                    }
+                },
+            );
+            h.ticker = Some(timer);
+        }
+    });
+    app.set_send_running(true);
+    app.set_send_stopping(false);
+    refresh(app);
+    launch(app, job, run);
+}
+
+fn publish_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// A size as the status line says it.
+fn bytes(n: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let n = n as f64;
+    if n >= MB {
+        format!("{:.1} MB", n / MB)
+    } else {
+        format!("{:.0} KB", (n / 1024.0).ceil())
+    }
+}
+
+/// Part of a size against the whole, in the whole's unit: "48.2/121.6 MB".
+fn part_of(done: u64, size: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    if size as f64 >= MB {
+        format!("{:.1}/{:.1} MB", done as f64 / MB, size as f64 / MB)
+    } else {
+        format!(
+            "{:.0}/{:.0} KB",
+            (done as f64 / 1024.0).ceil(),
+            (size as f64 / 1024.0).ceil()
+        )
+    }
+}
+
+/// The status line's words for the send going now, at length for the
+/// Loupe's plate and short for the grid's header, and its bar.
+fn refresh(app: &App) {
+    let shown = HELD.with(|h| {
+        let h = h.borrow();
+        let c = h.current.as_ref()?;
+        let n = c.sizes.len().max(1);
+        let total: u64 = c.sizes.iter().sum();
+        let before: u64 = c.sizes.iter().take(c.index).sum();
+        let size = c.sizes.get(c.index).copied().unwrap_or(0);
+        // The body holds the form's head and tail besides the file:
+        // never more than the file is counted.
+        let read = c.run.read().min(size);
+        let fraction = if c.filing.is_some() {
+            1.0
+        } else if total > 0 {
+            (before + read) as f32 / total as f32
+        } else {
+            c.index as f32 / n as f32
         };
-        let (line, failed) = match send
-            .plugin
-            .send(&config, &send.to, &files, &mut step, &cancel)
-        {
+        let (mut long, short) = match &c.filing {
+            Some(album) => (
+                tr!(
+                    "{account}: filing into {album}...",
+                    account = c.name,
+                    album = album
+                ),
+                tr!("{account}: filing...", account = c.name),
+            ),
+            None => (
+                if read > 0 {
+                    tr!(
+                        "{account}: {i}/{n} {file}, {part}",
+                        account = c.name,
+                        i = c.index + 1,
+                        n = n,
+                        file = c.file,
+                        part = part_of(read, size)
+                    )
+                } else {
+                    tr!(
+                        "{account}: {i}/{n} {file}",
+                        account = c.name,
+                        i = c.index + 1,
+                        n = n,
+                        file = c.file
+                    )
+                },
+                tr!(
+                    "{account} {i}/{n}, {percent} %",
+                    account = c.name,
+                    i = c.index + 1,
+                    n = n,
+                    percent = (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32
+                ),
+            ),
+        };
+        let waiting = h.waiting.len();
+        if waiting > 0 {
+            long.push_str(&tr!(" (+{n} set)" | " (+{n} sets)" % waiting));
+        }
+        Some((long, short, fraction.clamp(0.0, 1.0)))
+    });
+    if let Some((long, short, fraction)) = shown {
+        app.set_send_progress(long.into());
+        app.set_send_progress_short(short.into());
+        app.set_send_fraction(fraction);
+    }
+}
+
+/// A step the send's thread said: the card follows it.
+fn stepped(app: &App, step: publish::Step) {
+    HELD.with(|h| {
+        if let Some(c) = h.borrow_mut().current.as_mut() {
+            match step {
+                publish::Step::Sending { index, name, .. } => {
+                    c.index = index;
+                    c.file = name;
+                }
+                publish::Step::Filing { album } => c.filing = Some(album),
+            }
+        }
+    });
+    refresh(app);
+}
+
+/// The send going now ended, as `line` says, `failed` in whole or in
+/// part: said, and the next in line started. A window waiting to
+/// close closes once nothing is left going.
+fn finished(app: &App, line: String, failed: bool) {
+    if let Some(c) = HELD.with(|h| h.borrow_mut().current.take()) {
+        let seconds = c.started.elapsed().as_secs_f64();
+        let total: u64 = c.sizes.iter().sum();
+        let line = format!(
+            "send to: {} ended after {seconds:.1} s ({} at {}/s on average): {line}",
+            c.name,
+            bytes(total),
+            bytes((total as f64 / seconds.max(0.001)) as u64)
+        );
+        if failed {
+            tracing::warn!("{line}");
+        } else {
+            tracing::info!("{line}");
+        }
+    }
+    if failed {
+        app.set_send_alert(line.as_str().into());
+    }
+    app.set_status(line.into());
+    if HELD.with(|h| h.borrow().closing) {
+        // Stopped to close: what was waiting goes nowhere.
+        discard_waiting();
+        tracing::info!("send to: stopped and filed; the window closes");
+        let _ = slint::quit_event_loop();
+        return;
+    }
+    start_next(app);
+}
+
+/// The jobs in line dropped, their scratch folders with them.
+fn discard_waiting() {
+    let dropped: Vec<Job> = HELD.with(|h| h.borrow_mut().waiting.drain(..).collect());
+    for job in dropped {
+        tracing::info!("send to: {} not sent, stopped", job.send.name);
+        if let Some(dir) = &job.send.scratch {
+            discard(dir);
+        }
+    }
+}
+
+/// Stop: the send going now ends, between files or in one, filing what
+/// went, and those waiting are dropped.
+fn stop(app: &App) {
+    let going = HELD.with(|h| h.borrow().current.as_ref().map(|c| c.run.clone()));
+    discard_waiting();
+    if let Some(run) = going {
+        HELD.with(|h| {
+            if let Some(c) = h.borrow().current.as_ref() {
+                tracing::info!(
+                    "send to: {}: stop asked at file {} of {}",
+                    c.name,
+                    c.index + 1,
+                    c.sizes.len()
+                );
+            }
+        });
+        run.stop();
+        app.set_send_stopping(true);
+        refresh(app);
+    }
+}
+
+/// Whether a send is going or waiting.
+pub(crate) fn busy() -> bool {
+    HELD.with(|h| {
+        let h = h.borrow();
+        h.current.is_some() || !h.waiting.is_empty()
+    })
+}
+
+/// The window asked to close: with a send going, it stays, and asks
+/// whether to stop it; once told to, it closes when the send has
+/// stopped and filed what went. Whether the window stays.
+pub(crate) fn close_asked(app: &App) -> bool {
+    if !busy() {
+        return false;
+    }
+    if !HELD.with(|h| h.borrow().closing) {
+        tracing::info!("send to: the window asked to close during a send; asking first");
+        app.set_send_quit_asked(true);
+    }
+    true
+}
+
+/// Stop and quit, from the question the closing window asked.
+fn quit_confirmed(app: &App) {
+    app.set_send_quit_asked(false);
+    if !busy() {
+        let _ = slint::quit_event_loop();
+        return;
+    }
+    tracing::info!("send to: stop and close chosen");
+    HELD.with(|h| h.borrow_mut().closing = true);
+    stop(app);
+    app.set_status(tr!("stopping the send... the window closes once what went is filed").into());
+    slint::Timer::single_shot(CLOSE_WAIT, || {
+        if busy() {
+            tracing::warn!(
+                "send to: still going after {:.0} s; closing without it",
+                CLOSE_WAIT.as_secs_f64()
+            );
+            let _ = slint::quit_event_loop();
+        }
+    });
+}
+
+/// The send run on a thread of its own, saying each step to the card,
+/// and how it ended to the status line, and to the window's warning
+/// when it failed in whole or in part.
+#[cfg(not(test))]
+fn launch(app: &App, job: Job, run: Arc<publish::Run>) {
+    let weak = app.as_weak();
+    let ended = app.as_weak();
+    let work = move || {
+        let Job {
+            send,
+            config,
+            files,
+        } = job;
+        let name = send.name.as_str();
+        let mut step = |s: publish::Step| {
+            let _ = weak.upgrade_in_event_loop(move |app| stepped(&app, s));
+        };
+        let (line, failed) = match send.plugin.send(&config, &send.to, &files, &mut step, &run) {
             Ok(report) => {
                 for (file, why) in &report.failed {
                     tracing::warn!("{name}: {file}: {why}");
@@ -742,13 +1080,25 @@ fn spawn(app: &App, send: SendTo, config: Config, files: Vec<PathBuf>) {
         if let Some(dir) = &send.scratch {
             discard(dir);
         }
-        if failed {
-            warn(line.clone());
-        }
-        say(line);
+        let _ = ended.upgrade_in_event_loop(move |app| finished(&app, line, failed));
     };
-    if let Err(e) = std::thread::Builder::new().name("send".into()).spawn(run) {
+    if let Err(e) = std::thread::Builder::new().name("send".into()).spawn(work) {
         tracing::error!("send to: no thread to send on: {e}");
+        finished(app, tr!("not sent: {why}", why = e), true);
+    }
+}
+
+/// In a test, no network: the send is noted in `SENT`, and ends at
+/// once, unless the test holds it going (`HOLD`) to look at the card.
+#[cfg(test)]
+fn launch(app: &App, job: Job, _run: Arc<publish::Run>) {
+    let _ = &job.config;
+    if let Some(dir) = &job.send.scratch {
+        discard(dir);
+    }
+    SENT.with(|s| s.borrow_mut().push((job.send, job.files)));
+    if !HOLD.with(|h| *h.borrow()) {
+        finished(app, String::new(), false);
     }
 }
 
@@ -818,6 +1168,8 @@ pub(crate) fn install(app: &App) {
     on!(on_send_field_edited, |app, i, t| field_edited(&app, i, &t));
     on!(on_send_account_add, |app, i| add(&app, i));
     on!(on_send_account_remove, |app| remove(&app));
+    on!(on_send_stop, |app| stop(&app));
+    on!(on_send_quit_confirmed, |app| quit_confirmed(&app));
     on!(on_send_connect, |app| {
         if let Some((account, plugin)) = config_account(&app) {
             connect(&app, account, plugin);
@@ -953,6 +1305,137 @@ mod tests {
         assert_eq!(crate::testing::count_id(&app, "App::send-alert-close"), 0);
     }
 
+    /// Two jobs for a command account, of two files each: their sizes
+    /// read from a scratch folder.
+    fn two_jobs(dir: &Path) -> (Job, Job) {
+        let mut accounts = Accounts::default();
+        let id = accounts.add(&publish::command::Command);
+        accounts.get_mut(&id).unwrap().name = "Uploader".into();
+        accounts
+            .get_mut(&id)
+            .unwrap()
+            .config
+            .insert("command".into(), "up {file}".into());
+        hold(accounts);
+        let sheet = Sheet {
+            send: id,
+            ..Sheet::default()
+        };
+        let job = |names: [&str; 2]| Job {
+            send: send_of(&sheet).unwrap(),
+            config: Config::new(),
+            files: names
+                .iter()
+                .map(|n| {
+                    let p = dir.join(n);
+                    std::fs::write(&p, vec![0u8; 3 * 1024 * 1024]).unwrap();
+                    p
+                })
+                .collect(),
+        };
+        (job(["a.jpg", "b.jpg"]), job(["c.jpg", "d.jpg"]))
+    }
+
+    /// A send going has a card: its account, its file and its bytes,
+    /// a bar over the set, and what waits behind it; Stop ends it and
+    /// drops what waits; ended, the card goes, and a failure stays up
+    /// as the warning.
+    #[test]
+    fn a_send_going_is_on_its_card_until_it_ends() {
+        let app = crate::testing::window(1);
+        install(&app);
+        let dir = crate::testing::scratch_dir("send-status");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = two_jobs(&dir);
+        HOLD.with(|h| *h.borrow_mut() = true);
+        SENT.with(|s| s.borrow_mut().clear());
+        enqueue(&app, first);
+        enqueue(&app, second);
+        assert!(app.get_send_running());
+        assert_eq!(app.get_send_progress(), "Uploader: 1/2 a.jpg (+1 set)");
+        assert_eq!(app.get_send_fraction(), 0.0);
+        // Only the first has started.
+        assert_eq!(SENT.with(|s| s.borrow().len()), 1);
+
+        // The second file, half read.
+        stepped(
+            &app,
+            publish::Step::Sending {
+                index: 1,
+                total: 2,
+                name: "b.jpg".into(),
+            },
+        );
+        let run = HELD.with(|h| h.borrow().current.as_ref().unwrap().run.clone());
+        let given_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut r = publish::run::Counted::new(
+            std::io::Read::take(std::io::repeat(0), 1536 * 1024),
+            run.clone(),
+            given_up,
+        );
+        std::io::copy(&mut r, &mut std::io::sink()).unwrap();
+        refresh(&app);
+        assert_eq!(
+            app.get_send_progress(),
+            "Uploader: 2/2 b.jpg, 1.5/3.0 MB (+1 set)"
+        );
+        assert_eq!(app.get_send_fraction(), 0.75);
+        assert_eq!(app.get_send_progress_short(), "Uploader 2/2, 75 %");
+
+        // Stop: the send asked to stop, the one waiting dropped.
+        crate::testing::click_id(&app, "Viewport::send-stop-text");
+        assert!(run.stopped());
+        assert!(app.get_send_stopping());
+        assert!(!busy() || HELD.with(|h| h.borrow().waiting.is_empty()));
+
+        // It ends, having failed a file: the card goes, the warning
+        // stays.
+        finished(&app, "1 file sent to Uploader; 1 failed".into(), true);
+        assert!(!app.get_send_running());
+        assert!(!busy());
+        assert_eq!(app.get_send_alert(), "1 file sent to Uploader; 1 failed");
+        assert_eq!(SENT.with(|s| s.borrow().len()), 1, "the second never went");
+        HOLD.with(|h| *h.borrow_mut() = false);
+        hold(Accounts::default());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The window closing with a send going stays up and asks; Keep
+    /// sending leaves it be; Stop and close stops the send, and the
+    /// window waits for it to end.
+    #[test]
+    fn closing_with_a_send_going_asks_first() {
+        let app = crate::testing::window(1);
+        install(&app);
+        assert!(!close_asked(&app), "nothing going: it closes");
+        let dir = crate::testing::scratch_dir("send-close");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, _) = two_jobs(&dir);
+        HOLD.with(|h| *h.borrow_mut() = true);
+        enqueue(&app, first);
+        assert!(close_asked(&app));
+        assert!(app.get_send_quit_asked());
+        crate::testing::click_id(&app, "App::send-keep-button");
+        assert!(!app.get_send_quit_asked());
+        let run = HELD.with(|h| h.borrow().current.as_ref().unwrap().run.clone());
+        assert!(!run.stopped(), "kept going");
+
+        assert!(close_asked(&app));
+        crate::testing::click_id(&app, "App::send-quit-button");
+        assert!(!app.get_send_quit_asked());
+        assert!(run.stopped());
+        assert!(HELD.with(|h| h.borrow().closing));
+        // Asked again while it stops: no second question.
+        assert!(close_asked(&app));
+        assert!(!app.get_send_quit_asked());
+        finished(&app, "1 file sent to Uploader; stopped".into(), false);
+        assert!(!busy());
+        HELD.with(|h| h.borrow_mut().closing = false);
+        HOLD.with(|h| *h.borrow_mut() = false);
+        hold(Accounts::default());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn a_report_reads_as_a_line() {
         let r = publish::Report {
@@ -1055,5 +1538,22 @@ mod shots_tmp {
                 .into(),
         );
         save(&app, &format!("{out}/5-send-failed.png"));
+        // 6: a send going, on the status line after its words.
+        app.set_send_alert("".into());
+        app.set_status("2 frames exported".into());
+        app.set_send_running(true);
+        app.set_send_progress(
+            "Immich (home NAS): 3/12 IMG_0003.tif, 48.2/121.6 MB (+1 set)".into(),
+        );
+        app.set_send_progress_short("Immich (home NAS) 3/12, 21 %".into());
+        app.set_send_fraction(0.21);
+        save(&app, &format!("{out}/6-send-status.png"));
+        // 6b: the same in the grid.
+        app.set_grid_open(true);
+        save(&app, &format!("{out}/6b-send-status-grid.png"));
+        app.set_grid_open(false);
+        // 7: the window closing with it going.
+        app.set_send_quit_asked(true);
+        save(&app, &format!("{out}/7-send-close.png"));
     }
 }
