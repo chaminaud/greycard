@@ -663,7 +663,9 @@ pub(crate) fn set_done(app: &App, set: &Arc<queue::Set>, tally: &queue::Tally) {
     // is the one used.
     let Some((account, _)) = account_of(&going.send.account) else {
         tracing::warn!("the account {} is gone: nothing sent", going.send.account);
-        app.set_status(tr!("not sent: the account {name} is gone", name = name).into());
+        let line = tr!("not sent: the account {name} is gone", name = name);
+        app.set_status(line.as_str().into());
+        app.set_send_alert(line.into());
         if let Some(dir) = &going.send.scratch {
             discard(dir);
         }
@@ -683,12 +685,17 @@ pub(crate) fn set_done(app: &App, set: &Arc<queue::Set>, tally: &queue::Tally) {
 }
 
 /// The send on a thread of its own, saying how it goes on the status
-/// line.
+/// line, and how it failed, in whole or in part, on the window's
+/// warning too.
 #[cfg(not(test))]
 fn spawn(app: &App, send: SendTo, config: Config, files: Vec<PathBuf>) {
     use greycard_publish::Step;
     use std::sync::atomic::AtomicBool;
     let weak = app.as_weak();
+    let warned = app.as_weak();
+    let warn = move |line: String| {
+        let _ = warned.upgrade_in_event_loop(move |app| app.set_send_alert(line.into()));
+    };
     let say = move |line: String| {
         let _ = weak.upgrade_in_event_loop(move |app| app.set_status(line.into()));
     };
@@ -711,7 +718,7 @@ fn spawn(app: &App, send: SendTo, config: Config, files: Vec<PathBuf>) {
                 Step::Filing { album } => tr!("filing into the album {album}...", album = album),
             })
         };
-        let line = match send
+        let (line, failed) = match send
             .plugin
             .send(&config, &send.to, &files, &mut step, &cancel)
         {
@@ -721,15 +728,22 @@ fn spawn(app: &App, send: SendTo, config: Config, files: Vec<PathBuf>) {
                 }
                 let line = report_line(name, &report);
                 tracing::info!("{line}");
-                line
+                let failed = !report.failed.is_empty();
+                (line, failed)
             }
             Err(e) => {
                 tracing::error!("{name}: {e}");
-                tr!("not sent to {plugin}: {why}", plugin = name, why = e)
+                (
+                    tr!("not sent to {plugin}: {why}", plugin = name, why = e),
+                    true,
+                )
             }
         };
         if let Some(dir) = &send.scratch {
             discard(dir);
+        }
+        if failed {
+            warn(line.clone());
         }
         say(line);
     };
@@ -925,6 +939,20 @@ mod tests {
         hold(Accounts::default());
     }
 
+    /// A failed send's warning stays over the window until its x.
+    #[test]
+    fn a_failed_send_warning_stays_until_closed() {
+        let app = crate::testing::window(1);
+        assert_eq!(crate::testing::count_id(&app, "App::send-alert-close"), 0);
+        app.set_send_alert("not sent to Immich: refused".into());
+        let mut close = crate::testing::all_by_id(&app, "App::send-alert-close");
+        assert_eq!(close.len(), 1);
+        let (at, size) = crate::testing::bounds_of(&close.pop().unwrap());
+        crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        assert_eq!(app.get_send_alert(), "");
+        assert_eq!(crate::testing::count_id(&app, "App::send-alert-close"), 0);
+    }
+
     #[test]
     fn a_report_reads_as_a_line() {
         let r = publish::Report {
@@ -1018,5 +1046,14 @@ mod shots_tmp {
         config_opened(&app);
         app.set_send_line("connected: 2 albums".into());
         save(&app, &format!("{out}/4-accounts.png"));
+        // 5: a send that failed, over the window.
+        app.set_send_config_open(false);
+        app.set_export_open(false);
+        app.set_send_alert(
+            "not sent to Immich (home NAS): http://nas.local:2283 cannot be reached: \
+             connection refused"
+                .into(),
+        );
+        save(&app, &format!("{out}/5-send-failed.png"));
     }
 }
