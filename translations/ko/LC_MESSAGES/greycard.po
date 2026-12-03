@@ -2781,11 +2781,11 @@ msgid "Selection"
 msgstr "선택 영역"
 
 #. The accounts window's title
-#: crates/greycard-slint/ui/panel/send_accounts.slint:91
+#: crates/greycard-slint/ui/panel/send_accounts.slint:92
 msgid "Publish to: accounts"
 msgstr "게시 대상: 계정"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:97
+#: crates/greycard-slint/ui/panel/send_accounts.slint:98
 msgid ""
 "The services an export can be sent to. Keys are kept apart from the settings "
 "and the presets."
@@ -2793,55 +2793,63 @@ msgstr ""
 "내보내기를 보낼 수 있는 서비스입니다. 키는 설정과 프리셋과 따로 보관됩니다."
 
 #. The accounts window, before any account is added
-#: crates/greycard-slint/ui/panel/send_accounts.slint:118
+#: crates/greycard-slint/ui/panel/send_accounts.slint:119
 msgid "No account yet: + adds one."
 msgstr "아직 계정이 없습니다: +로 추가합니다."
 
 #. The accounts window: add an account
-#: crates/greycard-slint/ui/panel/send_accounts.slint:163
+#: crates/greycard-slint/ui/panel/send_accounts.slint:164
 msgid "Add an account"
 msgstr "계정 추가"
 
 #. The accounts window: remove the account shown
-#: crates/greycard-slint/ui/panel/send_accounts.slint:178
+#: crates/greycard-slint/ui/panel/send_accounts.slint:179
 msgid "Remove the account"
 msgstr "계정 제거"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:200
+#: crates/greycard-slint/ui/panel/send_accounts.slint:201
 msgid "Service"
 msgstr "서비스"
 
 #. The accounts window: an account's name, as Send to lists it
-#: crates/greycard-slint/ui/panel/send_accounts.slint:218
+#: crates/greycard-slint/ui/panel/send_accounts.slint:219
 msgid "Home"
 msgstr "집"
 
 #. for a command, check that its program is found
-#: crates/greycard-slint/ui/panel/send_accounts.slint:260
+#: crates/greycard-slint/ui/panel/send_accounts.slint:261
 msgid "Connect"
 msgstr "연결"
 
 #. The accounts window: {} is the account's name
-#: crates/greycard-slint/ui/panel/send_accounts.slint:281
+#: crates/greycard-slint/ui/panel/send_accounts.slint:282
 msgid "Remove {}? A preset that sends to it will send nowhere."
 msgstr ""
 "{}을(를) 제거할까요? 여기로 보내는 프리셋은 아무 데도 보내지 않게 됩니다."
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:307
+#: crates/greycard-slint/ui/panel/send_accounts.slint:308
 msgid "Server"
 msgstr "서버"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:308
+#: crates/greycard-slint/ui/panel/send_accounts.slint:309
 msgid "API key"
 msgstr "API 키"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:309
+#: crates/greycard-slint/ui/panel/send_accounts.slint:310
 msgid "Command"
 msgstr "명령"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:310
+#: crates/greycard-slint/ui/panel/send_accounts.slint:311
 msgid "Timeout (min)"
 msgstr "제한 시간(분)"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:312
+msgid "Secret"
+msgstr "시크릿"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:313
+msgid "Code"
+msgstr "코드"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
@@ -7517,12 +7525,12 @@ msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "VRAM {need} GiB 필요, 사용 가능 {have}. '패치'를 사용하십시오."
 
 #. Send to: the plugin that runs a program of the user's choice on each file
-#: crates/greycard-ui/src/panel/send.rs:119
+#: crates/greycard-ui/src/panel/send.rs:128
 msgctxt "plugin"
 msgid "Command"
 msgstr "명령"
 
-#: crates/greycard-ui/src/panel/send.rs:129
+#: crates/greycard-ui/src/panel/send.rs:138
 msgid ""
 "Run once for each file written. {file} is the file's path, {name} its name, "
 "{folder} its folder; with none of them, the path goes last. No shell runs "
@@ -7532,107 +7540,125 @@ msgstr ""
 "폴더입니다. 셋 다 없으면 경로가 맨 끝에 붙습니다. 셸로 실행하지 않으므로 공백"
 "이 있는 단어는 따옴표로 묶으세요."
 
-#: crates/greycard-ui/src/panel/send.rs:187
+#: crates/greycard-ui/src/panel/send.rs:144
+msgid ""
+"Make a key and its secret at flickr.com/services/apps/create. Connect then "
+"opens Flickr to authorize greycard: type the code it shows, and Connect "
+"again."
+msgstr "flickr.com/services/apps/create 에서 키와 시크릿을 만드세요. 연결하면 Flickr 가 열려 greycard 를 승인할 수 있습니다. 표시된 코드를 입력하고 다시 연결하세요."
+
+#: crates/greycard-ui/src/panel/send.rs:199
 msgid "the account {id} to send to is gone: choose another in Publish to"
 msgstr "보낼 계정 {id}이(가) 없습니다: 게시 대상에서 다른 계정을 고르세요"
 
-#: crates/greycard-ui/src/panel/send.rs:193
+#: crates/greycard-ui/src/panel/send.rs:205
 msgid "{account} is not set up: {missing}"
 msgstr "{account}이(가) 설정되지 않았습니다: {missing}"
 
-#: crates/greycard-ui/src/panel/send.rs:199
+#: crates/greycard-ui/src/panel/send.rs:211
 msgid "the new album has no name"
 msgstr "새 앨범에 이름이 없습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:218
+#: crates/greycard-ui/src/panel/send.rs:230
 msgid "{field} is empty"
 msgstr "{field}이(가) 비어 있습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:262
-#: crates/greycard-ui/src/panel/send.rs:470
+#. Send to: a service whose authorization is still to give, in the accounts window
+#: crates/greycard-ui/src/panel/send.rs:242
+msgid "not authorized yet: Connect to authorize greycard"
+msgstr "아직 승인되지 않음: 연결하여 greycard 를 승인하세요"
+
+#: crates/greycard-ui/src/panel/send.rs:288
+#: crates/greycard-ui/src/panel/send.rs:496
 msgctxt "send to"
 msgid "None"
 msgstr "없음"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "New album"
 msgstr "새 앨범"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "No album"
 msgstr "앨범 없음"
 
 #. Send to: a command plugin checked, its program found
-#: crates/greycard-ui/src/panel/send.rs:609
+#: crates/greycard-ui/src/panel/send.rs:666
 msgid "ready: the program is found"
 msgstr "준비됨: 프로그램을 찾았습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:616
+#: crates/greycard-ui/src/panel/send.rs:673
 msgid "connected: {n} album"
 msgid_plural "connected: {n} albums"
 msgstr[0] "연결됨: 앨범 {n}개"
 
-#: crates/greycard-ui/src/panel/send.rs:687
+#. Send to: Connect opened the service's page in the browser
+#: crates/greycard-ui/src/panel/send.rs:694
+msgid ""
+"authorize greycard in the browser, then type the code shown and Connect again"
+msgstr "브라우저에서 greycard 를 승인한 뒤 표시된 코드를 입력하고 다시 연결하세요"
+
+#: crates/greycard-ui/src/panel/send.rs:768
 msgid "not sent: the account {name} is gone"
 msgstr "보내지 않음: 계정 {name}이(가) 없습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:872
+#: crates/greycard-ui/src/panel/send.rs:953
 msgid "{account}: filing into {album}..."
 msgstr "{account}: {album}에 넣는 중..."
 
-#: crates/greycard-ui/src/panel/send.rs:876
+#: crates/greycard-ui/src/panel/send.rs:957
 msgid "{account}: filing..."
 msgstr "{account}: 넣는 중..."
 
-#: crates/greycard-ui/src/panel/send.rs:881
+#: crates/greycard-ui/src/panel/send.rs:962
 msgid "{account}: {i}/{n} {file}, {part}"
 msgstr "{account}: {i}/{n} {file}, {part}"
 
-#: crates/greycard-ui/src/panel/send.rs:890
+#: crates/greycard-ui/src/panel/send.rs:971
 msgid "{account}: {i}/{n} {file}"
 msgstr "{account}: {i}/{n} {file}"
 
-#: crates/greycard-ui/src/panel/send.rs:898
+#: crates/greycard-ui/src/panel/send.rs:979
 msgid "{account} {i}/{n}, {percent} %"
 msgstr "{account} {i}/{n}, {percent}%"
 
-#: crates/greycard-ui/src/panel/send.rs:908
+#: crates/greycard-ui/src/panel/send.rs:989
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] " (+{n}세트)"
 
-#: crates/greycard-ui/src/panel/send.rs:1033
+#: crates/greycard-ui/src/panel/send.rs:1114
 msgid "stopping the send... the window closes once what went is filed"
 msgstr "보내기를 멈추는 중... 보낸 파일이 앨범에 들어가면 창이 닫힙니다"
 
-#: crates/greycard-ui/src/panel/send.rs:1075
+#: crates/greycard-ui/src/panel/send.rs:1156
 msgid "not sent to {plugin}: {why}"
 msgstr "{plugin}(으)로 보내지 않음: {why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1087
+#: crates/greycard-ui/src/panel/send.rs:1168
 msgid "not sent: {why}"
 msgstr "보내지 않음: {why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1110
+#: crates/greycard-ui/src/panel/send.rs:1191
 msgid "{n} file sent to {plugin}, into the new album {album}"
 msgid_plural "{n} files sent to {plugin}, into the new album {album}"
 msgstr[0] "{n}개 파일을 {plugin}의 새 앨범 {album}(으)로 보냈습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:1116
+#: crates/greycard-ui/src/panel/send.rs:1197
 msgid "{n} file sent to {plugin}, into {album}"
 msgid_plural "{n} files sent to {plugin}, into {album}"
 msgstr[0] "{n}개 파일을 {plugin}의 {album}(으)로 보냈습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:1122
+#: crates/greycard-ui/src/panel/send.rs:1203
 msgid "{n} file sent to {plugin}"
 msgid_plural "{n} files sent to {plugin}"
 msgstr[0] "{n}개 파일을 {plugin}(으)로 보냈습니다"
 
-#: crates/greycard-ui/src/panel/send.rs:1127
+#: crates/greycard-ui/src/panel/send.rs:1208
 msgid " ({n} there already)"
 msgstr " ({n}개는 이미 있음)"
 
-#: crates/greycard-ui/src/panel/send.rs:1131
+#: crates/greycard-ui/src/panel/send.rs:1212
 msgid "; {n} failed, {file} first: {why}"
 msgstr "; {n}개 실패, 처음은 {file}: {why}"
 

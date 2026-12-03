@@ -1,11 +1,11 @@
-# Publish to: export plugins, Immich, and a command (2026-12-02)
+# Publish to: export plugins, Immich, Flickr, and a command (2026-12-02)
 
 The export sheet gains a **Publish to** row: once a set's files are
-written, an account sends them on. Two plugins ship: **Immich**, into
-an album picked from the server's list or made by name, and
-**Command**, which runs a program of the user's choice once for each
-file written, so any uploader takes them (`immich upload`, a Flickr
-client, `rclone`, a script).
+written, an account sends them on. Three plugins ship: **Immich** and
+**Flickr**, each into an album picked from the account's list or made
+by name, and **Command**, which runs a program of the user's choice
+once for each file written, so any uploader takes them (`immich
+upload`, `rclone`, a script).
 
 **This reverses part of §195.** §195 kept Immich at the folder: an
 export into a folder Immich watches, or a post-export command such as
@@ -23,14 +23,16 @@ out.
 `Plugin` trait: its fields (a server, a key, a command line), whether
 it has places to list (`lists_targets`), `targets`, which lists them
 or only checks the setup, and `send`, handed the written files, a
-destination, a progress callback and a cancel flag. Immich and Command
-are its two users, and they differ in what the window must show (an
-album row and Connect, or neither and Check), so the trait carries
-what the window needs to draw either, and nothing more. It is not a
-layer for services not yet written: a service with a command-line
-uploader, Flickr among them (#265), is a Command account, with no
-code in greycard. A service gets a plugin of its own only when, like
-Immich, the window has to ask it something. This is not the
+destination, a progress callback and a cancel flag; `connect`, which
+lists the targets by default, also carries an authorization a step at
+a time (what to keep in the account, and a page to visit). Immich,
+Flickr and Command are its users, and they differ in what the window
+must show (an album row and Connect, or neither and Check), so the
+trait carries what the window needs to draw either, and nothing more.
+It is not a layer for services not yet written: a service with a
+command-line uploader is a Command account, with no code in greycard.
+A service gets a plugin of its own only when, like Immich and Flickr
+(#265), the window has to ask it something: here, its albums. This is not the
 out-of-process protocol the roadmap keeps for after 1.0 (an
 executable over stdin and stdout); Command is the nearest thing to it
 that needs no protocol. The crate knows nothing of an edit, the sheet
@@ -148,6 +150,32 @@ take its time. Stop ends the run going. Check finds
 the program on the `PATH` (with `PATHEXT` on Windows) or at the path
 typed. What a command does with a half-sent set or a duplicate is its
 own: greycard reports each file's run.
+
+**What a Flickr send does.** Flickr's API signs each request with
+OAuth 1.0a (HMAC-SHA1, through `ring`, already in the tree for TLS;
+tested against RFC 5849's own example). greycard ships no API key of
+its own: a key in the source of a GPL program is anyone's, and Flickr
+ties a key's use to its owner, so the user makes a non-commercial key
+and its secret for themselves, typed into the account like Immich's.
+Authorization is out of band (`oob`), since greycard has no page of
+its own for Flickr to come back to: Connect asks for a request token,
+keeps it in the account and opens Flickr's page in the browser
+(`perms=write`); the page shows a code, typed into the account's Code
+field; the next Connect trades both for an access token, kept in the
+account beside the key and never logged, and lists the albums. The
+code and the request token are taken out once used, or once refused,
+so a mistyped code starts again. A token Flickr later refuses (98,
+revoked) is dropped by the Connect that finds it. The sheet connects
+by itself only once the account is authorized: opening the browser is
+the user's to ask for. A send then mirrors Immich's: an album by name
+looked up first, the files streamed one at a time to
+`up.flickr.com/services/upload/` (its answer XML, a photo id or an
+error code), a refusal of the authorization or a lost connection
+stopping the send, and the photos filed at the end, `photosets.create`
+around the first and `photosets.addPhoto` for the rest (code 3, in the
+album already, no failure). Flickr keeps nothing by content, so a set
+sent twice is two sets of photos; nothing in greycard pretends
+otherwise.
 
 **Not yet.** Files sent as each is written, rather than once the set
 is; no stacking of the export over its raw in Immich; the command

@@ -324,10 +324,11 @@ queued twice shows twice.
 ## Publish to
 
 An export can go on once its files are written: to an
-[Immich](https://immich.app) server, into one of its albums, or to a
-program of your choice, run on each file. Where it goes is an
+[Immich](https://immich.app) server or to [Flickr](https://flickr.com),
+into one of your albums, or to a program of your choice, run on each
+file. Where it goes is an
 *account*, set up once under **Config...** beside the sheet's
-**Publish to** row: **+** adds one (Immich or Command), **-** takes
+**Publish to** row: **+** adds one (Immich, Flickr or Command), **-** takes
 the one shown out, and each field is kept as you type it. Two Immich
 servers, or two commands, are two accounts.
 
@@ -346,6 +347,18 @@ whose name is already an album's goes into that one, so a second
 export under the same name joins the first. A file Immich already has
 is still put in the album, and not sent twice.
 
+**Flickr.** Make a key for greycard at
+[flickr.com/services/apps/create](https://www.flickr.com/services/apps/create)
+(a non-commercial key), then fill in its **API key** and **Secret**.
+**Connect** opens Flickr in your browser to authorize greycard to
+upload; Flickr then shows a code. Type it under **Code** and press
+**Connect** again: the albums are listed, and from then on the sheet
+connects by itself. A code mistyped is cleared; **Connect** asks
+Flickr again. Albums work as for Immich, but Flickr keeps no file by
+its content, so exporting the same set twice sends it twice. To take
+greycard's access away, remove it from your Flickr account's
+**Apps you're using**.
+
 **Command.** Type the program and its arguments, as you would in a
 terminal: greycard runs it once for each file written. In it,
 `{file}` is the file's full path, `{name}` its name, and `{folder}`
@@ -355,9 +368,7 @@ quotes. **Check** says whether the program is found. For instance:
 
 - `immich upload --album Trip {file}`, Immich's own command-line tool.
 - `rclone copy {file} remote:photos`, to any rclone remote.
-- For Flickr, any uploader that takes a file's path, such as a script
-  of your own on the Flickr API: `python3 /home/me/flickr-up.py
-  --set Trip {file}`.
+- `python3 /home/me/up.py --set Trip {file}`, a script of your own.
 
 A run that ends in an error counts its file as failed, with the
 program's last line of error output, and the next file goes on. A run

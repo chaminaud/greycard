@@ -81,6 +81,9 @@ naga = { version = "30", features = ["wgsl-in"] }
 pollster = "0.4"
 rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.10"
+# HMAC-SHA1 and a nonce for Flickr's OAuth 1.0a signatures: already in
+# the tree through rustls, so no new crate is fetched.
+ring = "0.17"
 tar = "0.4"
 ureq = "3"
 wgpu = "30"

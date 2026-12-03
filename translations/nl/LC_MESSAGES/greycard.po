@@ -2808,11 +2808,11 @@ msgid "Selection"
 msgstr "Selectie"
 
 #. The accounts window's title
-#: crates/greycard-slint/ui/panel/send_accounts.slint:91
+#: crates/greycard-slint/ui/panel/send_accounts.slint:92
 msgid "Publish to: accounts"
 msgstr "Publiceren naar: accounts"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:97
+#: crates/greycard-slint/ui/panel/send_accounts.slint:98
 msgid ""
 "The services an export can be sent to. Keys are kept apart from the settings "
 "and the presets."
@@ -2821,56 +2821,64 @@ msgstr ""
 "apart van de instellingen en de voorinstellingen bewaard."
 
 #. The accounts window, before any account is added
-#: crates/greycard-slint/ui/panel/send_accounts.slint:118
+#: crates/greycard-slint/ui/panel/send_accounts.slint:119
 msgid "No account yet: + adds one."
 msgstr "Nog geen account: + voegt er een toe."
 
 #. The accounts window: add an account
-#: crates/greycard-slint/ui/panel/send_accounts.slint:163
+#: crates/greycard-slint/ui/panel/send_accounts.slint:164
 msgid "Add an account"
 msgstr "Een account toevoegen"
 
 #. The accounts window: remove the account shown
-#: crates/greycard-slint/ui/panel/send_accounts.slint:178
+#: crates/greycard-slint/ui/panel/send_accounts.slint:179
 msgid "Remove the account"
 msgstr "Het account verwijderen"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:200
+#: crates/greycard-slint/ui/panel/send_accounts.slint:201
 msgid "Service"
 msgstr "Dienst"
 
 #. The accounts window: an account's name, as Send to lists it
-#: crates/greycard-slint/ui/panel/send_accounts.slint:218
+#: crates/greycard-slint/ui/panel/send_accounts.slint:219
 msgid "Home"
 msgstr "Thuis"
 
 #. for a command, check that its program is found
-#: crates/greycard-slint/ui/panel/send_accounts.slint:260
+#: crates/greycard-slint/ui/panel/send_accounts.slint:261
 msgid "Connect"
 msgstr "Verbinden"
 
 #. The accounts window: {} is the account's name
-#: crates/greycard-slint/ui/panel/send_accounts.slint:281
+#: crates/greycard-slint/ui/panel/send_accounts.slint:282
 msgid "Remove {}? A preset that sends to it will send nowhere."
 msgstr ""
 "{} verwijderen? Een voorinstelling die ernaar stuurt, stuurt dan nergens "
 "meer naartoe."
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:307
+#: crates/greycard-slint/ui/panel/send_accounts.slint:308
 msgid "Server"
 msgstr "Server"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:308
+#: crates/greycard-slint/ui/panel/send_accounts.slint:309
 msgid "API key"
 msgstr "API-sleutel"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:309
+#: crates/greycard-slint/ui/panel/send_accounts.slint:310
 msgid "Command"
 msgstr "Opdracht"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:310
+#: crates/greycard-slint/ui/panel/send_accounts.slint:311
 msgid "Timeout (min)"
 msgstr "Time-out (min)"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:312
+msgid "Secret"
+msgstr "Geheim"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:313
+msgid "Code"
+msgstr "Code"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
@@ -7797,12 +7805,12 @@ msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "Heeft {need} GiB VRAM nodig, {have} beschikbaar. Gebruik Lap."
 
 #. Send to: the plugin that runs a program of the user's choice on each file
-#: crates/greycard-ui/src/panel/send.rs:119
+#: crates/greycard-ui/src/panel/send.rs:128
 msgctxt "plugin"
 msgid "Command"
 msgstr "Opdracht"
 
-#: crates/greycard-ui/src/panel/send.rs:129
+#: crates/greycard-ui/src/panel/send.rs:138
 msgid ""
 "Run once for each file written. {file} is the file's path, {name} its name, "
 "{folder} its folder; with none of them, the path goes last. No shell runs "
@@ -7813,116 +7821,134 @@ msgstr ""
 "als laatste. Geen shell voert het uit: zet een woord met spaties tussen "
 "aanhalingstekens."
 
-#: crates/greycard-ui/src/panel/send.rs:187
+#: crates/greycard-ui/src/panel/send.rs:144
+msgid ""
+"Make a key and its secret at flickr.com/services/apps/create. Connect then "
+"opens Flickr to authorize greycard: type the code it shows, and Connect "
+"again."
+msgstr "Maak een sleutel en het geheim ervan aan op flickr.com/services/apps/create. Verbinden opent dan Flickr om greycard te machtigen: typ de getoonde code en klik opnieuw op Verbinden."
+
+#: crates/greycard-ui/src/panel/send.rs:199
 msgid "the account {id} to send to is gone: choose another in Publish to"
 msgstr ""
 "het account {id} om naar te sturen bestaat niet meer: kies een ander bij "
 "Publiceren naar"
 
-#: crates/greycard-ui/src/panel/send.rs:193
+#: crates/greycard-ui/src/panel/send.rs:205
 msgid "{account} is not set up: {missing}"
 msgstr "{account} is niet ingesteld: {missing}"
 
-#: crates/greycard-ui/src/panel/send.rs:199
+#: crates/greycard-ui/src/panel/send.rs:211
 msgid "the new album has no name"
 msgstr "het nieuwe album heeft geen naam"
 
-#: crates/greycard-ui/src/panel/send.rs:218
+#: crates/greycard-ui/src/panel/send.rs:230
 msgid "{field} is empty"
 msgstr "{field} is leeg"
 
-#: crates/greycard-ui/src/panel/send.rs:262
-#: crates/greycard-ui/src/panel/send.rs:470
+#. Send to: a service whose authorization is still to give, in the accounts window
+#: crates/greycard-ui/src/panel/send.rs:242
+msgid "not authorized yet: Connect to authorize greycard"
+msgstr "nog niet gemachtigd: Verbinden om greycard te machtigen"
+
+#: crates/greycard-ui/src/panel/send.rs:288
+#: crates/greycard-ui/src/panel/send.rs:496
 msgctxt "send to"
 msgid "None"
 msgstr "Geen"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "New album"
 msgstr "Nieuw album"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "No album"
 msgstr "Geen album"
 
 #. Send to: a command plugin checked, its program found
-#: crates/greycard-ui/src/panel/send.rs:609
+#: crates/greycard-ui/src/panel/send.rs:666
 msgid "ready: the program is found"
 msgstr "klaar: het programma is gevonden"
 
-#: crates/greycard-ui/src/panel/send.rs:616
+#: crates/greycard-ui/src/panel/send.rs:673
 msgid "connected: {n} album"
 msgid_plural "connected: {n} albums"
 msgstr[0] "verbonden: {n} album"
 msgstr[1] "verbonden: {n} albums"
 
-#: crates/greycard-ui/src/panel/send.rs:687
+#. Send to: Connect opened the service's page in the browser
+#: crates/greycard-ui/src/panel/send.rs:694
+msgid ""
+"authorize greycard in the browser, then type the code shown and Connect again"
+msgstr "machtig greycard in de browser, typ dan de getoonde code en Verbind opnieuw"
+
+#: crates/greycard-ui/src/panel/send.rs:768
 msgid "not sent: the account {name} is gone"
 msgstr "niet verstuurd: het account {name} bestaat niet meer"
 
-#: crates/greycard-ui/src/panel/send.rs:872
+#: crates/greycard-ui/src/panel/send.rs:953
 msgid "{account}: filing into {album}..."
 msgstr "{account}: in {album} zetten..."
 
-#: crates/greycard-ui/src/panel/send.rs:876
+#: crates/greycard-ui/src/panel/send.rs:957
 msgid "{account}: filing..."
 msgstr "{account}: in album zetten..."
 
-#: crates/greycard-ui/src/panel/send.rs:881
+#: crates/greycard-ui/src/panel/send.rs:962
 msgid "{account}: {i}/{n} {file}, {part}"
 msgstr "{account}: {i}/{n} {file}, {part}"
 
-#: crates/greycard-ui/src/panel/send.rs:890
+#: crates/greycard-ui/src/panel/send.rs:971
 msgid "{account}: {i}/{n} {file}"
 msgstr "{account}: {i}/{n} {file}"
 
-#: crates/greycard-ui/src/panel/send.rs:898
+#: crates/greycard-ui/src/panel/send.rs:979
 msgid "{account} {i}/{n}, {percent} %"
 msgstr "{account} {i}/{n}, {percent} %"
 
-#: crates/greycard-ui/src/panel/send.rs:908
+#: crates/greycard-ui/src/panel/send.rs:989
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] " (+{n} set)"
 msgstr[1] " (+{n} sets)"
 
-#: crates/greycard-ui/src/panel/send.rs:1033
+#: crates/greycard-ui/src/panel/send.rs:1114
 msgid "stopping the send... the window closes once what went is filed"
 msgstr ""
 "het versturen stopt... het venster sluit zodra wat verstuurd is in het album "
 "staat"
 
-#: crates/greycard-ui/src/panel/send.rs:1075
+#: crates/greycard-ui/src/panel/send.rs:1156
 msgid "not sent to {plugin}: {why}"
 msgstr "niet verstuurd naar {plugin}: {why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1087
+#: crates/greycard-ui/src/panel/send.rs:1168
 msgid "not sent: {why}"
 msgstr "niet verstuurd: {why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1110
+#: crates/greycard-ui/src/panel/send.rs:1191
 msgid "{n} file sent to {plugin}, into the new album {album}"
 msgid_plural "{n} files sent to {plugin}, into the new album {album}"
 msgstr[0] "{n} bestand naar {plugin} gestuurd, in het nieuwe album {album}"
 msgstr[1] "{n} bestanden naar {plugin} gestuurd, in het nieuwe album {album}"
 
-#: crates/greycard-ui/src/panel/send.rs:1116
+#: crates/greycard-ui/src/panel/send.rs:1197
 msgid "{n} file sent to {plugin}, into {album}"
 msgid_plural "{n} files sent to {plugin}, into {album}"
 msgstr[0] "{n} bestand naar {plugin} gestuurd, in {album}"
 msgstr[1] "{n} bestanden naar {plugin} gestuurd, in {album}"
 
-#: crates/greycard-ui/src/panel/send.rs:1122
+#: crates/greycard-ui/src/panel/send.rs:1203
 msgid "{n} file sent to {plugin}"
 msgid_plural "{n} files sent to {plugin}"
 msgstr[0] "{n} bestand naar {plugin} gestuurd"
 msgstr[1] "{n} bestanden naar {plugin} gestuurd"
 
-#: crates/greycard-ui/src/panel/send.rs:1127
+#: crates/greycard-ui/src/panel/send.rs:1208
 msgid " ({n} there already)"
 msgstr " ({n} al aanwezig)"
 
-#: crates/greycard-ui/src/panel/send.rs:1131
+#: crates/greycard-ui/src/panel/send.rs:1212
 msgid "; {n} failed, {file} first: {why}"
 msgstr "; {n} mislukt, eerst {file}: {why}"
 

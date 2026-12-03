@@ -2784,11 +2784,11 @@ msgid "Selection"
 msgstr "選択"
 
 #. The accounts window's title
-#: crates/greycard-slint/ui/panel/send_accounts.slint:91
+#: crates/greycard-slint/ui/panel/send_accounts.slint:92
 msgid "Publish to: accounts"
 msgstr "公開先：アカウント"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:97
+#: crates/greycard-slint/ui/panel/send_accounts.slint:98
 msgid ""
 "The services an export can be sent to. Keys are kept apart from the settings "
 "and the presets."
@@ -2796,54 +2796,62 @@ msgstr ""
 "書き出しを送れるサービスです。キーは設定やプリセットとは別に保管されます。"
 
 #. The accounts window, before any account is added
-#: crates/greycard-slint/ui/panel/send_accounts.slint:118
+#: crates/greycard-slint/ui/panel/send_accounts.slint:119
 msgid "No account yet: + adds one."
 msgstr "アカウントはまだありません：+ で追加します。"
 
 #. The accounts window: add an account
-#: crates/greycard-slint/ui/panel/send_accounts.slint:163
+#: crates/greycard-slint/ui/panel/send_accounts.slint:164
 msgid "Add an account"
 msgstr "アカウントを追加"
 
 #. The accounts window: remove the account shown
-#: crates/greycard-slint/ui/panel/send_accounts.slint:178
+#: crates/greycard-slint/ui/panel/send_accounts.slint:179
 msgid "Remove the account"
 msgstr "アカウントを削除"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:200
+#: crates/greycard-slint/ui/panel/send_accounts.slint:201
 msgid "Service"
 msgstr "サービス"
 
 #. The accounts window: an account's name, as Send to lists it
-#: crates/greycard-slint/ui/panel/send_accounts.slint:218
+#: crates/greycard-slint/ui/panel/send_accounts.slint:219
 msgid "Home"
 msgstr "自宅"
 
 #. for a command, check that its program is found
-#: crates/greycard-slint/ui/panel/send_accounts.slint:260
+#: crates/greycard-slint/ui/panel/send_accounts.slint:261
 msgid "Connect"
 msgstr "接続"
 
 #. The accounts window: {} is the account's name
-#: crates/greycard-slint/ui/panel/send_accounts.slint:281
+#: crates/greycard-slint/ui/panel/send_accounts.slint:282
 msgid "Remove {}? A preset that sends to it will send nowhere."
 msgstr "{} を削除しますか？ここへ送るプリセットはどこにも送らなくなります。"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:307
+#: crates/greycard-slint/ui/panel/send_accounts.slint:308
 msgid "Server"
 msgstr "サーバー"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:308
+#: crates/greycard-slint/ui/panel/send_accounts.slint:309
 msgid "API key"
 msgstr "API キー"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:309
+#: crates/greycard-slint/ui/panel/send_accounts.slint:310
 msgid "Command"
 msgstr "コマンド"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:310
+#: crates/greycard-slint/ui/panel/send_accounts.slint:311
 msgid "Timeout (min)"
 msgstr "タイムアウト（分）"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:312
+msgid "Secret"
+msgstr "シークレット"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:313
+msgid "Code"
+msgstr "コード"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
@@ -7525,12 +7533,12 @@ msgstr ""
 "ださい。"
 
 #. Send to: the plugin that runs a program of the user's choice on each file
-#: crates/greycard-ui/src/panel/send.rs:119
+#: crates/greycard-ui/src/panel/send.rs:128
 msgctxt "plugin"
 msgid "Command"
 msgstr "コマンド"
 
-#: crates/greycard-ui/src/panel/send.rs:129
+#: crates/greycard-ui/src/panel/send.rs:138
 msgid ""
 "Run once for each file written. {file} is the file's path, {name} its name, "
 "{folder} its folder; with none of them, the path goes last. No shell runs "
@@ -7540,107 +7548,125 @@ msgstr ""
 "前、{folder} はフォルダーです。どれもなければパスが最後に付きます。シェルは使"
 "わないので、空白を含む語は引用符で囲んでください。"
 
-#: crates/greycard-ui/src/panel/send.rs:187
+#: crates/greycard-ui/src/panel/send.rs:144
+msgid ""
+"Make a key and its secret at flickr.com/services/apps/create. Connect then "
+"opens Flickr to authorize greycard: type the code it shows, and Connect "
+"again."
+msgstr "flickr.com/services/apps/create でキーとそのシークレットを作成します。接続すると Flickr が開き greycard を承認できます。表示されたコードを入力し、もう一度接続してください。"
+
+#: crates/greycard-ui/src/panel/send.rs:199
 msgid "the account {id} to send to is gone: choose another in Publish to"
 msgstr "送り先のアカウント {id} がありません：公開先で別のものを選んでください"
 
-#: crates/greycard-ui/src/panel/send.rs:193
+#: crates/greycard-ui/src/panel/send.rs:205
 msgid "{account} is not set up: {missing}"
 msgstr "{account} は設定されていません：{missing}"
 
-#: crates/greycard-ui/src/panel/send.rs:199
+#: crates/greycard-ui/src/panel/send.rs:211
 msgid "the new album has no name"
 msgstr "新しいアルバムに名前がありません"
 
-#: crates/greycard-ui/src/panel/send.rs:218
+#: crates/greycard-ui/src/panel/send.rs:230
 msgid "{field} is empty"
 msgstr "{field} が空です"
 
-#: crates/greycard-ui/src/panel/send.rs:262
-#: crates/greycard-ui/src/panel/send.rs:470
+#. Send to: a service whose authorization is still to give, in the accounts window
+#: crates/greycard-ui/src/panel/send.rs:242
+msgid "not authorized yet: Connect to authorize greycard"
+msgstr "まだ承認されていません：接続して greycard を承認してください"
+
+#: crates/greycard-ui/src/panel/send.rs:288
+#: crates/greycard-ui/src/panel/send.rs:496
 msgctxt "send to"
 msgid "None"
 msgstr "なし"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "New album"
 msgstr "新しいアルバム"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "No album"
 msgstr "アルバムなし"
 
 #. Send to: a command plugin checked, its program found
-#: crates/greycard-ui/src/panel/send.rs:609
+#: crates/greycard-ui/src/panel/send.rs:666
 msgid "ready: the program is found"
 msgstr "準備完了：プログラムが見つかりました"
 
-#: crates/greycard-ui/src/panel/send.rs:616
+#: crates/greycard-ui/src/panel/send.rs:673
 msgid "connected: {n} album"
 msgid_plural "connected: {n} albums"
 msgstr[0] "接続しました：アルバム {n} 件"
 
-#: crates/greycard-ui/src/panel/send.rs:687
+#. Send to: Connect opened the service's page in the browser
+#: crates/greycard-ui/src/panel/send.rs:694
+msgid ""
+"authorize greycard in the browser, then type the code shown and Connect again"
+msgstr "ブラウザーで greycard を承認し、表示されたコードを入力してもう一度接続してください"
+
+#: crates/greycard-ui/src/panel/send.rs:768
 msgid "not sent: the account {name} is gone"
 msgstr "送信していません：アカウント {name} がありません"
 
-#: crates/greycard-ui/src/panel/send.rs:872
+#: crates/greycard-ui/src/panel/send.rs:953
 msgid "{account}: filing into {album}..."
 msgstr "{account}：{album} に整理中..."
 
-#: crates/greycard-ui/src/panel/send.rs:876
+#: crates/greycard-ui/src/panel/send.rs:957
 msgid "{account}: filing..."
 msgstr "{account}：整理中..."
 
-#: crates/greycard-ui/src/panel/send.rs:881
+#: crates/greycard-ui/src/panel/send.rs:962
 msgid "{account}: {i}/{n} {file}, {part}"
 msgstr "{account}：{i}/{n} {file}、{part}"
 
-#: crates/greycard-ui/src/panel/send.rs:890
+#: crates/greycard-ui/src/panel/send.rs:971
 msgid "{account}: {i}/{n} {file}"
 msgstr "{account}：{i}/{n} {file}"
 
-#: crates/greycard-ui/src/panel/send.rs:898
+#: crates/greycard-ui/src/panel/send.rs:979
 msgid "{account} {i}/{n}, {percent} %"
 msgstr "{account} {i}/{n}、{percent} %"
 
-#: crates/greycard-ui/src/panel/send.rs:908
+#: crates/greycard-ui/src/panel/send.rs:989
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] "（+{n} セット）"
 
-#: crates/greycard-ui/src/panel/send.rs:1033
+#: crates/greycard-ui/src/panel/send.rs:1114
 msgid "stopping the send... the window closes once what went is filed"
 msgstr "送信を停止中... 送信済みのものがアルバムに入るとウィンドウが閉じます"
 
-#: crates/greycard-ui/src/panel/send.rs:1075
+#: crates/greycard-ui/src/panel/send.rs:1156
 msgid "not sent to {plugin}: {why}"
 msgstr "{plugin} に送信していません：{why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1087
+#: crates/greycard-ui/src/panel/send.rs:1168
 msgid "not sent: {why}"
 msgstr "送信していません：{why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1110
+#: crates/greycard-ui/src/panel/send.rs:1191
 msgid "{n} file sent to {plugin}, into the new album {album}"
 msgid_plural "{n} files sent to {plugin}, into the new album {album}"
 msgstr[0] "{n} 件を {plugin} の新しいアルバム {album} に送信しました"
 
-#: crates/greycard-ui/src/panel/send.rs:1116
+#: crates/greycard-ui/src/panel/send.rs:1197
 msgid "{n} file sent to {plugin}, into {album}"
 msgid_plural "{n} files sent to {plugin}, into {album}"
 msgstr[0] "{n} 件を {plugin} の {album} に送信しました"
 
-#: crates/greycard-ui/src/panel/send.rs:1122
+#: crates/greycard-ui/src/panel/send.rs:1203
 msgid "{n} file sent to {plugin}"
 msgid_plural "{n} files sent to {plugin}"
 msgstr[0] "{n} 件を {plugin} に送信しました"
 
-#: crates/greycard-ui/src/panel/send.rs:1127
+#: crates/greycard-ui/src/panel/send.rs:1208
 msgid " ({n} there already)"
 msgstr "（{n} 件は既存）"
 
-#: crates/greycard-ui/src/panel/send.rs:1131
+#: crates/greycard-ui/src/panel/send.rs:1212
 msgid "; {n} failed, {file} first: {why}"
 msgstr "；{n} 件失敗、最初は {file}：{why}"
 

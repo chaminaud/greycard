@@ -18,6 +18,7 @@
 //! queued set names the account and the place, never the key.
 
 pub mod command;
+pub mod flickr;
 pub mod immich;
 pub mod multipart;
 pub mod run;
@@ -77,6 +78,29 @@ pub enum Destination {
     /// Into the target of that name, made first when there is none: a
     /// second set sent under the same name joins the first's.
     New { name: String },
+}
+
+/// What Connect came to, past what it keeps in the account.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Then {
+    /// The places it can send to: set up and authorized.
+    Listed(Vec<Target>),
+    /// The user has a step to take in the browser, at this address (a
+    /// service's own page to authorize greycard), then Connect again.
+    Visit(String),
+    /// The service refused, as this sentence says; what was kept still
+    /// is (a stale authorization dropped, so the next Connect asks
+    /// again).
+    Refused(String),
+}
+
+/// What Connect came to: keys to set in the account's setup (`None`
+/// to take one out), such as the tokens an authorization gave, and
+/// what follows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connection {
+    pub keep: Vec<(String, Option<String>)>,
+    pub then: Then,
 }
 
 /// What a plugin says as it goes.
@@ -159,9 +183,23 @@ pub trait Plugin: Send + Sync {
             .find(|f| config.get(f.key).is_none_or(|v| v.trim().is_empty()))
             .map(|f| format!("{} is empty", f.label))
     }
+    /// What is missing before it can send, past its fields: an
+    /// authorization not yet given. None when it can send.
+    fn ready(&self, config: &Config) -> Option<String> {
+        self.missing(config)
+    }
     /// The places it can send to under `config`, which also checks the
     /// setup: a wrong key or address is the error.
     fn targets(&self, config: &Config) -> Result<Vec<Target>>;
+    /// Connect: by default the places listed. A plugin with an
+    /// authorization to take (Flickr) takes it here, a step a Connect,
+    /// keeping what it got in the account.
+    fn connect(&self, config: &Config) -> Result<Connection> {
+        Ok(Connection {
+            keep: Vec::new(),
+            then: Then::Listed(self.targets(config)?),
+        })
+    }
     /// Send `files` to `to` under `config`, saying each step to
     /// `step`, counting each file's bytes on `run`, and stopping once
     /// `run` is stopped, between files or in one. A file that fails is
@@ -179,7 +217,7 @@ pub trait Plugin: Send + Sync {
 
 /// Every plugin this build has, in the order the sheet lists them.
 pub fn all() -> &'static [&'static dyn Plugin] {
-    static ALL: [&dyn Plugin; 2] = [&immich::Immich, &command::Command];
+    static ALL: [&dyn Plugin; 3] = [&immich::Immich, &flickr::Flickr, &command::Command];
     &ALL
 }
 

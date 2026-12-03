@@ -27,7 +27,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use greycard_publish::store::{Account, Accounts};
-use greycard_publish::{self as publish, Config, Destination, FieldKind, Plugin, Target};
+use greycard_publish::{
+    self as publish, Config, Connection, Destination, FieldKind, Plugin, Target, Then,
+};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::sheet::{NEW_ALBUM, Sheet};
@@ -93,6 +95,9 @@ thread_local! {
     /// A test's sends kept going, so their card can be looked at.
     #[cfg(test)]
     static HOLD: RefCell<bool> = const { RefCell::new(false) };
+    /// The pages Connect would have opened in the browser.
+    #[cfg(test)]
+    static VISITED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A plugin field's words in the window's language, by its key; the
@@ -107,6 +112,10 @@ fn field_words(key: &str, english: &str) -> String {
         "command" => tr!("Command"),
         // Send to: the longest a command may run on one file, in minutes
         "timeout" => tr!("Timeout (min)"),
+        // Send to: the secret a service gives with its API key
+        "api_secret" => tr!("Secret"),
+        // Send to: the code a service's page shows once greycard is authorized there
+        "code" => tr!("Code"),
         _ => english.to_string(),
     }
 }
@@ -130,6 +139,9 @@ fn plugin_hint(plugin: &dyn Plugin) -> String {
             file = "{file}",
             name = "{name}",
             folder = "{folder}"
+        ),
+        "flickr" => tr!(
+            "Make a key and its secret at flickr.com/services/apps/create. Connect then opens Flickr to authorize greycard: type the code it shows, and Connect again."
         ),
         _ => String::new(),
     }
@@ -188,7 +200,7 @@ pub(crate) fn problem(s: &Sheet) -> Option<String> {
             id = s.send
         ));
     };
-    if let Some(missing) = missing(plugin, &account.config) {
+    if let Some(missing) = not_ready(plugin, &account.config) {
         return Some(tr!(
             "{account} is not set up: {missing}",
             account = account.name,
@@ -218,6 +230,20 @@ fn missing(plugin: &dyn Plugin, config: &Config) -> Option<String> {
             .map(|f| tr!("{field} is empty", field = field_words(f.key, f.label)))
             .unwrap_or(said),
     )
+}
+
+/// Why `plugin` cannot send with `config` yet, in the window's words:
+/// a field empty, or an authorization not given yet.
+fn not_ready(plugin: &dyn Plugin, config: &Config) -> Option<String> {
+    missing(plugin, config).or_else(|| {
+        let said = plugin.ready(config)?;
+        Some(if said.starts_with("not authorized yet") {
+            // Send to: a service whose authorization is still to give, in the accounts window
+            tr!("not authorized yet: Connect to authorize greycard")
+        } else {
+            said
+        })
+    })
 }
 
 /// A folder of its own for a set sent and not kept, in the system's
@@ -553,13 +579,15 @@ pub(crate) fn connect_once(app: &App) {
         return;
     };
     let asked = HELD.with(|h| h.borrow().fetched.contains(&account.id));
-    if !asked && missing(plugin, &account.config).is_none() {
+    // Not before it is authorized: a Connect that opens the browser is
+    // the user's to ask for.
+    if !asked && not_ready(plugin, &account.config).is_none() {
         connect(app, account, plugin);
     }
 }
 
-/// Check an account's setup and list its albums, off the window's
-/// thread.
+/// Check an account's setup and list its albums, or take the next step
+/// of its authorization, off the window's thread.
 fn connect(app: &App, account: Account, plugin: &'static dyn Plugin) {
     if let Some(missing) = missing(plugin, &account.config) {
         app.set_send_line(missing.into());
@@ -577,7 +605,7 @@ fn connect(app: &App, account: Account, plugin: &'static dyn Plugin) {
     app.set_send_connecting(true);
     let weak = app.as_weak();
     let id = account.id.clone();
-    let answered = move |albums: publish::Result<Vec<Target>>| {
+    let answered = move |albums: publish::Result<Connection>| {
         let _ = weak.upgrade_in_event_loop(move |app| {
             if HELD.with(|h| h.borrow().turn) != turn {
                 return;
@@ -595,14 +623,43 @@ fn connect(app: &App, account: Account, plugin: &'static dyn Plugin) {
     #[cfg(not(test))]
     std::thread::Builder::new()
         .name("send-connect".into())
-        .spawn(move || answered(plugin.targets(&account.config)))
+        .spawn(move || answered(plugin.connect(&account.config)))
         .map(|_| ())
         .unwrap_or_else(|e| tracing::warn!("send to: no thread to connect on: {e}"));
 }
 
-/// What Connect came to for the account `id`: the albums listed, or
-/// why not.
-fn listed(app: &App, id: &str, albums: publish::Result<Vec<Target>>) {
+/// What Connect came to for the account `id`: what it keeps written to
+/// the account, then the albums listed, a page to visit, or why not.
+fn listed(app: &App, id: &str, answer: publish::Result<Connection>) {
+    let albums = match answer {
+        Ok(Connection { keep: kept, then }) => {
+            if !kept.is_empty() {
+                HELD.with(|h| {
+                    let mut h = h.borrow_mut();
+                    if let Some(a) = h.accounts.accounts.iter_mut().find(|a| a.id == id) {
+                        for (key, value) in kept {
+                            match value {
+                                Some(v) => a.config.insert(key, v),
+                                None => a.config.remove(&key),
+                            };
+                        }
+                        keep(&h);
+                    }
+                });
+                // The fields shown follow: a code used is taken out.
+                show_config(app);
+            }
+            match then {
+                Then::Listed(albums) => Ok(albums),
+                Then::Visit(url) => {
+                    visit(app, id, url);
+                    return;
+                }
+                Then::Refused(why) => Err(why),
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    };
     match albums {
         Ok(_) if !lists_albums(id) => {
             // Send to: a command plugin checked, its program found
@@ -619,13 +676,36 @@ fn listed(app: &App, id: &str, albums: publish::Result<Vec<Target>>) {
         }
         Err(e) => {
             tracing::warn!("{id}: {e}");
-            app.set_send_line(e.to_string().into());
+            app.set_send_line(e.into());
             app.set_send_line_warn(true);
         }
     }
     if app.get_export_send() == id {
         show_albums(app);
     }
+}
+
+/// A step of an authorization to take in the browser: its page opened,
+/// off the window's thread, and the next step said.
+fn visit(app: &App, id: &str, url: String) {
+    tracing::info!("{id}: the browser opened to authorize greycard");
+    app.set_send_line(
+        // Send to: Connect opened the service's page in the browser
+        tr!("authorize greycard in the browser, then type the code shown and Connect again").into(),
+    );
+    app.set_send_line_warn(false);
+    #[cfg(test)]
+    VISITED.with(|v| v.borrow_mut().push(url));
+    #[cfg(not(test))]
+    std::thread::Builder::new()
+        .name("send-authorize".into())
+        .spawn(move || {
+            if let Err(e) = crate::web::open_url(&url) {
+                tracing::warn!("the browser did not open ({e}): {url}");
+            }
+        })
+        .map(|_| ())
+        .unwrap_or_else(|e| tracing::warn!("send to: no thread to open the browser on: {e}"));
 }
 
 /// A set started that has somewhere to go: noted, so its files are
@@ -1291,6 +1371,96 @@ mod tests {
         hold(Accounts::default());
     }
 
+    /// Flickr: not ready before its authorization; a Connect that asks
+    /// for one keeps the request token, opens the page and says what to
+    /// do; the next, with the code, keeps the access token and takes
+    /// the code out.
+    #[test]
+    fn flickr_is_authorized_through_the_browser() {
+        let app = crate::testing::window(1);
+        install(&app);
+        let mut accounts = Accounts::default();
+        let id = accounts.add(&publish::flickr::Flickr);
+        hold(accounts);
+        let set = |pairs: &[(&str, &str)]| {
+            HELD.with(|h| {
+                let mut h = h.borrow_mut();
+                let c = &mut h.accounts.get_mut(&id).unwrap().config;
+                for (k, v) in pairs {
+                    c.insert(k.to_string(), v.to_string());
+                }
+            })
+        };
+        let config = || HELD.with(|h| h.borrow().accounts.get(&id).unwrap().config.clone());
+        let s = Sheet {
+            send: id.clone(),
+            ..Sheet::default()
+        };
+        assert_eq!(
+            problem(&s).as_deref(),
+            Some("Flickr is not set up: API key is empty")
+        );
+        set(&[("api_key", "k"), ("api_secret", "s")]);
+        assert_eq!(
+            problem(&s).as_deref(),
+            Some("Flickr is not set up: not authorized yet: Connect to authorize greycard")
+        );
+
+        listed(
+            &app,
+            &id,
+            Ok(Connection {
+                keep: vec![("request_token".into(), Some("RT".into()))],
+                then: Then::Visit("https://flickr.test/authorize".into()),
+            }),
+        );
+        assert_eq!(
+            config().get("request_token").map(String::as_str),
+            Some("RT")
+        );
+        assert!(
+            app.get_send_line()
+                .starts_with("authorize greycard in the browser")
+        );
+        assert!(!app.get_send_line_warn());
+        assert_eq!(
+            VISITED.with(|v| v.borrow_mut().drain(..).collect::<Vec<_>>()),
+            ["https://flickr.test/authorize"]
+        );
+
+        set(&[("code", "123-456-789")]);
+        listed(
+            &app,
+            &id,
+            Ok(Connection {
+                keep: vec![
+                    ("access_token".into(), Some("AT".into())),
+                    ("access_secret".into(), Some("AS".into())),
+                    ("request_token".into(), None),
+                    ("code".into(), None),
+                ],
+                then: Then::Listed(Vec::new()),
+            }),
+        );
+        let c = config();
+        assert_eq!(c.get("access_token").map(String::as_str), Some("AT"));
+        assert!(!c.contains_key("code") && !c.contains_key("request_token"));
+        assert_eq!(app.get_send_line(), "connected: 0 albums");
+        assert_eq!(problem(&s), None);
+
+        listed(
+            &app,
+            &id,
+            Ok(Connection {
+                keep: vec![("access_token".into(), None)],
+                then: Then::Refused("Flickr refused the authorization".into()),
+            }),
+        );
+        assert!(app.get_send_line_warn());
+        assert!(problem(&s).is_some());
+        hold(Accounts::default());
+    }
+
     /// A failed send's warning stays over the window until its x.
     #[test]
     fn a_failed_send_warning_stays_until_closed() {
@@ -1529,6 +1699,20 @@ mod shots_tmp {
         config_opened(&app);
         app.set_send_line("connected: 2 albums".into());
         save(&app, &format!("{out}/4-accounts.png"));
+        // 4b: a Flickr account, its authorization asked.
+        let flickr = HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            let id = h.accounts.add(&publish::flickr::Flickr);
+            h.accounts.get_mut(&id).unwrap().config.extend([
+                ("api_key".to_string(), "0f3c9a2e5b7d4e1f".to_string()),
+                ("api_secret".to_string(), "9a8b7c6d".to_string()),
+            ]);
+            h.accounts.accounts.len() - 1
+        });
+        show(&app);
+        config_selected(&app, flickr as i32);
+        visit(&app, "flickr", "https://flickr.test/".into());
+        save(&app, &format!("{out}/4b-accounts-flickr.png"));
         // 5: a send that failed, over the window.
         app.set_send_config_open(false);
         app.set_export_open(false);

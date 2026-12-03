@@ -2771,65 +2771,73 @@ msgid "Selection"
 msgstr "選取範圍"
 
 #. The accounts window's title
-#: crates/greycard-slint/ui/panel/send_accounts.slint:91
+#: crates/greycard-slint/ui/panel/send_accounts.slint:92
 msgid "Publish to: accounts"
 msgstr "發佈到：帳號"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:97
+#: crates/greycard-slint/ui/panel/send_accounts.slint:98
 msgid ""
 "The services an export can be sent to. Keys are kept apart from the settings "
 "and the presets."
 msgstr "匯出可以傳送到的服務。金鑰與設定和預設分開保存。"
 
 #. The accounts window, before any account is added
-#: crates/greycard-slint/ui/panel/send_accounts.slint:118
+#: crates/greycard-slint/ui/panel/send_accounts.slint:119
 msgid "No account yet: + adds one."
 msgstr "還沒有帳號：+ 可新增一個。"
 
 #. The accounts window: add an account
-#: crates/greycard-slint/ui/panel/send_accounts.slint:163
+#: crates/greycard-slint/ui/panel/send_accounts.slint:164
 msgid "Add an account"
 msgstr "新增帳號"
 
 #. The accounts window: remove the account shown
-#: crates/greycard-slint/ui/panel/send_accounts.slint:178
+#: crates/greycard-slint/ui/panel/send_accounts.slint:179
 msgid "Remove the account"
 msgstr "移除帳號"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:200
+#: crates/greycard-slint/ui/panel/send_accounts.slint:201
 msgid "Service"
 msgstr "服務"
 
 #. The accounts window: an account's name, as Send to lists it
-#: crates/greycard-slint/ui/panel/send_accounts.slint:218
+#: crates/greycard-slint/ui/panel/send_accounts.slint:219
 msgid "Home"
 msgstr "家"
 
 #. for a command, check that its program is found
-#: crates/greycard-slint/ui/panel/send_accounts.slint:260
+#: crates/greycard-slint/ui/panel/send_accounts.slint:261
 msgid "Connect"
 msgstr "連線"
 
 #. The accounts window: {} is the account's name
-#: crates/greycard-slint/ui/panel/send_accounts.slint:281
+#: crates/greycard-slint/ui/panel/send_accounts.slint:282
 msgid "Remove {}? A preset that sends to it will send nowhere."
 msgstr "移除 {}？傳送到它的預設將不再傳送到任何地方。"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:307
+#: crates/greycard-slint/ui/panel/send_accounts.slint:308
 msgid "Server"
 msgstr "伺服器"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:308
+#: crates/greycard-slint/ui/panel/send_accounts.slint:309
 msgid "API key"
 msgstr "API 金鑰"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:309
+#: crates/greycard-slint/ui/panel/send_accounts.slint:310
 msgid "Command"
 msgstr "指令"
 
-#: crates/greycard-slint/ui/panel/send_accounts.slint:310
+#: crates/greycard-slint/ui/panel/send_accounts.slint:311
 msgid "Timeout (min)"
 msgstr "逾時（分鐘）"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:312
+msgid "Secret"
+msgstr "機密"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:313
+msgid "Code"
+msgstr "代碼"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
@@ -7385,12 +7393,12 @@ msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "需要 {need} GiB 顯示記憶體，可用 {have} GiB。請使用「修補」。"
 
 #. Send to: the plugin that runs a program of the user's choice on each file
-#: crates/greycard-ui/src/panel/send.rs:119
+#: crates/greycard-ui/src/panel/send.rs:128
 msgctxt "plugin"
 msgid "Command"
 msgstr "指令"
 
-#: crates/greycard-ui/src/panel/send.rs:129
+#: crates/greycard-ui/src/panel/send.rs:138
 msgid ""
 "Run once for each file written. {file} is the file's path, {name} its name, "
 "{folder} its folder; with none of them, the path goes last. No shell runs "
@@ -7399,107 +7407,125 @@ msgstr ""
 "每寫出一個檔案執行一次。{file} 是檔案的路徑，{name} 是檔名，{folder} 是所在資"
 "料夾；三者都沒有時，路徑放在最後。不經過 shell 執行：含空格的字詞請加引號。"
 
-#: crates/greycard-ui/src/panel/send.rs:187
+#: crates/greycard-ui/src/panel/send.rs:144
+msgid ""
+"Make a key and its secret at flickr.com/services/apps/create. Connect then "
+"opens Flickr to authorize greycard: type the code it shows, and Connect "
+"again."
+msgstr "在 flickr.com/services/apps/create 建立一個 API 金鑰及其機密。連線會開啟 Flickr 以授權 greycard：輸入顯示的代碼，然後再次連線。"
+
+#: crates/greycard-ui/src/panel/send.rs:199
 msgid "the account {id} to send to is gone: choose another in Publish to"
 msgstr "要傳送到的帳號 {id} 已不存在：請在「發佈到」中另選一個"
 
-#: crates/greycard-ui/src/panel/send.rs:193
+#: crates/greycard-ui/src/panel/send.rs:205
 msgid "{account} is not set up: {missing}"
 msgstr "{account} 尚未設定：{missing}"
 
-#: crates/greycard-ui/src/panel/send.rs:199
+#: crates/greycard-ui/src/panel/send.rs:211
 msgid "the new album has no name"
 msgstr "新相簿沒有名稱"
 
-#: crates/greycard-ui/src/panel/send.rs:218
+#: crates/greycard-ui/src/panel/send.rs:230
 msgid "{field} is empty"
 msgstr "{field} 為空"
 
-#: crates/greycard-ui/src/panel/send.rs:262
-#: crates/greycard-ui/src/panel/send.rs:470
+#. Send to: a service whose authorization is still to give, in the accounts window
+#: crates/greycard-ui/src/panel/send.rs:242
+msgid "not authorized yet: Connect to authorize greycard"
+msgstr "尚未授權：連線以授權 greycard"
+
+#: crates/greycard-ui/src/panel/send.rs:288
+#: crates/greycard-ui/src/panel/send.rs:496
 msgctxt "send to"
 msgid "None"
 msgstr "無"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "New album"
 msgstr "新相簿"
 
-#: crates/greycard-ui/src/panel/send.rs:339
+#: crates/greycard-ui/src/panel/send.rs:365
 msgid "No album"
 msgstr "不放入相簿"
 
 #. Send to: a command plugin checked, its program found
-#: crates/greycard-ui/src/panel/send.rs:609
+#: crates/greycard-ui/src/panel/send.rs:666
 msgid "ready: the program is found"
 msgstr "就緒：已找到該程式"
 
-#: crates/greycard-ui/src/panel/send.rs:616
+#: crates/greycard-ui/src/panel/send.rs:673
 msgid "connected: {n} album"
 msgid_plural "connected: {n} albums"
 msgstr[0] "已連線：{n} 個相簿"
 
-#: crates/greycard-ui/src/panel/send.rs:687
+#. Send to: Connect opened the service's page in the browser
+#: crates/greycard-ui/src/panel/send.rs:694
+msgid ""
+"authorize greycard in the browser, then type the code shown and Connect again"
+msgstr "在瀏覽器中授權 greycard，然後輸入顯示的代碼並再次連線"
+
+#: crates/greycard-ui/src/panel/send.rs:768
 msgid "not sent: the account {name} is gone"
 msgstr "未傳送：帳號 {name} 已不存在"
 
-#: crates/greycard-ui/src/panel/send.rs:872
+#: crates/greycard-ui/src/panel/send.rs:953
 msgid "{account}: filing into {album}..."
 msgstr "{account}：正在歸入 {album}..."
 
-#: crates/greycard-ui/src/panel/send.rs:876
+#: crates/greycard-ui/src/panel/send.rs:957
 msgid "{account}: filing..."
 msgstr "{account}：正在歸入..."
 
-#: crates/greycard-ui/src/panel/send.rs:881
+#: crates/greycard-ui/src/panel/send.rs:962
 msgid "{account}: {i}/{n} {file}, {part}"
 msgstr "{account}：{i}/{n} {file}，{part}"
 
-#: crates/greycard-ui/src/panel/send.rs:890
+#: crates/greycard-ui/src/panel/send.rs:971
 msgid "{account}: {i}/{n} {file}"
 msgstr "{account}：{i}/{n} {file}"
 
-#: crates/greycard-ui/src/panel/send.rs:898
+#: crates/greycard-ui/src/panel/send.rs:979
 msgid "{account} {i}/{n}, {percent} %"
 msgstr "{account} {i}/{n}，{percent}%"
 
-#: crates/greycard-ui/src/panel/send.rs:908
+#: crates/greycard-ui/src/panel/send.rs:989
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] "（+{n} 組）"
 
-#: crates/greycard-ui/src/panel/send.rs:1033
+#: crates/greycard-ui/src/panel/send.rs:1114
 msgid "stopping the send... the window closes once what went is filed"
 msgstr "正在停止傳送……已傳送的檔案歸入相簿後視窗將關閉"
 
-#: crates/greycard-ui/src/panel/send.rs:1075
+#: crates/greycard-ui/src/panel/send.rs:1156
 msgid "not sent to {plugin}: {why}"
 msgstr "未傳送到 {plugin}：{why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1087
+#: crates/greycard-ui/src/panel/send.rs:1168
 msgid "not sent: {why}"
 msgstr "未傳送：{why}"
 
-#: crates/greycard-ui/src/panel/send.rs:1110
+#: crates/greycard-ui/src/panel/send.rs:1191
 msgid "{n} file sent to {plugin}, into the new album {album}"
 msgid_plural "{n} files sent to {plugin}, into the new album {album}"
 msgstr[0] "已將 {n} 個檔案傳送到 {plugin}，放入新相簿 {album}"
 
-#: crates/greycard-ui/src/panel/send.rs:1116
+#: crates/greycard-ui/src/panel/send.rs:1197
 msgid "{n} file sent to {plugin}, into {album}"
 msgid_plural "{n} files sent to {plugin}, into {album}"
 msgstr[0] "已將 {n} 個檔案傳送到 {plugin}，放入 {album}"
 
-#: crates/greycard-ui/src/panel/send.rs:1122
+#: crates/greycard-ui/src/panel/send.rs:1203
 msgid "{n} file sent to {plugin}"
 msgid_plural "{n} files sent to {plugin}"
 msgstr[0] "已將 {n} 個檔案傳送到 {plugin}"
 
-#: crates/greycard-ui/src/panel/send.rs:1127
+#: crates/greycard-ui/src/panel/send.rs:1208
 msgid " ({n} there already)"
 msgstr "（{n} 個已存在）"
 
-#: crates/greycard-ui/src/panel/send.rs:1131
+#: crates/greycard-ui/src/panel/send.rs:1212
 msgid "; {n} failed, {file} first: {why}"
 msgstr "；{n} 個失敗，首個為 {file}：{why}"
 
