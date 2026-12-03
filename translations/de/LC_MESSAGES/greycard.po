@@ -19,289 +19,294 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #. The effective zoom in words: "Fit", or a percentage.
-#: crates/greycard-slint/ui/app.slint:116
+#: crates/greycard-slint/ui/app.slint:117
 msgctxt "zoom"
 msgid "Fit"
 msgstr "Einpassen"
 
 #. The button that answers it: Save, Create, Delete.
-#: crates/greycard-slint/ui/app.slint:967
+#: crates/greycard-slint/ui/app.slint:968
 msgid "Save"
 msgstr "Speichern"
 
 #. The field's hint: a collection's name, or a version's.
-#: crates/greycard-slint/ui/app.slint:970
+#: crates/greycard-slint/ui/app.slint:971
 msgid "Name, or Set/Name"
 msgstr "Name oder Satz/Name"
 
 #. The preset group sheet's button when a new group is made
-#: crates/greycard-slint/ui/app.slint:1523
+#: crates/greycard-slint/ui/app.slint:1524
 msgid "Create"
 msgstr "Erstellen"
 
 #. The camera match sheet's Fit button; it also reads 'Fit N groups'
-#: crates/greycard-slint/ui/app.slint:2425
+#: crates/greycard-slint/ui/app.slint:2426
 msgid "Fit"
 msgstr "Anpassen"
 
 #. The status line as shown.
-#: crates/greycard-slint/ui/app.slint:2463
+#: crates/greycard-slint/ui/app.slint:2468
 msgid "preparing..."
 msgstr "wird vorbereitet..."
 
-#: crates/greycard-slint/ui/app.slint:2548
+#: crates/greycard-slint/ui/app.slint:2553
 msgid "Proof: {}"
 msgstr "Proof: {}"
 
-#: crates/greycard-slint/ui/app.slint:2548
+#: crates/greycard-slint/ui/app.slint:2553
 msgid "Proof: {} · gamut"
 msgstr "Proof: {} · Gamut"
 
-#: crates/greycard-slint/ui/app.slint:2551
+#: crates/greycard-slint/ui/app.slint:2556
 msgid "File"
 msgstr "Datei"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2576
+#: crates/greycard-slint/ui/app.slint:2581
 msgid "Black"
 msgstr "Schwarz"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2576
+#: crates/greycard-slint/ui/app.slint:2581
 msgid "Dark grey"
 msgstr "Dunkelgrau"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2576
+#: crates/greycard-slint/ui/app.slint:2581
 msgid "Light grey"
 msgstr "Hellgrau"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2576
+#: crates/greycard-slint/ui/app.slint:2581
 msgid "Mid grey"
 msgstr "Mittelgrau"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2576
+#: crates/greycard-slint/ui/app.slint:2581
 msgid "White"
 msgstr "Weiß"
 
 #. The download ask's yes button, for a model or the lens database
-#: crates/greycard-slint/ui/app.slint:2691
+#: crates/greycard-slint/ui/app.slint:2696
 msgid "Download"
 msgstr "Herunterladen"
 
 #. The download ask's button that declines for now
-#: crates/greycard-slint/ui/app.slint:2693
+#: crates/greycard-slint/ui/app.slint:2698
 msgid "Not now"
 msgstr "Nicht jetzt"
 
 #. The models ask's button that downloads every model
-#: crates/greycard-slint/ui/app.slint:2700
+#: crates/greycard-slint/ui/app.slint:2705
 msgid "Download all"
 msgstr "Alle herunterladen"
 
-#: crates/greycard-slint/ui/app.slint:4303
+#: crates/greycard-slint/ui/app.slint:4354
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr ""
 "In der Exportwarteschlange, so gezeigt, wie es exportiert wird. Bearbeiten "
 "Sie es in seinem Ordner."
 
 #. The Loupe's mode button at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4314
+#: crates/greycard-slint/ui/app.slint:4365
 msgid "Cull"
 msgstr "Sichten"
 
-#: crates/greycard-slint/ui/app.slint:4319
+#: crates/greycard-slint/ui/app.slint:4370
 msgid "Cull mode"
 msgstr "Sichtungsmodus"
 
 #. Develop, Crop, Masks, and Retouch
-#: crates/greycard-slint/ui/app.slint:4338
+#: crates/greycard-slint/ui/app.slint:4389
 msgid "Panel tabs"
 msgstr "Bedienfeld-Register"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4341
+#: crates/greycard-slint/ui/app.slint:4392
 msgid "Crop"
 msgstr "Zuschneiden"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4341
+#: crates/greycard-slint/ui/app.slint:4392
 msgid "Develop"
 msgstr "Entwickeln"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4341
+#: crates/greycard-slint/ui/app.slint:4392
 msgid "Masks"
 msgstr "Masken"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4341
+#: crates/greycard-slint/ui/app.slint:4392
 msgid "Retouch"
 msgstr "Retusche"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5567
+#: crates/greycard-slint/ui/app.slint:5618
 msgid "Full screen"
 msgstr "Vollbild"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5567
+#: crates/greycard-slint/ui/app.slint:5618
 msgid "Full screen (F11)"
 msgstr "Vollbild (F11)"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5575
+#: crates/greycard-slint/ui/app.slint:5626
 msgid "Export..."
 msgstr "Exportieren..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5575
+#: crates/greycard-slint/ui/app.slint:5626
 msgid "Stop export"
 msgstr "Export anhalten"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5706
+#: crates/greycard-slint/ui/app.slint:5757
 msgid "Right panel"
 msgstr "Rechtes Bedienfeld"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5708
+#: crates/greycard-slint/ui/app.slint:5759
 msgid "Hide panel"
 msgstr "Bedienfeld ausblenden"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5708
+#: crates/greycard-slint/ui/app.slint:5759
 msgid "Show panel"
 msgstr "Bedienfeld einblenden"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5745
+#: crates/greycard-slint/ui/app.slint:5796
 msgid "Filmstrip"
 msgstr "Filmstreifen"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5747
+#: crates/greycard-slint/ui/app.slint:5798
 msgid "Hide filmstrip"
 msgstr "Filmstreifen ausblenden"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5747
+#: crates/greycard-slint/ui/app.slint:5798
 msgid "Show filmstrip"
 msgstr "Filmstreifen einblenden"
 
 #. Frame menu: {} is Back up or Bring back, over a list of archives
-#: crates/greycard-slint/ui/app.slint:5909
+#: crates/greycard-slint/ui/app.slint:5960
 msgid "{} to"
 msgstr "{} nach"
 
 #. The view button at the top left: the grid
-#: crates/greycard-slint/ui/app.slint:5955
+#: crates/greycard-slint/ui/app.slint:6006
 msgid "Library"
 msgstr "Bibliothek"
 
-#: crates/greycard-slint/ui/app.slint:5959
+#: crates/greycard-slint/ui/app.slint:6010
 msgid "Library view"
 msgstr "Bibliotheksansicht"
 
 #. The view button at the top left: one frame
-#: crates/greycard-slint/ui/app.slint:5973
+#: crates/greycard-slint/ui/app.slint:6024
 msgid "Loupe"
 msgstr "Lupe"
 
-#: crates/greycard-slint/ui/app.slint:5977
+#: crates/greycard-slint/ui/app.slint:6028
 msgid "Loupe view"
 msgstr "Lupenansicht"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6065
+#: crates/greycard-slint/ui/app.slint:6116
 msgid "Open folder..."
 msgstr "Ordner öffnen..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6098
+#: crates/greycard-slint/ui/app.slint:6149
 msgid "Import..."
 msgstr "Import..."
 
-#: crates/greycard-slint/ui/app.slint:6121
+#: crates/greycard-slint/ui/app.slint:6172
 msgid "Stop import"
 msgstr "Import anhalten"
 
-#: crates/greycard-slint/ui/app.slint:6121
+#: crates/greycard-slint/ui/app.slint:6172
 msgid "Stopping..."
 msgstr "Wird angehalten..."
 
-#: crates/greycard-slint/ui/app.slint:6122
+#: crates/greycard-slint/ui/app.slint:6173
 msgid "Importing the catalog..."
 msgstr "Katalog wird importiert..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6143
+#: crates/greycard-slint/ui/app.slint:6194
 msgid "From a card or folder..."
 msgstr "Von Karte oder Ordner..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6148
+#: crates/greycard-slint/ui/app.slint:6199
 msgid "A Lightroom catalog..."
 msgstr "Lightroom-Katalog..."
 
 #. Help menu: a newer version is out; {} is its number
-#: crates/greycard-slint/ui/app.slint:6507
+#: crates/greycard-slint/ui/app.slint:6558
 msgid "{} is available"
 msgstr "{} ist verfügbar"
 
 #. Help menu: under the version note
-#: crates/greycard-slint/ui/app.slint:6516
+#: crates/greycard-slint/ui/app.slint:6567
 msgid "Not now: do not offer {} again"
 msgstr "Nicht jetzt: {} nicht mehr anbieten"
 
-#: crates/greycard-slint/ui/app.slint:6524
+#: crates/greycard-slint/ui/app.slint:6575
 msgid "Settings..."
 msgstr "Einstellungen..."
 
-#: crates/greycard-slint/ui/app.slint:6532
+#: crates/greycard-slint/ui/app.slint:6583
 msgid "Help"
 msgstr "Hilfe"
 
-#: crates/greycard-slint/ui/app.slint:6535
+#: crates/greycard-slint/ui/app.slint:6586
 msgid "Help menu"
 msgstr "Hilfemenü"
 
 #. Help menu: the keys sheet, with the key that opens it
-#: crates/greycard-slint/ui/app.slint:6556
+#: crates/greycard-slint/ui/app.slint:6607
 msgid "Keys (?)"
 msgstr "Tastenkürzel (?)"
 
-#: crates/greycard-slint/ui/app.slint:6560
+#: crates/greycard-slint/ui/app.slint:6611
 msgid "User guide"
 msgstr "Benutzerhandbuch"
 
-#: crates/greycard-slint/ui/app.slint:6565
+#: crates/greycard-slint/ui/app.slint:6616
 msgid "Report a problem..."
 msgstr "Problem melden..."
 
-#: crates/greycard-slint/ui/app.slint:6635
+#: crates/greycard-slint/ui/app.slint:6686
 msgid "Left panel"
 msgstr "Linkes Bedienfeld"
 
-#: crates/greycard-slint/ui/app.slint:6971
+#: crates/greycard-slint/ui/app.slint:7022
 msgid "Search apps"
 msgstr "Apps suchen"
 
-#: crates/greycard-slint/ui/app.slint:6971
+#: crates/greycard-slint/ui/app.slint:7022
 msgid "Search archives"
 msgstr "Archive suchen"
 
-#: crates/greycard-slint/ui/app.slint:6972
+#: crates/greycard-slint/ui/app.slint:7023
 msgid "No matching apps."
 msgstr "Keine passenden Apps."
 
-#: crates/greycard-slint/ui/app.slint:6972
+#: crates/greycard-slint/ui/app.slint:7023
 msgid "No matching archives."
 msgstr "Keine passenden Archive."
 
-#: crates/greycard-slint/ui/app.slint:7322
+#. The failed send's warning: take it away
+#: crates/greycard-slint/ui/app.slint:7123
+msgid "Close the warning"
+msgstr "Warnung schließen"
+
+#: crates/greycard-slint/ui/app.slint:7457
 msgid "Edit in"
 msgstr "Bearbeiten in"
 
@@ -956,8 +961,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint:102
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
-"· Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+"compare · Enter develops"
 msgstr ""
 "1-5 Sterne · P markiert · X abgelehnt · U unmarkiert · 6-9 Farbmarke · Space "
 "1:1 · V vergleichen · Enter entwickelt"
@@ -1118,263 +1123,295 @@ msgctxt "watermark place"
 msgid "Bottom right"
 msgstr "Unten rechts"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:272
+#: crates/greycard-slint/ui/panel/deliver.slint:300
 msgid "Export"
 msgstr "Exportieren"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:272
+#: crates/greycard-slint/ui/panel/deliver.slint:300
 msgid "Export {n} frame"
 msgid_plural "Export {n} frames"
 msgstr[0] "{n} Bild exportieren"
 msgstr[1] "{n} Bilder exportieren"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:279
+#: crates/greycard-slint/ui/panel/deliver.slint:307
 msgid "{} and {n} other, each under its own edit"
 msgid_plural "{} and {n} others, each under its own edit"
 msgstr[0] "{} und {n} weiteres, jedes mit seiner eigenen Bearbeitung"
 msgstr[1] "{} und {n} weitere, jedes mit seiner eigenen Bearbeitung"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:287
+#: crates/greycard-slint/ui/panel/deliver.slint:315
 msgid "Preset"
 msgstr "Preset"
 
 #. Export sheet: after a preset's name once its settings were changed
-#: crates/greycard-slint/ui/panel/deliver.slint:297
+#: crates/greycard-slint/ui/panel/deliver.slint:325
 msgid "(edited)"
 msgstr "(geändert)"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:308
+#: crates/greycard-slint/ui/panel/deliver.slint:336
 msgid "Save as..."
 msgstr "Speichern unter..."
 
-#: crates/greycard-slint/ui/panel/deliver.slint:315
+#: crates/greycard-slint/ui/panel/deliver.slint:343
 msgid "Delete"
 msgstr "Löschen"
 
 #. The snapshot's name, as it is typed.
-#: crates/greycard-slint/ui/panel/deliver.slint:323
+#: crates/greycard-slint/ui/panel/deliver.slint:351
 msgid "Name"
 msgstr "Name"
 
 #. Export sheet: the built-in preset's name
-#: crates/greycard-slint/ui/panel/deliver.slint:329
+#: crates/greycard-slint/ui/panel/deliver.slint:357
 msgid "Web 2048"
 msgstr "Web 2048"
 
 #. Over a preset of that name, in any case.
-#: crates/greycard-slint/ui/panel/deliver.slint:337
+#: crates/greycard-slint/ui/panel/deliver.slint:365
 msgid "Replace"
 msgstr "Ersetzen"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:360
+#: crates/greycard-slint/ui/panel/deliver.slint:388
 msgid "Format"
 msgstr "Format"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:361
+#: crates/greycard-slint/ui/panel/deliver.slint:389
 msgid "TIFF 16-bit"
 msgstr "TIFF 16 Bit"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:364
+#: crates/greycard-slint/ui/panel/deliver.slint:392
 msgid "Quality"
 msgstr "Qualität"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:378
+#: crates/greycard-slint/ui/panel/deliver.slint:406
 msgid "Long edge"
 msgstr "Lange Kante"
 
 #. Export size: the full size, with the pixel counts beside it
-#: crates/greycard-slint/ui/panel/deliver.slint:380
+#: crates/greycard-slint/ui/panel/deliver.slint:408
 msgid "Full"
 msgstr "Voll"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:384
+#: crates/greycard-slint/ui/panel/deliver.slint:412
 msgid "Pixels"
 msgstr "Pixel"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:398
+#: crates/greycard-slint/ui/panel/deliver.slint:426
 msgid "{} × {}, as it is"
 msgstr "{} × {}, unverändert"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:409
+#: crates/greycard-slint/ui/panel/deliver.slint:437
 msgid "Sharpen"
 msgstr "Schärfen"
 
 #. Export sharpen: the four levels
-#: crates/greycard-slint/ui/panel/deliver.slint:411
+#: crates/greycard-slint/ui/panel/deliver.slint:439
 msgid "High"
 msgstr "Hoch"
 
 #. Export sharpen: the four levels
-#: crates/greycard-slint/ui/panel/deliver.slint:411
+#: crates/greycard-slint/ui/panel/deliver.slint:439
 msgid "Low"
 msgstr "Niedrig"
 
 #. Export sharpen: the four levels
-#: crates/greycard-slint/ui/panel/deliver.slint:411
+#: crates/greycard-slint/ui/panel/deliver.slint:439
 msgid "Off"
 msgstr "Aus"
 
 #. Export sharpen: the four levels
-#: crates/greycard-slint/ui/panel/deliver.slint:411
+#: crates/greycard-slint/ui/panel/deliver.slint:439
 msgid "Standard"
 msgstr "Standard"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:419
+#: crates/greycard-slint/ui/panel/deliver.slint:447
 msgid "Frames with Output sharpen use it instead"
 msgstr "Bilder mit Ausgabeschärfung verwenden stattdessen diese"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:440
+#: crates/greycard-slint/ui/panel/deliver.slint:468
 msgid "Embed profile"
 msgstr "Profil einbetten"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:445
+#: crates/greycard-slint/ui/panel/deliver.slint:473
 msgid "Metadata"
 msgstr "Metadaten"
 
 #. Export metadata: all, all but greycard's edit record, or none
-#: crates/greycard-slint/ui/panel/deliver.slint:447
+#: crates/greycard-slint/ui/panel/deliver.slint:475
 msgctxt "metadata"
 msgid "All"
 msgstr "Alle"
 
 #. Export metadata: all, all but greycard's edit record, or none
-#: crates/greycard-slint/ui/panel/deliver.slint:447
+#: crates/greycard-slint/ui/panel/deliver.slint:475
 msgid "No edit"
 msgstr "Ohne Bearbeitung"
 
 #. Export metadata: all, all but greycard's edit record, or none
-#: crates/greycard-slint/ui/panel/deliver.slint:447
+#: crates/greycard-slint/ui/panel/deliver.slint:475
 msgctxt "metadata"
 msgid "None"
 msgstr "Keine"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:453
+#: crates/greycard-slint/ui/panel/deliver.slint:481
 msgid "Subfolder"
 msgstr "Unterordner"
 
 #. Export subfolder: none, the folder itself
-#: crates/greycard-slint/ui/panel/deliver.slint:459
+#: crates/greycard-slint/ui/panel/deliver.slint:487
 msgid "None: the folder below"
 msgstr "Keiner: der Ordner unten"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:465
+#: crates/greycard-slint/ui/panel/deliver.slint:493
 msgid "Saved in {} beside each original."
 msgstr "In {} neben jedem Original gespeichert."
 
-#: crates/greycard-slint/ui/panel/deliver.slint:494
+#: crates/greycard-slint/ui/panel/deliver.slint:522
 msgid "If it exists"
 msgstr "Vorhanden"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:495
+#: crates/greycard-slint/ui/panel/deliver.slint:523
 msgid "Increment"
 msgstr "Hochzählen"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:495
+#: crates/greycard-slint/ui/panel/deliver.slint:523
 msgid "Overwrite"
 msgstr "Überschreiben"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:495
+#: crates/greycard-slint/ui/panel/deliver.slint:523
 msgid "Skip"
 msgstr "Überspringen"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:499
+#: crates/greycard-slint/ui/panel/deliver.slint:527
 msgid "Watermark"
 msgstr "Wasserzeichen"
 
 #. Export watermark: off, a text, or a PNG
-#: crates/greycard-slint/ui/panel/deliver.slint:501
+#: crates/greycard-slint/ui/panel/deliver.slint:529
 msgid "Image"
 msgstr "Bild"
 
 #. Export watermark: off, a text, or a PNG
-#: crates/greycard-slint/ui/panel/deliver.slint:501
+#: crates/greycard-slint/ui/panel/deliver.slint:529
 msgid "Text"
 msgstr "Text"
 
 #. Export watermark: the text's default, which the user replaces
-#: crates/greycard-slint/ui/panel/deliver.slint:511
+#: crates/greycard-slint/ui/panel/deliver.slint:539
 msgid "© Your Name"
 msgstr "© Ihr Name"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:519
+#: crates/greycard-slint/ui/panel/deliver.slint:547
 msgid "No PNG chosen"
 msgstr "Kein PNG gewählt"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:527
+#: crates/greycard-slint/ui/panel/deliver.slint:555
 msgid "Choose..."
 msgstr "Wählen..."
 
 #. three by three grid of places
-#: crates/greycard-slint/ui/panel/deliver.slint:542
+#: crates/greycard-slint/ui/panel/deliver.slint:570
 msgid "Position"
 msgstr "Position"
 
 #. Export watermark: the slider
-#: crates/greycard-slint/ui/panel/deliver.slint:557
+#: crates/greycard-slint/ui/panel/deliver.slint:585
 msgid "Size"
 msgstr "Größe"
 
 #. Export watermark: the slider
-#: crates/greycard-slint/ui/panel/deliver.slint:569
+#: crates/greycard-slint/ui/panel/deliver.slint:597
 msgid "Margin"
 msgstr "Rand"
 
 #. Export watermark: the slider
-#: crates/greycard-slint/ui/panel/deliver.slint:581
+#: crates/greycard-slint/ui/panel/deliver.slint:609
 msgid "Opacity"
 msgstr "Deckkraft"
 
 #. reader: the row has no box of its own to be one.
-#: crates/greycard-slint/ui/panel/deliver.slint:600
+#: crates/greycard-slint/ui/panel/deliver.slint:628
 msgid "Border"
 msgstr "Rahmen"
 
 #. Export border: a border in the canvas shade
-#: crates/greycard-slint/ui/panel/deliver.slint:609
+#: crates/greycard-slint/ui/panel/deliver.slint:637
 msgid "Match"
 msgstr "Passend"
 
 #. Export border: the slider
-#: crates/greycard-slint/ui/panel/deliver.slint:667
+#: crates/greycard-slint/ui/panel/deliver.slint:695
 msgid "Width"
 msgstr "Breite"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:679
+#: crates/greycard-slint/ui/panel/deliver.slint:707
 msgid "Added outside the picture; the file is {} × {}."
 msgstr "Außen an das Bild gesetzt; die Datei ist {} × {}."
 
-#: crates/greycard-slint/ui/panel/deliver.slint:680
+#: crates/greycard-slint/ui/panel/deliver.slint:708
 msgid "Added outside the picture."
 msgstr "Außen an das Bild gesetzt."
 
-#: crates/greycard-slint/ui/panel/deliver.slint:697
+#: crates/greycard-slint/ui/panel/deliver.slint:730
+msgid "Publish to"
+msgstr "Veröffentlichen in"
+
+#. Send to: the button that opens the accounts window
+#: crates/greycard-slint/ui/panel/deliver.slint:740
+msgid "Config..."
+msgstr "Einrichten..."
+
+#: crates/greycard-slint/ui/panel/deliver.slint:749
+msgid "Album"
+msgstr "Album"
+
+#. Send to: the new album's name, which the user replaces
+#: crates/greycard-slint/ui/panel/deliver.slint:766
+msgid "New album's name"
+msgstr "Name des neuen Albums"
+
+#: crates/greycard-slint/ui/panel/deliver.slint:773
+msgid "Connecting..."
+msgstr "Verbinde..."
+
+#. Send to: keep the files sent in the export folder too
+#: crates/greycard-slint/ui/panel/deliver.slint:805
+msgid "Also write the files to the folder"
+msgstr "Die Dateien auch in den Ordner schreiben"
+
+#: crates/greycard-slint/ui/panel/deliver.slint:812
 msgid "Folder"
 msgstr "Ordner"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:719
+#. Send to: in the Folder row when the files are only sent
+#: crates/greycard-slint/ui/panel/deliver.slint:815
+msgid "None: the files are only sent"
+msgstr "Keiner: Die Dateien werden nur gesendet"
+
+#: crates/greycard-slint/ui/panel/deliver.slint:836
 msgid "Add to queue"
 msgstr "In Warteschlange"
 
 #. Export queue: the set now exporting; {} is its name
-#: crates/greycard-slint/ui/panel/deliver.slint:765
+#: crates/greycard-slint/ui/panel/deliver.slint:882
 msgid "{}, running"
 msgstr "{}, läuft"
 
 #. Export queue: remove the set named {}
-#: crates/greycard-slint/ui/panel/deliver.slint:782
+#: crates/greycard-slint/ui/panel/deliver.slint:899
 msgid "Remove {}"
 msgstr "{} entfernen"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:818
+#: crates/greycard-slint/ui/panel/deliver.slint:935
 msgid "Export the queue"
 msgstr "Warteschlange exportieren"
 
 #. Export queue: the button that empties it
-#: crates/greycard-slint/ui/panel/deliver.slint:824
+#: crates/greycard-slint/ui/panel/deliver.slint:941
 msgid "Clear"
 msgstr "Leeren"
 
-#: crates/greycard-slint/ui/panel/deliver.slint:832
+#: crates/greycard-slint/ui/panel/deliver.slint:949
 msgid "Clear the queue of {n} set?"
 msgid_plural "Clear the queue of {n} sets?"
 msgstr[0] "Warteschlange mit {n} Satz leeren?"
@@ -2747,6 +2784,66 @@ msgstr "Anzeige"
 #: crates/greycard-slint/ui/panel/scopes.slint:327
 msgid "Selection"
 msgstr "Auswahl"
+
+#. The accounts window's title
+#: crates/greycard-slint/ui/panel/send_accounts.slint:91
+msgid "Publish to: accounts"
+msgstr "Veröffentlichen in: Konten"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:97
+msgid ""
+"The services an export can be sent to. Keys are kept apart from the settings "
+"and the presets."
+msgstr ""
+"Die Dienste, an die ein Export gesendet werden kann. Schlüssel werden "
+"getrennt von den Einstellungen und Vorgaben aufbewahrt."
+
+#. The accounts window, before any account is added
+#: crates/greycard-slint/ui/panel/send_accounts.slint:118
+msgid "No account yet: + adds one."
+msgstr "Noch kein Konto: + fügt eines hinzu."
+
+#. The accounts window: add an account
+#: crates/greycard-slint/ui/panel/send_accounts.slint:163
+msgid "Add an account"
+msgstr "Konto hinzufügen"
+
+#. The accounts window: remove the account shown
+#: crates/greycard-slint/ui/panel/send_accounts.slint:178
+msgid "Remove the account"
+msgstr "Konto entfernen"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:200
+msgid "Service"
+msgstr "Dienst"
+
+#. The accounts window: an account's name, as Send to lists it
+#: crates/greycard-slint/ui/panel/send_accounts.slint:218
+msgid "Home"
+msgstr "Zuhause"
+
+#. for a command, check that its program is found
+#: crates/greycard-slint/ui/panel/send_accounts.slint:260
+msgid "Connect"
+msgstr "Verbinden"
+
+#. The accounts window: {} is the account's name
+#: crates/greycard-slint/ui/panel/send_accounts.slint:281
+msgid "Remove {}? A preset that sends to it will send nowhere."
+msgstr ""
+"{} entfernen? Eine Vorgabe, die dorthin sendet, sendet dann nirgendwohin."
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:307
+msgid "Server"
+msgstr "Server"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:308
+msgid "API key"
+msgstr "API-Schlüssel"
+
+#: crates/greycard-slint/ui/panel/send_accounts.slint:309
+msgid "Command"
+msgstr "Befehl"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
@@ -5390,8 +5487,8 @@ msgstr "Mit dem JPEG der Kamera, {}"
 
 #: crates/greycard-ui/src/panel/browser.rs:913
 #: crates/greycard-ui/src/panel/cull.rs:446
-#: crates/greycard-ui/src/panel/deliver.rs:1709
-#: crates/greycard-ui/src/panel/deliver.rs:1743
+#: crates/greycard-ui/src/panel/deliver.rs:1722
+#: crates/greycard-ui/src/panel/deliver.rs:1756
 #: crates/greycard-ui/src/panel/edit.rs:558
 #: crates/greycard-ui/src/panel/edit.rs:1369
 #: crates/greycard-ui/src/panel/history.rs:502
@@ -6110,106 +6207,106 @@ msgid "developing... the highlight fill is at work"
 msgstr "wird entwickelt... Lichter füllen arbeitet"
 
 #. WORDING PENDING the user's approval.
-#: crates/greycard-ui/src/panel/deliver.rs:498
+#: crates/greycard-ui/src/panel/deliver.rs:507
 msgid "learned: not on this graphics card"
 msgstr "gelernt: nicht auf dieser Grafikkarte"
 
-#: crates/greycard-ui/src/panel/deliver.rs:691
+#: crates/greycard-ui/src/panel/deliver.rs:700
 msgid "{bits}-bit {kind} read as {space}; already rendered"
 msgstr "{kind} mit {bits} Bit als {space} gelesen; schon gerendert"
 
 #. Export status: the picture's kind when its file has no extension
-#: crates/greycard-ui/src/panel/deliver.rs:699
+#: crates/greycard-ui/src/panel/deliver.rs:708
 msgid "picture"
 msgstr "Bild"
 
-#: crates/greycard-ui/src/panel/deliver.rs:873
+#: crates/greycard-ui/src/panel/deliver.rs:882
 msgid "the engine's denoise until the model is fetched"
 msgstr "das Entrauschen der Engine, bis das Modell geladen ist"
 
-#: crates/greycard-ui/src/panel/deliver.rs:878
+#: crates/greycard-ui/src/panel/deliver.rs:887
 msgid "the engine's denoise: the learned one failed ({message})"
 msgstr "das Entrauschen der Engine: das gelernte schlug fehl ({message})"
 
-#: crates/greycard-ui/src/panel/deliver.rs:883
+#: crates/greycard-ui/src/panel/deliver.rs:892
 msgid "no denoise: {why}"
 msgstr "kein Entrauschen: {why}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:891
+#: crates/greycard-ui/src/panel/deliver.rs:900
 msgid "{names} left as it was until the fill model is fetched"
 msgid_plural "{names} left as they were until the fill model is fetched"
 msgstr[0] "{names} bleibt, wie es war, bis das Füllmodell geladen ist"
 msgstr[1] "{names} bleiben, wie sie waren, bis das Füllmodell geladen ist"
 
-#: crates/greycard-ui/src/panel/deliver.rs:927
+#: crates/greycard-ui/src/panel/deliver.rs:936
 msgid "{name} left as it was: the remove needs a GPU"
 msgstr "{name} bleibt, wie es war: das Entfernen braucht eine GPU"
 
-#: crates/greycard-ui/src/panel/deliver.rs:938
+#: crates/greycard-ui/src/panel/deliver.rs:947
 msgid "{name} left as it was: the fill model failed ({why})"
 msgstr "{name} bleibt, wie es war: das Füllmodell schlug fehl ({why})"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1113
+#: crates/greycard-ui/src/panel/deliver.rs:1122
 msgid "developing... the fill model is at work on {name}, {at} of {of}"
 msgstr "wird entwickelt... das Füllmodell arbeitet an {name}, {at} von {of}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1120
+#: crates/greycard-ui/src/panel/deliver.rs:1129
 msgid "developing... the fill model is at work on {name}"
 msgstr "wird entwickelt... das Füllmodell arbeitet an {name}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1147
+#: crates/greycard-ui/src/panel/deliver.rs:1156
 msgid "failed: {message}"
 msgstr "fehlgeschlagen: {message}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1281
+#: crates/greycard-ui/src/panel/deliver.rs:1290
 msgid "{name} found on {provider} in {seconds} s"
 msgstr "{name} auf {provider} in {seconds} s gefunden"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1352
+#: crates/greycard-ui/src/panel/deliver.rs:1361
 msgid "mask: {message}"
 msgstr "Maske: {message}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1371
+#: crates/greycard-ui/src/panel/deliver.rs:1380
 msgid "downloading {name}: {done} of {total} MB"
 msgstr "{name} wird heruntergeladen: {done} von {total} MB"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1387
+#: crates/greycard-ui/src/panel/deliver.rs:1396
 msgid "{name} is ready"
 msgstr "{name} ist bereit"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1432
+#: crates/greycard-ui/src/panel/deliver.rs:1441
 msgid "{name} is ready: the AI features run on the CPU, slower"
 msgstr "{name} ist bereit: die KI-Funktionen laufen auf der CPU, langsamer"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1488
+#: crates/greycard-ui/src/panel/deliver.rs:1497
 msgid "downloading the lens profiles: {done} of {total} KB"
 msgstr "Objektivprofile werden heruntergeladen: {done} von {total} KB"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1531
+#: crates/greycard-ui/src/panel/deliver.rs:1540
 msgid "the lens profiles are ready"
 msgstr "die Objektivprofile sind bereit"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1561
+#: crates/greycard-ui/src/panel/deliver.rs:1570
 msgid "the lens profiles could not be fetched: {message}"
 msgstr "die Objektivprofile ließen sich nicht laden: {message}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1623
+#: crates/greycard-ui/src/panel/deliver.rs:1633
 msgid "{name} is there already: nothing exported"
 msgstr "{name} ist schon da: nichts exportiert"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1873
+#: crates/greycard-ui/src/panel/deliver.rs:1886
 msgid " ({note})"
 msgstr " ({note})"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1879
+#: crates/greycard-ui/src/panel/deliver.rs:1892
 msgid ", without {what}"
 msgstr ", ohne {what}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1883
+#: crates/greycard-ui/src/panel/deliver.rs:1896
 msgid "exported {name} in {seconds} s{said}"
 msgstr "{name} in {seconds} s exportiert{said}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:1894
+#: crates/greycard-ui/src/panel/deliver.rs:1907
 msgid "one thing the edit names that this machine has not got (see the log)"
 msgid_plural ""
 "{n} things the edit names that this machine has not got (see the log)"
@@ -6218,119 +6315,121 @@ msgstr[0] ""
 msgstr[1] ""
 "{n} Dinge, die die Bearbeitung nennt, fehlen diesem Rechner (siehe Log)"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2054
+#: crates/greycard-ui/src/panel/deliver.rs:2068
 msgid "nothing to export"
 msgstr "nichts zu exportieren"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2096
+#: crates/greycard-ui/src/panel/deliver.rs:2110
 msgid "exporting {n} frame..."
 msgid_plural "exporting {n} frames..."
 msgstr[0] "{n} Bild wird exportiert..."
 msgstr[1] "{n} Bilder werden exportiert..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2145
+#: crates/greycard-ui/src/panel/deliver.rs:2169
 msgid "{name} is there already"
 msgstr "{name} ist schon da"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2146
+#: crates/greycard-ui/src/panel/deliver.rs:2170
 msgid "{n} file is there already"
 msgid_plural "{n} files are there already"
 msgstr[0] "{n} Datei ist schon da"
 msgstr[1] "{n} Dateien sind schon da"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2156
+#: crates/greycard-ui/src/panel/deliver.rs:2180
 msgid "{title}: overwrite?"
 msgstr "{title}: überschreiben?"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2178
+#: crates/greycard-ui/src/panel/deliver.rs:2202
 msgid "export canceled"
 msgstr "Export abgebrochen"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2204
+#: crates/greycard-ui/src/panel/deliver.rs:2228
 msgid " beside each original"
 msgstr " neben jedem Original"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2285
+#: crates/greycard-ui/src/panel/deliver.rs:2309
 msgid "Export to a folder"
 msgstr "In einen Ordner exportieren"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2317
+#: crates/greycard-ui/src/panel/deliver.rs:2341
 #: crates/greycard-ui/src/panel/export_queue.rs:504
 msgid "{folder} is not there"
 msgstr "{folder} ist nicht da"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2318
+#: crates/greycard-ui/src/panel/deliver.rs:2342
 msgid "{folder} is not a folder"
 msgstr "{folder} ist kein Ordner"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2337
+#: crates/greycard-ui/src/panel/deliver.rs:2361
 #: crates/greycard-ui/src/sidecars.rs:244
 msgid "{folder} cannot be written to"
 msgstr "in {folder} kann nicht geschrieben werden"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2407
+#: crates/greycard-ui/src/panel/deliver.rs:2431
 msgid "choosing the folder exports go to..."
 msgstr "Exportordner wird gewählt..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2421
+#: crates/greycard-ui/src/panel/deliver.rs:2445
 msgid "exports go to {folder}"
 msgstr "Exporte gehen nach {folder}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2423
+#: crates/greycard-ui/src/panel/deliver.rs:2447
 msgid "the export folder is as it was"
 msgstr "der Exportordner bleibt, wie er war"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2431
+#: crates/greycard-ui/src/panel/deliver.rs:2455
 msgid "; the export waiting on {folder} was not started"
 msgstr "; der Export, der auf {folder} wartete, wurde nicht gestartet"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2463
+#: crates/greycard-ui/src/panel/deliver.rs:2487
 msgid "stopping the export after the frame in hand..."
 msgstr "Export hält nach dem aktuellen Bild an..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2534
+#: crates/greycard-ui/src/panel/deliver.rs:2560
 msgid "export preset {name}"
 msgstr "Export-Preset {name}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2551
+#: crates/greycard-ui/src/panel/deliver.rs:2577
 msgid "{none} is the picker's; choose another name"
 msgstr "{none} gehört der Auswahl; wählen Sie einen anderen Namen"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2563
+#: crates/greycard-ui/src/panel/deliver.rs:2589
 msgid "export preset {name} saved"
 msgstr "Export-Preset {name} gespeichert"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2588
+#: crates/greycard-ui/src/panel/deliver.rs:2614
 msgid "export preset {name} deleted"
 msgstr "Export-Preset {name} gelöscht"
 
 #. The frame on screen with a panel that is not its own (its
 #. root offline, its sidecar not read): nothing to export, and
 #. the worker's open picture is another frame's.
-#: crates/greycard-ui/src/panel/deliver.rs:2728
+#: crates/greycard-ui/src/panel/deliver.rs:2754
 msgid "nothing is exported"
 msgstr "nichts wird exportiert"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2783
-#: crates/greycard-ui/src/panel/deliver.rs:2790
-#: crates/greycard-ui/src/panel/deliver.rs:2878
+#: crates/greycard-ui/src/panel/deliver.rs:2809
+#: crates/greycard-ui/src/panel/deliver.rs:2815
+#: crates/greycard-ui/src/panel/deliver.rs:2828
+#: crates/greycard-ui/src/panel/deliver.rs:2850
+#: crates/greycard-ui/src/panel/deliver.rs:2940
 msgid "not exported: {why}"
 msgstr "nicht exportiert: {why}"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2826
+#: crates/greycard-ui/src/panel/deliver.rs:2887
 msgid "exporting to {folder}..."
 msgstr "Export nach {folder}..."
 
-#: crates/greycard-ui/src/panel/deliver.rs:2858
+#: crates/greycard-ui/src/panel/deliver.rs:2920
 #: crates/greycard-ui/src/panel/edit_in.rs:365
 msgid "not exported: another export is under way"
 msgstr "nicht exportiert: ein anderer Export läuft"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2866
+#: crates/greycard-ui/src/panel/deliver.rs:2928
 msgid "{why}: choose another folder"
 msgstr "{why}: wählen Sie einen anderen Ordner"
 
-#: crates/greycard-ui/src/panel/deliver.rs:2883
+#: crates/greycard-ui/src/panel/deliver.rs:2945
 msgid "not exported: {why}; {failed}"
 msgstr "nicht exportiert: {why}; {failed}"
 
@@ -6402,17 +6501,17 @@ msgstr "ein anderer Export begann"
 msgid "the watermark's PNG {file} is not there"
 msgstr "das PNG des Wasserzeichens {file} ist nicht da"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:604
+#: crates/greycard-ui/src/panel/export_queue.rs:606
 msgid "{names} was deleted; not exported"
 msgid_plural "{names} were deleted; not exported"
 msgstr[0] "{names} wurde gelöscht; nicht exportiert"
 msgstr[1] "{names} wurden gelöscht; nicht exportiert"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:619
+#: crates/greycard-ui/src/panel/export_queue.rs:621
 msgid "{names} not there; left queued{deleted}"
 msgstr "{names} nicht da; bleibt in der Warteschlange{deleted}"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:671
+#: crates/greycard-ui/src/panel/export_queue.rs:686
 msgid "exporting {n} frame from the queue, {sets} after it...{deleted}"
 msgid_plural "exporting {n} frames from the queue, {sets} after it...{deleted}"
 msgstr[0] ""
@@ -6420,29 +6519,29 @@ msgstr[0] ""
 msgstr[1] ""
 "{n} Bilder aus der Warteschlange werden exportiert, danach {sets}...{deleted}"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:755
+#: crates/greycard-ui/src/panel/export_queue.rs:770
 msgid "nothing left in the queue"
 msgstr "nichts mehr in der Warteschlange"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:757
-#: crates/greycard-ui/src/panel/export_queue.rs:777
+#: crates/greycard-ui/src/panel/export_queue.rs:772
+#: crates/greycard-ui/src/panel/export_queue.rs:792
 msgid "{left} left in the queue"
 msgstr "{left} noch in der Warteschlange"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:763
-#: crates/greycard-ui/src/panel/export_queue.rs:783
+#: crates/greycard-ui/src/panel/export_queue.rs:778
+#: crates/greycard-ui/src/panel/export_queue.rs:798
 msgid "{line}{behind}; {left}"
 msgstr "{line}{behind}; {left}"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:774
+#: crates/greycard-ui/src/panel/export_queue.rs:789
 msgid "the queue is done"
 msgstr "die Warteschlange ist fertig"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:800
+#: crates/greycard-ui/src/panel/export_queue.rs:815
 msgid "the queue is running; stop it first"
 msgstr "die Warteschlange läuft; halten Sie sie zuerst an"
 
-#: crates/greycard-ui/src/panel/export_queue.rs:811
+#: crates/greycard-ui/src/panel/export_queue.rs:826
 msgid "export queue cleared ({sets})"
 msgstr "Exportwarteschlange geleert ({sets})"
 
@@ -7684,6 +7783,108 @@ msgstr ""
 #: crates/greycard-ui/src/panel/retouch.rs:28
 msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "Braucht {need} GiB VRAM, {have} verfügbar. Nutzen Sie Flicken."
+
+#. Send to: the plugin that runs a program of the user's choice on each file
+#: crates/greycard-ui/src/panel/send.rs:107
+msgctxt "plugin"
+msgid "Command"
+msgstr "Befehl"
+
+#: crates/greycard-ui/src/panel/send.rs:117
+msgid ""
+"Run once for each file written. {file} is the file's path, {name} its name, "
+"{folder} its folder; with none of them, the path goes last. No shell runs "
+"it: quote a word with spaces."
+msgstr ""
+"Wird für jede geschriebene Datei einmal ausgeführt. {file} ist der Pfad der "
+"Datei, {name} ihr Name, {folder} ihr Ordner; ohne eines davon kommt der Pfad "
+"zuletzt. Keine Shell führt ihn aus: Setze ein Wort mit Leerzeichen in "
+"Anführungszeichen."
+
+#: crates/greycard-ui/src/panel/send.rs:175
+msgid "the account {id} to send to is gone: choose another in Publish to"
+msgstr ""
+"Das Konto {id}, an das gesendet wird, gibt es nicht mehr: Wähle unter "
+"Veröffentlichen in ein anderes"
+
+#: crates/greycard-ui/src/panel/send.rs:181
+msgid "{account} is not set up: {missing}"
+msgstr "{account} ist nicht eingerichtet: {missing}"
+
+#: crates/greycard-ui/src/panel/send.rs:187
+msgid "the new album has no name"
+msgstr "Das neue Album hat keinen Namen"
+
+#: crates/greycard-ui/src/panel/send.rs:199
+msgid "{field} is empty"
+msgstr "{field} ist leer"
+
+#: crates/greycard-ui/src/panel/send.rs:241
+#: crates/greycard-ui/src/panel/send.rs:449
+msgctxt "send to"
+msgid "None"
+msgstr "Keines"
+
+#: crates/greycard-ui/src/panel/send.rs:318
+msgid "New album"
+msgstr "Neues Album"
+
+#: crates/greycard-ui/src/panel/send.rs:318
+msgid "No album"
+msgstr "Kein Album"
+
+#. Send to: a command plugin checked, its program found
+#: crates/greycard-ui/src/panel/send.rs:588
+msgid "ready: the program is found"
+msgstr "Bereit: Das Programm wurde gefunden"
+
+#: crates/greycard-ui/src/panel/send.rs:595
+msgid "connected: {n} album"
+msgid_plural "connected: {n} albums"
+msgstr[0] "Verbunden: {n} Album"
+msgstr[1] "Verbunden: {n} Alben"
+
+#: crates/greycard-ui/src/panel/send.rs:666
+msgid "not sent: the account {name} is gone"
+msgstr "Nicht gesendet: Das Konto {name} gibt es nicht mehr"
+
+#: crates/greycard-ui/src/panel/send.rs:712
+msgid "sending {i} of {n} to {plugin}: {file}..."
+msgstr "Sende {i} von {n} an {plugin}: {file}..."
+
+#: crates/greycard-ui/src/panel/send.rs:718
+msgid "filing into the album {album}..."
+msgstr "Einordnen ins Album {album}..."
+
+#: crates/greycard-ui/src/panel/send.rs:737
+msgid "not sent to {plugin}: {why}"
+msgstr "Nicht an {plugin} gesendet: {why}"
+
+#: crates/greycard-ui/src/panel/send.rs:760
+msgid "{n} file sent to {plugin}, into the new album {album}"
+msgid_plural "{n} files sent to {plugin}, into the new album {album}"
+msgstr[0] "{n} Datei an {plugin} gesendet, ins neue Album {album}"
+msgstr[1] "{n} Dateien an {plugin} gesendet, ins neue Album {album}"
+
+#: crates/greycard-ui/src/panel/send.rs:766
+msgid "{n} file sent to {plugin}, into {album}"
+msgid_plural "{n} files sent to {plugin}, into {album}"
+msgstr[0] "{n} Datei an {plugin} gesendet, in {album}"
+msgstr[1] "{n} Dateien an {plugin} gesendet, in {album}"
+
+#: crates/greycard-ui/src/panel/send.rs:772
+msgid "{n} file sent to {plugin}"
+msgid_plural "{n} files sent to {plugin}"
+msgstr[0] "{n} Datei an {plugin} gesendet"
+msgstr[1] "{n} Dateien an {plugin} gesendet"
+
+#: crates/greycard-ui/src/panel/send.rs:777
+msgid " ({n} there already)"
+msgstr " ({n} schon vorhanden)"
+
+#: crates/greycard-ui/src/panel/send.rs:781
+msgid "; {n} failed, {file} first: {why}"
+msgstr "; {n} fehlgeschlagen, zuerst {file}: {why}"
 
 #: crates/greycard-ui/src/panel/sort.rs:52
 msgid "Sort: {}, {way}"

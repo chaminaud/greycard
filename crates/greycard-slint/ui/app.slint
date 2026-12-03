@@ -2456,6 +2456,10 @@ export component App inherits Window {
     callback develop-changed();
 
     in property <string> status;
+    /// A send that failed, in whole or in part ("not sent to Immich:
+    /// ..."): shown over the window in the warning's color until
+    /// closed, where the status line's small words would be missed.
+    in-out property <string> send-alert: "";
     /// A model loading or compiling for longer than a moment: the
     /// status line says so over its own words until the model is
     /// ready or has failed, and then says them again.
@@ -7076,6 +7080,51 @@ export component App inherits Window {
         shift-light: root.sync-shift-light;
         shift-words: root.sync-shift-words;
         shift-changed => { root.sync-shift-changed(); }
+    }
+
+    // A send that failed: at the top, over the views and under the
+    // sheets, until its x is clicked.
+    if root.send-alert != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: Theme.space-5;
+        width: min(560px, parent.width - 2 * Theme.space-5);
+        height: alert-row.preferred-height;
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 2px;
+        border-color: Theme.warn-yellow;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000099;
+        // Clicks on it stay on it.
+        TouchArea { }
+        alert-row := HorizontalLayout {
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+            Rectangle {
+                width: 4px;
+                border-radius: 2px;
+                background: Theme.warn-yellow;
+            }
+            send-alert-text := Text {
+                text: root.send-alert;
+                font-size: Theme.font-lg;
+                font-weight: Theme.weight-medium;
+                color: Theme.warn-yellow;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: start;
+                send-alert-close := PanelButton {
+                    width: Theme.control-height;
+                    icon: @image-url("icons/x.svg");
+                    // The failed send's warning: take it away
+                    words: @tr("Close the warning");
+                    clicked => { root.send-alert = ""; }
+                }
+            }
+        }
     }
 
     // The export sheet, over everything, until a choice is made.
