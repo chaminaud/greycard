@@ -238,7 +238,7 @@ export component ExportSheet inherits Rectangle {
     in property <int> key-passed;
     changed key-passed => { keys.key-pressed(SliderKeys.passed-key); }
     property <string> new-name;
-    property <length> sheet-width: 600px + root.label-column - 68px;
+    property <length> sheet-width: 420px + root.label-column - 68px;
 
     background: #000000a0;
     TouchArea { clicked => { root.export-open = false; } }
@@ -711,8 +711,17 @@ export component ExportSheet inherits Rectangle {
                             wrap: word-wrap;
                         }
                         // Border and Publish to apart: what the file
-                        // is, then where it goes.
-                        Rectangle { height: 1px; background: Theme.border; }
+                        // is, then where it goes. Edge to edge, past the
+                        // body's padding, as the sheet's own rules are.
+                        Rectangle {
+                            height: 1px;
+                            Rectangle {
+                                x: -Theme.space-5;
+                                width: parent.width + 2 * Theme.space-5;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                        }
                         // Send to: once the files are written, an
                         // account sends them on, to a service and into
                         // an album; Config sets the accounts up.
@@ -772,7 +781,13 @@ export component ExportSheet inherits Rectangle {
                         }
                     }
                 }
-                Rectangle { height: 1px; background: Theme.border; }
+                // Publish to and the footer apart, inset as the
+                // choices are.
+                HorizontalLayout {
+                    padding-left: Theme.space-5;
+                    padding-right: Theme.space-5;
+                    Rectangle { height: 1px; background: Theme.border; }
+                }
                 footer := VerticalLayout {
                     padding: Theme.space-5;
                     padding-top: Theme.space-3;
