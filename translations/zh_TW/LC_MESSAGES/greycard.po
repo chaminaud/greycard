@@ -43,266 +43,286 @@ msgid "Fit"
 msgstr "擬合"
 
 #. The status line as shown.
-#: crates/greycard-slint/ui/app.slint:2468
+#: crates/greycard-slint/ui/app.slint:2482
 msgid "preparing..."
 msgstr "正在準備..."
 
-#: crates/greycard-slint/ui/app.slint:2553
+#: crates/greycard-slint/ui/app.slint:2567
 msgid "Proof: {}"
 msgstr "校樣：{}"
 
-#: crates/greycard-slint/ui/app.slint:2553
+#: crates/greycard-slint/ui/app.slint:2567
 msgid "Proof: {} · gamut"
 msgstr "校樣：{} · 色域"
 
-#: crates/greycard-slint/ui/app.slint:2556
+#: crates/greycard-slint/ui/app.slint:2570
 msgid "File"
 msgstr "檔案"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Black"
 msgstr "黑色"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Dark grey"
 msgstr "深灰色"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Light grey"
 msgstr "淺灰色"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Mid grey"
 msgstr "中灰色"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "White"
 msgstr "白色"
 
 #. The download ask's yes button, for a model or the lens database
-#: crates/greycard-slint/ui/app.slint:2696
+#: crates/greycard-slint/ui/app.slint:2710
 msgid "Download"
 msgstr "下載"
 
 #. The download ask's button that declines for now
-#: crates/greycard-slint/ui/app.slint:2698
+#: crates/greycard-slint/ui/app.slint:2712
 msgid "Not now"
 msgstr "以後再說"
 
 #. The models ask's button that downloads every model
-#: crates/greycard-slint/ui/app.slint:2705
+#: crates/greycard-slint/ui/app.slint:2719
 msgid "Download all"
 msgstr "全部下載"
 
-#: crates/greycard-slint/ui/app.slint:4354
+#: crates/greycard-slint/ui/app.slint:4373
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr "已排入匯出佇列，顯示的是匯出後的樣子。請到它所在的資料夾中編輯。"
 
 #. The Loupe's mode button at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4365
+#: crates/greycard-slint/ui/app.slint:4384
 msgid "Cull"
 msgstr "挑片"
 
-#: crates/greycard-slint/ui/app.slint:4370
+#: crates/greycard-slint/ui/app.slint:4389
 msgid "Cull mode"
 msgstr "挑片模式"
 
 #. Develop, Crop, Masks, and Retouch
-#: crates/greycard-slint/ui/app.slint:4389
+#: crates/greycard-slint/ui/app.slint:4408
 msgid "Panel tabs"
 msgstr "面板分頁"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Crop"
 msgstr "裁切"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Develop"
 msgstr "編修"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Masks"
 msgstr "遮色片"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Retouch"
 msgstr "修飾"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5618
+#: crates/greycard-slint/ui/app.slint:5637
 msgid "Full screen"
 msgstr "全螢幕"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5618
+#: crates/greycard-slint/ui/app.slint:5637
 msgid "Full screen (F11)"
 msgstr "全螢幕 (F11)"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5626
+#: crates/greycard-slint/ui/app.slint:5645
 msgid "Export..."
 msgstr "匯出..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5626
+#: crates/greycard-slint/ui/app.slint:5645
 msgid "Stop export"
 msgstr "停止匯出"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5757
+#: crates/greycard-slint/ui/app.slint:5776
 msgid "Right panel"
 msgstr "右側面板"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5759
+#: crates/greycard-slint/ui/app.slint:5778
 msgid "Hide panel"
 msgstr "隱藏面板"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5759
+#: crates/greycard-slint/ui/app.slint:5778
 msgid "Show panel"
 msgstr "顯示面板"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5796
+#: crates/greycard-slint/ui/app.slint:5815
 msgid "Filmstrip"
 msgstr "底片列"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5798
+#: crates/greycard-slint/ui/app.slint:5817
 msgid "Hide filmstrip"
 msgstr "隱藏底片列"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5798
+#: crates/greycard-slint/ui/app.slint:5817
 msgid "Show filmstrip"
 msgstr "顯示底片列"
 
 #. Frame menu: {} is Back up or Bring back, over a list of archives
-#: crates/greycard-slint/ui/app.slint:5960
+#: crates/greycard-slint/ui/app.slint:5984
 msgid "{} to"
 msgstr "{}到"
 
 #. The view button at the top left: the grid
-#: crates/greycard-slint/ui/app.slint:6006
+#: crates/greycard-slint/ui/app.slint:6030
 msgid "Library"
 msgstr "圖庫"
 
-#: crates/greycard-slint/ui/app.slint:6010
+#: crates/greycard-slint/ui/app.slint:6034
 msgid "Library view"
 msgstr "圖庫檢視"
 
 #. The view button at the top left: one frame
-#: crates/greycard-slint/ui/app.slint:6024
+#: crates/greycard-slint/ui/app.slint:6048
 msgid "Loupe"
 msgstr "放大檢視"
 
-#: crates/greycard-slint/ui/app.slint:6028
+#: crates/greycard-slint/ui/app.slint:6052
 msgid "Loupe view"
 msgstr "放大檢視"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6116
+#: crates/greycard-slint/ui/app.slint:6140
 msgid "Open folder..."
 msgstr "開啟資料夾..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6149
+#: crates/greycard-slint/ui/app.slint:6173
 msgid "Import..."
 msgstr "匯入..."
 
-#: crates/greycard-slint/ui/app.slint:6172
+#: crates/greycard-slint/ui/app.slint:6196
 msgid "Stop import"
 msgstr "停止匯入"
 
-#: crates/greycard-slint/ui/app.slint:6172
+#. The send going, on the status line: stop it; what went is filed
+#: crates/greycard-slint/ui/app.slint:6196
 msgid "Stopping..."
 msgstr "正在停止..."
 
-#: crates/greycard-slint/ui/app.slint:6173
+#: crates/greycard-slint/ui/app.slint:6197
 msgid "Importing the catalog..."
 msgstr "正在匯入目錄..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6194
+#: crates/greycard-slint/ui/app.slint:6218
 msgid "From a card or folder..."
 msgstr "從記憶卡或資料夾..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6199
+#: crates/greycard-slint/ui/app.slint:6223
 msgid "A Lightroom catalog..."
 msgstr "Lightroom 目錄..."
 
 #. Help menu: a newer version is out; {} is its number
-#: crates/greycard-slint/ui/app.slint:6558
+#: crates/greycard-slint/ui/app.slint:6582
 msgid "{} is available"
 msgstr "{} 已推出"
 
 #. Help menu: under the version note
-#: crates/greycard-slint/ui/app.slint:6567
+#: crates/greycard-slint/ui/app.slint:6591
 msgid "Not now: do not offer {} again"
 msgstr "以後再說：不再提示 {}"
 
-#: crates/greycard-slint/ui/app.slint:6575
+#: crates/greycard-slint/ui/app.slint:6599
 msgid "Settings..."
 msgstr "設定..."
 
-#: crates/greycard-slint/ui/app.slint:6583
+#: crates/greycard-slint/ui/app.slint:6607
 msgid "Help"
 msgstr "說明"
 
-#: crates/greycard-slint/ui/app.slint:6586
+#: crates/greycard-slint/ui/app.slint:6610
 msgid "Help menu"
 msgstr "說明選單"
 
 #. Help menu: the keys sheet, with the key that opens it
-#: crates/greycard-slint/ui/app.slint:6607
+#: crates/greycard-slint/ui/app.slint:6631
 msgid "Keys (?)"
 msgstr "快速鍵 (?)"
 
-#: crates/greycard-slint/ui/app.slint:6611
+#: crates/greycard-slint/ui/app.slint:6635
 msgid "User guide"
 msgstr "使用者指南"
 
-#: crates/greycard-slint/ui/app.slint:6616
+#: crates/greycard-slint/ui/app.slint:6640
 msgid "Report a problem..."
 msgstr "回報問題..."
 
-#: crates/greycard-slint/ui/app.slint:6686
+#: crates/greycard-slint/ui/app.slint:6710
 msgid "Left panel"
 msgstr "左側面板"
 
-#: crates/greycard-slint/ui/app.slint:7022
+#: crates/greycard-slint/ui/app.slint:7046
 msgid "Search apps"
 msgstr "搜尋應用程式"
 
-#: crates/greycard-slint/ui/app.slint:7022
+#: crates/greycard-slint/ui/app.slint:7046
 msgid "Search archives"
 msgstr "搜尋封存"
 
-#: crates/greycard-slint/ui/app.slint:7023
+#: crates/greycard-slint/ui/app.slint:7047
 msgid "No matching apps."
 msgstr "沒有符合的應用程式。"
 
-#: crates/greycard-slint/ui/app.slint:7023
+#: crates/greycard-slint/ui/app.slint:7047
 msgid "No matching archives."
 msgstr "沒有符合的封存。"
 
 #. The failed send's warning: take it away
-#: crates/greycard-slint/ui/app.slint:7123
+#: crates/greycard-slint/ui/app.slint:7151
 msgid "Close the warning"
 msgstr "關閉警告"
 
-#: crates/greycard-slint/ui/app.slint:7457
+#. The question when the window closes during a send
+#: crates/greycard-slint/ui/app.slint:7180
+msgid "A send is under way"
+msgstr "正在傳送"
+
+#: crates/greycard-slint/ui/app.slint:7192
+msgid ""
+"Closing stops it. The files already sent are put in their album first; the "
+"rest are not sent."
+msgstr "關閉會停止傳送。已傳送的檔案會先放入相簿；其餘的不再傳送。"
+
+#: crates/greycard-slint/ui/app.slint:7201
+msgid "Keep sending"
+msgstr "繼續傳送"
+
+#: crates/greycard-slint/ui/app.slint:7205
+msgid "Stop and close"
+msgstr "停止並關閉"
+
+#: crates/greycard-slint/ui/app.slint:7541
 msgid "Edit in"
 msgstr "外部編輯"
 
@@ -1880,60 +1900,65 @@ msgstr "{}到 {}..."
 msgid "All archives..."
 msgstr "所有封存..."
 
-#: crates/greycard-slint/ui/panel/grid.slint:436
+#: crates/greycard-slint/ui/panel/grid.slint:444
 msgid "{} and {n} other"
 msgid_plural "{} and {n} others"
 msgstr[0] "{} 和其他 {n} 張"
 
-#: crates/greycard-slint/ui/panel/grid.slint:496
+#. The send going, on the status line: stop it; what went is filed
+#: crates/greycard-slint/ui/panel/grid.slint:523
+msgid "Stop"
+msgstr "停止"
+
+#: crates/greycard-slint/ui/panel/grid.slint:543
 msgid "Export every queued set, in order"
 msgstr "依序匯出佇列中的每一組"
 
-#: crates/greycard-slint/ui/panel/grid.slint:505
+#: crates/greycard-slint/ui/panel/grid.slint:552
 msgid "{n} frame"
 msgid_plural "{n} frames"
 msgstr[0] "{n} 張相片"
 
 #. Grid header: 'by capture time', after the frame count
-#: crates/greycard-slint/ui/panel/grid.slint:507
+#: crates/greycard-slint/ui/panel/grid.slint:554
 msgid "by {}"
 msgstr "依{}"
 
-#: crates/greycard-slint/ui/panel/grid.slint:517
+#: crates/greycard-slint/ui/panel/grid.slint:564
 msgid "Tile size"
 msgstr "圖塊大小"
 
-#: crates/greycard-slint/ui/panel/grid.slint:566
+#: crates/greycard-slint/ui/panel/grid.slint:613
 msgid "Rejects"
 msgstr "排除的相片"
 
-#: crates/greycard-slint/ui/panel/grid.slint:567
+#: crates/greycard-slint/ui/panel/grid.slint:614
 msgid "{n} reject"
 msgid_plural "{n} rejects"
 msgstr[0] "{n} 張排除的相片"
 
 #. Spoken by a screen reader: a folder tile
-#: crates/greycard-slint/ui/panel/grid.slint:715
+#: crates/greycard-slint/ui/panel/grid.slint:762
 msgid "Folder {}"
 msgstr "資料夾 {}"
 
 #. A tile's word when its picture could not be read
-#: crates/greycard-slint/ui/panel/grid.slint:947
+#: crates/greycard-slint/ui/panel/grid.slint:994
 msgid "Unreadable"
 msgstr "無法讀取"
 
 #. A tile's word while its picture is made
-#: crates/greycard-slint/ui/panel/grid.slint:961
+#: crates/greycard-slint/ui/panel/grid.slint:1008
 msgid "Developing"
 msgstr "正在處理"
 
 #. Spoken by a screen reader: the grid's scroll bar
-#: crates/greycard-slint/ui/panel/grid.slint:1283
+#: crates/greycard-slint/ui/panel/grid.slint:1330
 msgid "Grid scroll"
 msgstr "格點捲軸"
 
 #. language.
-#: crates/greycard-slint/ui/panel/grid.slint:1357
+#: crates/greycard-slint/ui/panel/grid.slint:1404
 msgid "Close lightbox"
 msgstr "關閉燈箱"
 
@@ -2211,10 +2236,6 @@ msgstr "以下檔案將被移除："
 #: crates/greycard-slint/ui/panel/look-remove-sheet.slint:64
 msgid "This file goes:"
 msgstr "此檔案將被移除："
-
-#: crates/greycard-slint/ui/panel/look-rename-sheet.slint:118
-msgid "Stop"
-msgstr "停止"
 
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint:122
 msgid "Renaming..."
@@ -2806,6 +2827,10 @@ msgstr "API 金鑰"
 msgid "Command"
 msgstr "指令"
 
+#: crates/greycard-slint/ui/panel/send_accounts.slint:310
+msgid "Timeout (min)"
+msgstr "逾時（分鐘）"
+
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
 msgid "Press a key"
@@ -3224,28 +3249,28 @@ msgid "Clear shift"
 msgstr "清除偏移"
 
 #. The word over the stand-in picture while the frame develops
-#: crates/greycard-slint/ui/panel/viewport.slint:807
+#: crates/greycard-slint/ui/panel/viewport.slint:815
 msgid "camera preview"
 msgstr "相機預覽"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:875
+#: crates/greycard-slint/ui/panel/viewport.slint:883
 msgid "Soft proof on (S turns it off)"
 msgstr "螢幕校樣已開啟（按 S 關閉）"
 
 #. People mask: the button over the picture that takes everyone in it
-#: crates/greycard-slint/ui/panel/viewport.slint:1362
+#: crates/greycard-slint/ui/panel/viewport.slint:1370
 msgid "All people"
 msgstr "所有人物"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:1535
+#: crates/greycard-slint/ui/panel/viewport.slint:1543
 msgid "Now the second line"
 msgstr "現在畫第二條線"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:1537
+#: crates/greycard-slint/ui/panel/viewport.slint:1545
 msgid "Drag along two lines that should stand upright"
 msgstr "沿兩條應當垂直的線拖曳"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:1538
+#: crates/greycard-slint/ui/panel/viewport.slint:1546
 msgid "Drag along two lines that should lie flat"
 msgstr "沿兩條應當水平的線拖曳"
 
@@ -6380,27 +6405,27 @@ msgstr "；開啟 {} 可檢視它們"
 msgid "finishing {}... the window closes once it has landed"
 msgstr "正在完成 {}...匯入完成後視窗會關閉"
 
-#: crates/greycard-ui/src/panel/import.rs:872
+#: crates/greycard-ui/src/panel/import.rs:874
 msgid "stopping the import after the frame in hand..."
 msgstr "完成目前相片後停止匯入..."
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:884
+#: crates/greycard-ui/src/panel/import.rs:886
 msgid "Import from"
 msgstr "匯入自"
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:886
+#: crates/greycard-ui/src/panel/import.rs:888
 msgid "Import to"
 msgstr "匯入到"
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:888
+#: crates/greycard-ui/src/panel/import.rs:890
 msgid "Add to the library in place"
 msgstr "依原位置加入圖庫"
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:890
+#: crates/greycard-ui/src/panel/import.rs:892
 msgid "Back up to"
 msgstr "備份到"
 
@@ -7360,12 +7385,12 @@ msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr "需要 {need} GiB 顯示記憶體，可用 {have} GiB。請使用「修補」。"
 
 #. Send to: the plugin that runs a program of the user's choice on each file
-#: crates/greycard-ui/src/panel/send.rs:107
+#: crates/greycard-ui/src/panel/send.rs:119
 msgctxt "plugin"
 msgid "Command"
 msgstr "指令"
 
-#: crates/greycard-ui/src/panel/send.rs:117
+#: crates/greycard-ui/src/panel/send.rs:129
 msgid ""
 "Run once for each file written. {file} is the file's path, {name} its name, "
 "{folder} its folder; with none of them, the path goes last. No shell runs "
@@ -7374,82 +7399,107 @@ msgstr ""
 "每寫出一個檔案執行一次。{file} 是檔案的路徑，{name} 是檔名，{folder} 是所在資"
 "料夾；三者都沒有時，路徑放在最後。不經過 shell 執行：含空格的字詞請加引號。"
 
-#: crates/greycard-ui/src/panel/send.rs:175
+#: crates/greycard-ui/src/panel/send.rs:187
 msgid "the account {id} to send to is gone: choose another in Publish to"
 msgstr "要傳送到的帳號 {id} 已不存在：請在「發佈到」中另選一個"
 
-#: crates/greycard-ui/src/panel/send.rs:181
+#: crates/greycard-ui/src/panel/send.rs:193
 msgid "{account} is not set up: {missing}"
 msgstr "{account} 尚未設定：{missing}"
 
-#: crates/greycard-ui/src/panel/send.rs:187
+#: crates/greycard-ui/src/panel/send.rs:199
 msgid "the new album has no name"
 msgstr "新相簿沒有名稱"
 
-#: crates/greycard-ui/src/panel/send.rs:199
+#: crates/greycard-ui/src/panel/send.rs:218
 msgid "{field} is empty"
 msgstr "{field} 為空"
 
-#: crates/greycard-ui/src/panel/send.rs:241
-#: crates/greycard-ui/src/panel/send.rs:449
+#: crates/greycard-ui/src/panel/send.rs:262
+#: crates/greycard-ui/src/panel/send.rs:470
 msgctxt "send to"
 msgid "None"
 msgstr "無"
 
-#: crates/greycard-ui/src/panel/send.rs:318
+#: crates/greycard-ui/src/panel/send.rs:339
 msgid "New album"
 msgstr "新相簿"
 
-#: crates/greycard-ui/src/panel/send.rs:318
+#: crates/greycard-ui/src/panel/send.rs:339
 msgid "No album"
 msgstr "不放入相簿"
 
 #. Send to: a command plugin checked, its program found
-#: crates/greycard-ui/src/panel/send.rs:588
+#: crates/greycard-ui/src/panel/send.rs:609
 msgid "ready: the program is found"
 msgstr "就緒：已找到該程式"
 
-#: crates/greycard-ui/src/panel/send.rs:595
+#: crates/greycard-ui/src/panel/send.rs:616
 msgid "connected: {n} album"
 msgid_plural "connected: {n} albums"
 msgstr[0] "已連線：{n} 個相簿"
 
-#: crates/greycard-ui/src/panel/send.rs:666
+#: crates/greycard-ui/src/panel/send.rs:687
 msgid "not sent: the account {name} is gone"
 msgstr "未傳送：帳號 {name} 已不存在"
 
-#: crates/greycard-ui/src/panel/send.rs:712
-msgid "sending {i} of {n} to {plugin}: {file}..."
-msgstr "正在傳送第 {i} 個（共 {n} 個）到 {plugin}：{file}..."
+#: crates/greycard-ui/src/panel/send.rs:872
+msgid "{account}: filing into {album}..."
+msgstr "{account}：正在歸入 {album}..."
 
-#: crates/greycard-ui/src/panel/send.rs:718
-msgid "filing into the album {album}..."
-msgstr "正在歸入相簿 {album}..."
+#: crates/greycard-ui/src/panel/send.rs:876
+msgid "{account}: filing..."
+msgstr "{account}：正在歸入..."
 
-#: crates/greycard-ui/src/panel/send.rs:737
+#: crates/greycard-ui/src/panel/send.rs:881
+msgid "{account}: {i}/{n} {file}, {part}"
+msgstr "{account}：{i}/{n} {file}，{part}"
+
+#: crates/greycard-ui/src/panel/send.rs:890
+msgid "{account}: {i}/{n} {file}"
+msgstr "{account}：{i}/{n} {file}"
+
+#: crates/greycard-ui/src/panel/send.rs:898
+msgid "{account} {i}/{n}, {percent} %"
+msgstr "{account} {i}/{n}，{percent}%"
+
+#: crates/greycard-ui/src/panel/send.rs:908
+msgid " (+{n} set)"
+msgid_plural " (+{n} sets)"
+msgstr[0] "（+{n} 組）"
+
+#: crates/greycard-ui/src/panel/send.rs:1033
+msgid "stopping the send... the window closes once what went is filed"
+msgstr "正在停止傳送……已傳送的檔案歸入相簿後視窗將關閉"
+
+#: crates/greycard-ui/src/panel/send.rs:1075
 msgid "not sent to {plugin}: {why}"
 msgstr "未傳送到 {plugin}：{why}"
 
-#: crates/greycard-ui/src/panel/send.rs:760
+#: crates/greycard-ui/src/panel/send.rs:1087
+msgid "not sent: {why}"
+msgstr "未傳送：{why}"
+
+#: crates/greycard-ui/src/panel/send.rs:1110
 msgid "{n} file sent to {plugin}, into the new album {album}"
 msgid_plural "{n} files sent to {plugin}, into the new album {album}"
 msgstr[0] "已將 {n} 個檔案傳送到 {plugin}，放入新相簿 {album}"
 
-#: crates/greycard-ui/src/panel/send.rs:766
+#: crates/greycard-ui/src/panel/send.rs:1116
 msgid "{n} file sent to {plugin}, into {album}"
 msgid_plural "{n} files sent to {plugin}, into {album}"
 msgstr[0] "已將 {n} 個檔案傳送到 {plugin}，放入 {album}"
 
-#: crates/greycard-ui/src/panel/send.rs:772
+#: crates/greycard-ui/src/panel/send.rs:1122
 msgid "{n} file sent to {plugin}"
 msgid_plural "{n} files sent to {plugin}"
 msgstr[0] "已將 {n} 個檔案傳送到 {plugin}"
 
-#: crates/greycard-ui/src/panel/send.rs:777
+#: crates/greycard-ui/src/panel/send.rs:1127
 msgid " ({n} there already)"
 msgstr "（{n} 個已存在）"
 
-#: crates/greycard-ui/src/panel/send.rs:781
+#: crates/greycard-ui/src/panel/send.rs:1131
 msgid "; {n} failed, {file} first: {why}"
 msgstr "；{n} 個失敗，首個為 {file}：{why}"
 
@@ -8889,6 +8939,19 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs:415
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid "{i} of {n}: {file}, {done} of {size}"
+#~ msgstr "第 {i} 個（共 {n} 個）：{file}，{done} / {size}"
+
+#~ msgid " ({n} more set waiting)"
+#~ msgid_plural " ({n} more sets waiting)"
+#~ msgstr[0] "（還有 {n} 組在等待）"
+
+#~ msgid "Publishing to {account}: {progress}"
+#~ msgstr "正在發佈到 {account}：{progress}"
+
+#~ msgid "sending {i} of {n} to {plugin}: {file}..."
+#~ msgstr "正在傳送第 {i} 個（共 {n} 個）到 {plugin}：{file}..."
 
 #~ msgid "learned: not on X-Trans yet"
 #~ msgstr "AI：暫不支援 X-Trans"

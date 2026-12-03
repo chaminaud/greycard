@@ -16,14 +16,15 @@
 //! set stopped or failing halfway still files what went.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use crate::multipart::{Form, mime_of};
 use crate::transport::{Answer, Body, Http, Method, Transport};
 use crate::{
-    Config, Destination, Error, Field, FieldKind, Plugin, Report, Result, Step, Target, name_of,
+    Config, Destination, Error, Field, FieldKind, Plugin, Report, Result, Run, Step, Target,
+    name_of,
 };
 
 /// The plugin.
@@ -70,9 +71,9 @@ impl Plugin for Immich {
         to: &Destination,
         files: &[PathBuf],
         step: &mut dyn FnMut(Step),
-        cancel: &AtomicBool,
+        run: &Arc<Run>,
     ) -> Result<Report> {
-        Client::new(self, config, &Http::default())?.send(to, files, step, cancel)
+        Client::new(self, config, &Http::default())?.send(to, files, step, run)
     }
 }
 
@@ -150,13 +151,26 @@ impl<'a> Client<'a> {
     }
 
     fn call(&self, method: Method, path: &str, body: Body) -> Result<Value> {
+        self.call_in(method, path, body, None)
+    }
+
+    /// A call, watched on `run` when it sends a file.
+    fn call_in(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        run: Option<&Arc<Run>>,
+    ) -> Result<Value> {
         let url = format!("{}{path}", self.root);
-        let answer = self.http.call(
-            method,
-            &url,
-            &[("x-api-key", &self.key), ("Accept", "application/json")],
-            body,
-        )?;
+        let headers = [
+            ("x-api-key", self.key.as_str()),
+            ("Accept", "application/json"),
+        ];
+        let answer = match run {
+            Some(run) => self.http.call_watched(method, &url, &headers, body, run)?,
+            None => self.http.call(method, &url, &headers, body)?,
+        };
         if !(200..300).contains(&answer.status) {
             return Err(refusal(&answer));
         }
@@ -187,11 +201,12 @@ impl<'a> Client<'a> {
             })
             .collect();
         albums.sort_by_key(|a| a.name.to_lowercase());
+        log::info!("immich: {} albums at {}", albums.len(), self.root);
         Ok(albums)
     }
 
     /// Send one file; its asset's id and whether the server had it.
-    fn upload(&self, path: &std::path::Path) -> Result<(String, bool)> {
+    fn upload(&self, path: &std::path::Path, run: &Arc<Run>) -> Result<(String, bool)> {
         let file_err = |source| Error::File {
             path: path.to_path_buf(),
             source,
@@ -222,7 +237,8 @@ impl<'a> Client<'a> {
             .text("filename", &name);
         let content_type = form.content_type();
         let (reader, len) = form.with_file("assetData", &name, mime_of(path), file, meta.len());
-        let v = self.call(
+        let started = std::time::Instant::now();
+        let v = self.call_in(
             Method::Post,
             "/assets",
             Body::Stream {
@@ -230,12 +246,20 @@ impl<'a> Client<'a> {
                 len,
                 content_type,
             },
+            Some(run),
         )?;
         let id = v
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| Error::Answer("an upload's answer has no id".into()))?;
         let duplicate = v.get("status").and_then(Value::as_str) == Some("duplicate");
+        let seconds = started.elapsed().as_secs_f64();
+        log::info!(
+            "immich: {name} ({}) {} in {seconds:.1} s, {}",
+            crate::size_words(meta.len()),
+            if duplicate { "there already" } else { "sent" },
+            crate::rate_words(meta.len(), seconds)
+        );
         Ok((id.to_string(), duplicate))
     }
 
@@ -283,7 +307,7 @@ impl<'a> Client<'a> {
         to: &Destination,
         files: &[PathBuf],
         step: &mut dyn FnMut(Step),
-        cancel: &AtomicBool,
+        run: &Arc<Run>,
     ) -> Result<Report> {
         // An album by name is looked for first, so a mistyped key or
         // address fails before any file goes, and a second set under
@@ -303,7 +327,7 @@ impl<'a> Client<'a> {
         let mut report = Report::default();
         let mut ids = Vec::new();
         for (index, path) in files.iter().enumerate() {
-            if cancel.load(Ordering::SeqCst) {
+            if run.stopped() {
                 report.canceled = true;
                 break;
             }
@@ -313,7 +337,7 @@ impl<'a> Client<'a> {
                 total: files.len(),
                 name: name.clone(),
             });
-            match self.upload(path) {
+            match self.upload(path, run) {
                 Ok((id, duplicate)) => {
                     if duplicate {
                         report.duplicates += 1;
@@ -322,13 +346,19 @@ impl<'a> Client<'a> {
                     }
                     ids.push(id);
                 }
-                // A server that is not there, or a key refused, fails
-                // every file after this one alike: the send stops,
-                // filing what went before it.
+                // Stopped in the middle of a file: whether the server
+                // kept it is unknown, so it is counted neither way.
+                Err(Error::Canceled) => {
+                    report.canceled = true;
+                    break;
+                }
+                // A server that is not there, a connection that stalled,
+                // or a key refused, fails every file after this one
+                // alike: the send stops, filing what went before it.
                 Err(e @ (Error::Transport(_) | Error::Setup(_))) if ids.is_empty() => {
                     return Err(e);
                 }
-                Err(e @ Error::Setup(_)) => {
+                Err(e @ (Error::Transport(_) | Error::Setup(_))) => {
                     report.failed.push((name, e.to_string()));
                     break;
                 }
@@ -351,6 +381,11 @@ impl<'a> Client<'a> {
                     report.made = true;
                 }
             }
+            log::info!(
+                "immich: {} filed into {}the album {name}",
+                ids.len(),
+                if report.made { "the new " } else { "" }
+            );
             report.album = Some(name);
         }
         Ok(report)
@@ -415,11 +450,12 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((method, url.to_string(), body));
-            self.answers
-                .lock()
-                .unwrap()
-                .pop()
-                .ok_or_else(|| Error::Transport("nothing more to answer".into()))
+            // A status of 0 is no answer at all: the network failing.
+            match self.answers.lock().unwrap().pop() {
+                Some(a) if a.status == 0 => Err(Error::Transport(a.body)),
+                Some(a) => Ok(a),
+                None => Err(Error::Transport("nothing more to answer".into())),
+            }
         }
     }
 
@@ -526,7 +562,7 @@ mod tests {
             name: "Trip".into(),
         };
         let r = c
-            .send(&to, &files, &mut |s| steps.push(s), &AtomicBool::new(false))
+            .send(&to, &files, &mut |s| steps.push(s), &Run::new())
             .unwrap();
         assert_eq!(
             r,
@@ -566,9 +602,7 @@ mod tests {
         let to = Destination::New {
             name: " Trip ".into(),
         };
-        let r = c
-            .send(&to, &files, &mut |_| {}, &AtomicBool::new(false))
-            .unwrap();
+        let r = c.send(&to, &files, &mut |_| {}, &Run::new()).unwrap();
         assert!(r.made);
         let asked = made.asked();
         assert_eq!(asked[2].0, Method::Post);
@@ -581,9 +615,7 @@ mod tests {
             (200, r#"[{"id":"x1","success":true}]"#),
         ]);
         let c = Client::new(&Immich, &config(), &joined).unwrap();
-        let r = c
-            .send(&to, &files, &mut |_| {}, &AtomicBool::new(false))
-            .unwrap();
+        let r = c.send(&to, &files, &mut |_| {}, &Run::new()).unwrap();
         assert!(!r.made);
         assert_eq!(joined.asked()[2].1, "http://nas:2283/api/albums/t/assets");
         greycard_core::testing::remove_dir_retry(&dir);
@@ -599,12 +631,7 @@ mod tests {
         ]);
         let c = Client::new(&Immich, &config(), &fake).unwrap();
         let r = c
-            .send(
-                &Destination::Nowhere,
-                &files,
-                &mut |_| {},
-                &AtomicBool::new(false),
-            )
+            .send(&Destination::Nowhere, &files, &mut |_| {}, &Run::new())
             .unwrap();
         assert_eq!(r.sent, 2);
         assert_eq!(
@@ -625,12 +652,7 @@ mod tests {
         let fake = Fake::answering(&[(403, r#"{"message":"Missing permission: asset.upload"}"#)]);
         let c = Client::new(&Immich, &config(), &fake).unwrap();
         let e = c
-            .send(
-                &Destination::Nowhere,
-                &files,
-                &mut |_| {},
-                &AtomicBool::new(false),
-            )
+            .send(&Destination::Nowhere, &files, &mut |_| {}, &Run::new())
             .unwrap_err();
         assert_eq!(
             e.to_string(),
@@ -640,12 +662,14 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// Stopped as the second file starts: the first is filed, the
+    /// second never asked of the server.
     #[test]
     fn a_canceled_send_files_what_went() {
         let (dir, files) = files(2);
         let fake = Fake::answering(&[(201, r#"{"id":"x1","status":"created"}"#), (200, "[]")]);
         let c = Client::new(&Immich, &config(), &fake).unwrap();
-        let cancel = AtomicBool::new(false);
+        let run = Run::new();
         let to = Destination::Existing {
             id: "a".into(),
             name: "A".into(),
@@ -655,16 +679,44 @@ mod tests {
                 &to,
                 &files,
                 &mut |s| {
-                    if matches!(s, Step::Sending { index: 0, .. }) {
-                        cancel.store(true, Ordering::SeqCst);
+                    if matches!(s, Step::Sending { index: 1, .. }) {
+                        run.stop();
                     }
                 },
-                &cancel,
+                &run,
             )
             .unwrap();
         assert!(r.canceled);
         assert_eq!(r.sent, 1);
-        assert_eq!(fake.asked().len(), 2);
+        assert!(r.failed.is_empty());
+        let asked = fake.asked();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[1].0, Method::Put);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The server gone after the first file: the send stops there,
+    /// rather than wait on it once a file, and files what went.
+    #[test]
+    fn a_server_lost_midway_stops_the_send_and_files_what_went() {
+        let (dir, files) = files(3);
+        let fake = Fake::answering(&[
+            (201, r#"{"id":"x1","status":"created"}"#),
+            (0, "the connection stalled: nothing could be sent for 60 s"),
+            (200, "[]"),
+        ]);
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        let to = Destination::Existing {
+            id: "a".into(),
+            name: "A".into(),
+        };
+        let r = c.send(&to, &files, &mut |_| {}, &Run::new()).unwrap();
+        assert_eq!(r.sent, 1);
+        assert_eq!(r.failed.len(), 1);
+        assert!(r.failed[0].1.contains("stalled"), "{:?}", r.failed);
+        assert_eq!(r.album.as_deref(), Some("A"));
+        // Two uploads and the filing: the third file was not tried.
+        assert_eq!(fake.asked().len(), 3);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }

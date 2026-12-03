@@ -263,6 +263,14 @@ export component Viewport inherits Rectangle {
     in property <string> status;
     in property <string> sync-note;
     callback sync-retry();
+    /// A send going, after the rest of the status: its words
+    /// ("Publishing to Immich: 3 of 12: ..."), the set's fraction sent,
+    /// and Stop, under way once pressed.
+    in property <bool> sending;
+    in property <string> send-progress;
+    in property <float> send-fraction;
+    in property <bool> send-stopping;
+    callback send-stop();
     in property <string> placeholder-status;
     /// The plate put away with the panels, by Tab.
     in property <bool> plate-hidden: false;
@@ -1546,11 +1554,18 @@ export component Viewport inherits Rectangle {
     // a develop is on its way. Nothing to say, no plate.
     plate := Rectangle {
         visible: !root.plate-hidden
-            && (status-text.text != "" || root.busy || root.filling || root.sync-note != "");
+            && (status-text.text != "" || root.busy || root.filling || root.sync-note != ""
+                || root.sending);
         x: Theme.space-3;
         y: parent.height - self.height - Theme.space-3;
-        width: status-text.width + 2 * Theme.space-3 + (root.busy || root.filling ? 72px : 0)
-            + (root.sync-note != "" ? sync-text.width + Theme.space-3 : 0);
+        width: root.sending
+            ? send-stop-text.x + send-stop-text.width + Theme.space-3
+            : status-text.width + 2 * Theme.space-3 + (root.busy || root.filling ? 72px : 0)
+                + (root.sync-note != "" ? sync-text.width + Theme.space-3 : 0);
+        // Where the send's part begins: after the words before it.
+        property <length> send-x: root.sync-note != ""
+            ? sync-text.x + sync-text.width + Theme.space-3
+            : (status-text.text != "" ? status-text.x + status-text.width + Theme.space-3 : status-text.x);
         height: 24px;
         border-radius: Theme.radius-md;
         background: root.plate-ground;
@@ -1615,6 +1630,50 @@ export component Viewport inherits Rectangle {
             height: 100%;
             TouchArea {
                 clicked => { root.sync-retry(); }
+            }
+        }
+        // The send going: its bar over the set, its words, and Stop.
+        send-track := Rectangle {
+            visible: root.sending;
+            x: plate.send-x;
+            y: (parent.height - self.height) / 2;
+            width: 60px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.over-track;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.send-fraction, 0, 1);
+                height: 100%;
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+        }
+        send-text := Text {
+            visible: root.sending;
+            text: root.send-progress;
+            color: Theme.over-text-secondary;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            x: send-track.x + send-track.width + Theme.space-2;
+            height: 100%;
+        }
+        send-stop-text := Text {
+            visible: root.sending;
+            accessible-role: button;
+            accessible-action-default => { root.send-stop(); }
+            // The send going, on the status line: stop it; what went is filed
+            text: root.send-stopping ? @tr("Stopping...") : @tr("Stop");
+            color: root.send-stopping ? Theme.over-text-secondary : Theme.accent;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            x: send-text.x + send-text.width + Theme.space-3;
+            height: 100%;
+            TouchArea {
+                enabled: root.sending && !root.send-stopping;
+                clicked => { root.send-stop(); }
             }
         }
     }

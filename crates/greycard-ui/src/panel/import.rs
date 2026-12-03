@@ -816,7 +816,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = weak.upgrade() else {
                 return slint::CloseRequestResponse::HideWindow;
             };
-            if close_asked(&mut state.borrow_mut(), &app) {
+            // An import landing, or a send going, keeps the window
+            // up until it is done or stopped.
+            if close_asked(&mut state.borrow_mut(), &app) || crate::panel::send::close_asked(&app) {
                 slint::CloseRequestResponse::KeepWindowShown
             } else {
                 slint::CloseRequestResponse::HideWindow

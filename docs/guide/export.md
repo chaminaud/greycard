@@ -360,7 +360,9 @@ quotes. **Check** says whether the program is found. For instance:
   --set Trip {file}`.
 
 A run that ends in an error counts its file as failed, with the
-program's last line of error output, and the next file goes on.
+program's last line of error output, and the next file goes on. A run
+still going after **Timeout (min)** (10 when left empty) is ended and
+its file counted as failed.
 
 **Keep or only send.** With an account chosen, **Also write the
 files to the folder**, under the sheet, keeps them in the export
@@ -374,8 +376,19 @@ or the log. A preset keeps **Publish to** and the album, so a preset
 such as "Immich, Trip" sends each time, and so does a set in the
 export queue. Nothing is sent unless the sheet names an account.
 
-The files go after the whole set is written; the status line counts
-them out and says where they went. A stopped export sends nothing.
+The files go after the whole set is written. The status line follows
+the send, at the bottom left of the Loupe and in the grid's header: a
+bar over the set, the account, the file going and its bytes, and
+**Stop**, which ends it and puts what already went into the album.
+Sends go one at a time; a set exported while another sends waits, and
+the status line says so. A connection where
+nothing moves for a minute is given up, with what went filed. A send
+that fails, in whole or in part, leaves a yellow warning at the top of
+the window until you close it. A stopped export sends nothing.
+
+Closing greycard while a send is going asks first: **Keep sending**,
+or **Stop and close**, which puts what already went into its album
+and then closes.
 
 
 To finish a frame in another editor, add its app once with **Add...**

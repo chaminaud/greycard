@@ -70,6 +70,48 @@ whose account is gone or not set up, or whose new album has no name,
 is refused before anything is written, with the sheet left up. A set
 sent and not kept (the toggle under the folder, off) is written to a
 scratch folder, removed once the send is over, whatever came of it.
+The files go once the set is written, not as each is: a stopped
+export then never leaves half a set published.
+
+**One at a time, on the status line.** Sends go one at a time, in the
+order their sets ended, so two never share an uplink; a set ended while
+another sends waits its turn. The one going is on the status line,
+after its other words, in the Loupe's plate and the grid's header
+alike: a bar over the whole set by bytes, the account, the file (2 of
+5), its bytes read from the disk against its size, what waits behind
+it, and Stop. A card over the picture was tried first, and covered it
+for the whole of a long send; the status line is where the window's
+other work in progress is said. The bytes read are the bytes
+sent within ureq's buffer, since the body is read only as the socket
+takes it. Stop ends the send between files or in the middle of one,
+files what went into the album, and drops the sends waiting. A send
+that failed, in whole or in part, leaves a warning at the top of the
+window, in the warning's color, until it is closed: the status
+line's words are small and the next message replaces them.
+
+**A connection that stalls.** A fixed time for a file would either
+fail a large TIFF on a slow uplink or wait an hour on a dead one, so a
+file's call is watched instead: given up once no byte of its body has
+moved for 60 s, however long it has run. The call runs on a thread of
+its own and is left behind, its reads failing from then on, since a
+blocked socket write cannot be interrupted from outside; the send goes
+on without it. Once the body is read to its end, the server's answer
+has its own five minutes. The same watch makes Stop take effect at
+once, in the middle of a file.
+
+**What the log says.** A send's account, plugin, file count, bytes
+and album as it starts; one that waits its turn; each file's size,
+time and rate (Immich), or its run's time and exit (Command); the
+filing; a stall or a stop with how much of the file had gone; and how
+the send ended, with its time and average rate. `greycard_publish`
+is among the crates the log keeps at info: its lines were dropped
+before. Never a key, a command line, or what a command printed, which
+may name a server or a user; that goes to the report alone.
+
+**Closing the window during a send.** The window stays up and asks:
+Keep sending, or Stop and close. Stopped to close, the send files what
+went, then the window closes; if it has not ended after 20 s (a server
+that no longer answers the filing), it closes anyway.
 
 **What an Immich send does.** An album by name is looked up first, so
 a second set under one name joins the first's album rather than make
@@ -79,8 +121,10 @@ hundreds of megabytes). A file Immich already has by its content comes
 back as a duplicate with its id and is still filed, so a set sent
 twice duplicates nothing. A file refused is counted and the rest go
 on; a server that cannot be reached (15 s to connect, five minutes for
-an answer) or a key refused (401, 403) stops the send, filing what
-went. The files are filed into the album, or the album made with them,
+an answer), a connection that stalls, or a key refused (401, 403)
+stops the send, filing what went, rather than wait on the server once
+a file. A file stopped in the middle is counted neither sent nor
+failed: whether the server kept it is unknown. The files are filed into the album, or the album made with them,
 at the end. The client uses four endpoints stable across Immich's 1.x
 and 2.x (`GET /api/albums`, `POST /api/assets`, `POST /api/albums`,
 `PUT /api/albums/{id}/assets`), each behind a `Transport` trait so the
@@ -95,12 +139,16 @@ a backslash, so a Windows path reads as typed. `{file}`, `{name}` and
 of them gets the path last. The program runs with no input and, on
 Windows, no console. A run that fails counts its file, with its exit
 status and the last line it wrote to its error stream, and the rest
-go on; a program that cannot be started stops the send. Check finds
+go on; a program that cannot be started stops the send. A run that has
+not ended after the account's timeout (ten minutes when the field is
+empty, any number of minutes typed) is ended and its file failed,
+"command timed out after 10 min", so one file that hangs holds up
+none of the others; the timeout is per file, since a large one may
+take its time. Stop ends the run going. Check finds
 the program on the `PATH` (with `PATHEXT` on Windows) or at the path
 typed. What a command does with a half-sent set or a duplicate is its
 own: greycard reports each file's run.
 
-**Not yet.** No stop for a send under way from the window (the
-export's Stop ends at the files; the plugins honor a cancel flag,
-tested); no stacking of the export over its raw in Immich; the command
+**Not yet.** Files sent as each is written, rather than once the set
+is; no stacking of the export over its raw in Immich; the command
 line's `greycard export` sends nothing.

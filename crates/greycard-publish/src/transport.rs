@@ -2,8 +2,11 @@
 //! and text. Behind a trait so a plugin's tests answer for the server.
 
 use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use crate::run::{Counted, Run, STALL, watch};
 use crate::{Error, Result};
 
 /// A request's body.
@@ -42,9 +45,28 @@ pub trait Transport: Send + Sync {
         headers: &[(&str, &str)],
         body: Body,
     ) -> Result<Answer>;
+
+    /// The same, for a call that sends a file: its bytes counted on
+    /// `run`, and the call left behind once `run` is stopped or the
+    /// body stands still for [`STALL`]. A transport with no network of
+    /// its own (a test's) answers as `call` does.
+    fn call_watched(
+        &self,
+        method: Method,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Body,
+        run: &Arc<Run>,
+    ) -> Result<Answer> {
+        if run.stopped() {
+            return Err(Error::Canceled);
+        }
+        self.call(method, url, headers, body)
+    }
 }
 
 /// The network, through ureq.
+#[derive(Clone)]
 pub struct Http {
     agent: ureq::Agent,
 }
@@ -120,5 +142,46 @@ impl Transport for Http {
             .read_to_string()
             .map_err(gone)?;
         Ok(Answer { status, body })
+    }
+
+    fn call_watched(
+        &self,
+        method: Method,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Body,
+        run: &Arc<Run>,
+    ) -> Result<Answer> {
+        if run.stopped() {
+            return Err(Error::Canceled);
+        }
+        run.begin_file();
+        let given_up = Arc::new(AtomicBool::new(false));
+        let body = match body {
+            Body::Stream {
+                reader,
+                len,
+                content_type,
+            } => Body::Stream {
+                reader: Box::new(Counted::new(reader, run.clone(), given_up.clone())),
+                len,
+                content_type,
+            },
+            other => other,
+        };
+        // Owned, for a thread that may outlive this call.
+        let http = self.clone();
+        let url = url.to_string();
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        watch(run, &given_up, STALL, move || {
+            let headers: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            http.call(method, &url, &headers, body)
+        })
     }
 }

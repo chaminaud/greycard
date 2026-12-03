@@ -2460,6 +2460,20 @@ export component App inherits Window {
     /// ..."): shown over the window in the warning's color until
     /// closed, where the status line's small words would be missed.
     in-out property <string> send-alert: "";
+    /// The send going, on the status line: whether there is one, its
+    /// words ("Publishing to Immich: 3 of 12: ..."), the whole set's
+    /// fraction sent, and Stop, shown as under way once pressed.
+    in property <bool> send-running: false;
+    in property <string> send-progress: "";
+    /// The same, short, for the grid's header ("Immich 3/12, 21 %").
+    in property <string> send-progress-short: "";
+    in property <float> send-fraction: 0;
+    in property <bool> send-stopping: false;
+    callback send-stop();
+    /// The window asked to close with a send going: the question, and
+    /// its answer to stop the send and close.
+    in-out property <bool> send-quit-asked: false;
+    callback send-quit-confirmed();
     /// A model loading or compiling for longer than a moment: the
     /// status line says so over its own words until the model is
     /// ready or has failed, and then says them again.
@@ -4253,6 +4267,11 @@ export component App inherits Window {
                 status: root.status-shown;
                 sync-note: root.sync-note;
                 sync-retry => { root.sync-retry(); }
+                sending: root.send-running;
+                send-progress: root.send-progress;
+                send-fraction: root.send-fraction;
+                send-stopping: root.send-stopping;
+                send-stop => { root.send-stop(); }
                 placeholder-status: root.preparing ? "" : root.placeholder-status;
                 canvas-choice <=> root.canvas-choice;
                 canvas-colors: root.canvas-colors;
@@ -5939,6 +5958,11 @@ export component App inherits Window {
         status-line: root.status-shown;
         sync-note: root.sync-note;
         sync-retry => { root.sync-retry(); }
+        sending: root.send-running;
+        send-progress: root.send-progress-short;
+        send-fraction: root.send-fraction;
+        send-stopping: root.send-stopping;
+        send-stop => { root.send-stop(); }
         focus-keys => { keys.focus(); }
         loading-shown: root.loading-shown;
         loading-fraction: root.loading-fraction;
@@ -7082,46 +7106,106 @@ export component App inherits Window {
         shift-changed => { root.sync-shift-changed(); }
     }
 
-    // A send that failed: at the top, over the views and under the
-    // sheets, until its x is clicked.
-    if root.send-alert != "": Rectangle {
+    // At the top, over the views and under the sheets: a send that
+    // failed, until its x is clicked. The send going is on the status
+    // line.
+    VerticalLayout {
         x: (parent.width - self.width) / 2;
         y: Theme.space-5;
         width: min(560px, parent.width - 2 * Theme.space-5);
-        height: alert-row.preferred-height;
-        background: Theme.surface;
-        border-radius: Theme.radius-lg;
-        border-width: 2px;
-        border-color: Theme.warn-yellow;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000099;
-        // Clicks on it stay on it.
+        height: self.preferred-height;
+        spacing: Theme.space-3;
+        alignment: start;
+        if root.send-alert != "": Rectangle {
+            background: Theme.surface;
+            border-radius: Theme.radius-lg;
+            border-width: 2px;
+            border-color: Theme.warn-yellow;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000099;
+            // Clicks on it stay on it.
+            TouchArea { }
+            HorizontalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                Rectangle {
+                    width: 4px;
+                    border-radius: 2px;
+                    background: Theme.warn-yellow;
+                }
+                send-alert-text := Text {
+                    text: root.send-alert;
+                    font-size: Theme.font-lg;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.warn-yellow;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: start;
+                    send-alert-close := PanelButton {
+                        width: Theme.control-height;
+                        icon: @image-url("icons/x.svg");
+                        // The failed send's warning: take it away
+                        words: @tr("Close the warning");
+                        clicked => { root.send-alert = ""; }
+                    }
+                }
+            }
+        }
+    }
+
+    // The window asked to close with a send going: stop it (what went
+    // is filed first) and close, or keep it going.
+    if root.send-quit-asked: Rectangle {
+        background: #00000080;
         TouchArea { }
-        alert-row := HorizontalLayout {
-            padding: Theme.space-4;
-            spacing: Theme.space-3;
-            Rectangle {
-                width: 4px;
-                border-radius: 2px;
-                background: Theme.warn-yellow;
-            }
-            send-alert-text := Text {
-                text: root.send-alert;
-                font-size: Theme.font-lg;
-                font-weight: Theme.weight-medium;
-                color: Theme.warn-yellow;
-                wrap: word-wrap;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
-            VerticalLayout {
-                alignment: start;
-                send-alert-close := PanelButton {
-                    width: Theme.control-height;
-                    icon: @image-url("icons/x.svg");
-                    // The failed send's warning: take it away
-                    words: @tr("Close the warning");
-                    clicked => { root.send-alert = ""; }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(460px, parent.width - 2 * Theme.space-5);
+            height: quit-body.preferred-height;
+            background: Theme.surface;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #00000099;
+            quit-body := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-4;
+                Text {
+                    // The question when the window closes during a send
+                    text: @tr("A send is under way");
+                    font-size: Theme.font-lg;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.send-progress;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("Closing stops it. The files already sent are put in their album first; the rest are not sent.");
+                    font-size: Theme.font-sm;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    Rectangle { horizontal-stretch: 1; }
+                    send-keep-button := PanelButton {
+                        text: @tr("Keep sending");
+                        clicked => { root.send-quit-asked = false; }
+                    }
+                    send-quit-button := PanelButton {
+                        text: @tr("Stop and close");
+                        primary: true;
+                        clicked => { root.send-quit-confirmed(); }
+                    }
                 }
             }
         }

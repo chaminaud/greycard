@@ -15,28 +15,43 @@
 //! shown but its last line on the error stream when it fails. A run
 //! that ends in anything but success counts its file as failed, and the
 //! rest go on; a program that cannot be started at all stops the send.
+//! A run that has not ended after the account's timeout (ten minutes
+//! when none is typed) is ended, and its file counted as failed: a
+//! program that hangs on one file holds up none of the others.
 //! The command line is never logged, only the program's name, as a key
 //! may be among its words.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::{
-    Config, Destination, Error, Field, FieldKind, Plugin, Report, Result, Step, Target, name_of,
+    Config, Destination, Error, Field, FieldKind, Plugin, Report, Result, Run, Step, Target,
+    name_of,
 };
 
 /// The plugin.
 pub struct Command;
 
-static FIELDS: [Field; 1] = [Field {
-    key: "command",
-    label: "Command",
-    kind: FieldKind::Text,
-    placeholder: "immich upload --album Trip {file}",
-}];
+static FIELDS: [Field; 2] = [
+    Field {
+        key: "command",
+        label: "Command",
+        kind: FieldKind::Text,
+        placeholder: "immich upload --album Trip {file}",
+    },
+    Field {
+        key: "timeout",
+        label: "Timeout (min)",
+        kind: FieldKind::Text,
+        placeholder: "10",
+    },
+];
+
+/// A run's longest, when the account names none.
+pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 impl Plugin for Command {
     fn id(&self) -> &'static str {
@@ -55,10 +70,20 @@ impl Plugin for Command {
         false
     }
 
+    /// The command must be there; the timeout may be left empty, but
+    /// typed it must be a number of minutes.
+    fn missing(&self, config: &Config) -> Option<String> {
+        if config.get("command").is_none_or(|v| v.trim().is_empty()) {
+            return Some("Command is empty".into());
+        }
+        timeout_of(config).err().map(|e| e.to_string())
+    }
+
     /// No places to list: the command is checked, that it splits and
     /// its program is found.
     fn targets(&self, config: &Config) -> Result<Vec<Target>> {
         let words = words_of(config)?;
+        timeout_of(config)?;
         found(&words[0])?;
         Ok(Vec::new())
     }
@@ -69,12 +94,13 @@ impl Plugin for Command {
         _to: &Destination,
         files: &[PathBuf],
         step: &mut dyn FnMut(Step),
-        cancel: &AtomicBool,
+        progress: &Arc<Run>,
     ) -> Result<Report> {
         let words = words_of(config)?;
+        let limit = timeout_of(config)?;
         let mut report = Report::default();
         for (index, file) in files.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
+            if progress.stopped() {
                 report.canceled = true;
                 break;
             }
@@ -84,7 +110,8 @@ impl Plugin for Command {
                 total: files.len(),
                 name: name.clone(),
             });
-            match run(&words, file, cancel)? {
+            progress.begin_file();
+            match run(&words, file, progress, limit)? {
                 Ran::Done => report.sent += 1,
                 Ran::Failed(why) => report.failed.push((name, why)),
                 Ran::Stopped => {
@@ -94,6 +121,36 @@ impl Plugin for Command {
             }
         }
         Ok(report)
+    }
+}
+
+/// The longest a run may take under `config`: its timeout in minutes,
+/// or [`TIMEOUT`] when none is typed.
+pub fn timeout_of(config: &Config) -> Result<Duration> {
+    let typed = config.get("timeout").map(|s| s.trim()).unwrap_or("");
+    if typed.is_empty() {
+        return Ok(TIMEOUT);
+    }
+    match typed.replace(',', ".").parse::<f64>() {
+        Ok(min) if min.is_finite() && min > 0.0 => Ok(Duration::from_secs_f64(min * 60.0)),
+        _ => Err(Error::Setup(format!(
+            "Timeout is not a number of minutes: {typed}"
+        ))),
+    }
+}
+
+/// A timeout as the error says it: "10 min", "0.5 min", "45 s".
+fn minutes(d: Duration) -> String {
+    let s = d.as_secs_f64();
+    if s < 60.0 {
+        format!("{s:.0} s")
+    } else {
+        let m = s / 60.0;
+        if (m - m.round()).abs() < 0.01 {
+            format!("{m:.0} min")
+        } else {
+            format!("{m:.1} min")
+        }
     }
 }
 
@@ -229,13 +286,21 @@ enum Ran {
     Done,
     /// It ended otherwise than in success: why, from what it said last.
     Failed(String),
-    /// `cancel` went up while it ran, and it was ended.
+    /// The send was stopped while it ran, and it was ended.
     Stopped,
 }
 
-/// The command run for `file`, waited for, and ended should `cancel` go
-/// up. An error is a program that cannot be started.
-fn run(words: &[String], file: &Path, cancel: &AtomicBool) -> Result<Ran> {
+/// How a wait ended.
+enum Waited {
+    Exited(std::process::ExitStatus),
+    Stopped,
+    TimedOut,
+}
+
+/// The command run for `file`, waited for, and ended should the send
+/// be stopped or `limit` pass. An error is a program that cannot be
+/// started.
+fn run(words: &[String], file: &Path, progress: &Run, limit: Duration) -> Result<Ran> {
     let args = arguments(words, file);
     let mut process = Process::new(&args[0]);
     process
@@ -253,6 +318,7 @@ fn run(words: &[String], file: &Path, cancel: &AtomicBool) -> Result<Ran> {
         .spawn()
         .map_err(|e| Error::Setup(format!("{} cannot be started: {e}", words[0])))?;
     log::info!("command: {} for {}", words[0], name_of(file));
+    let started = Instant::now();
     // Read on a thread of its own, so a program that says much is
     // never stuck on a full pipe while it is waited for.
     let said = child.stderr.take().map(|mut err| {
@@ -262,18 +328,48 @@ fn run(words: &[String], file: &Path, cancel: &AtomicBool) -> Result<Ran> {
             text
         })
     });
-    let status = match wait(&mut child, cancel) {
-        Some(status) => status,
-        None => {
+    // Ended early, its error stream is not waited for: a program it
+    // started may hold it open long after.
+    let status = match wait(&mut child, progress, limit) {
+        Waited::Exited(status) => status,
+        Waited::Stopped => {
             let _ = child.kill();
             let _ = child.wait();
+            log::info!(
+                "command: {} stopped on {} after {:.1} s",
+                words[0],
+                name_of(file),
+                started.elapsed().as_secs_f64()
+            );
             return Ok(Ran::Stopped);
+        }
+        Waited::TimedOut => {
+            let _ = child.kill();
+            let _ = child.wait();
+            log::warn!("command: {} timed out on {}", words[0], name_of(file));
+            return Ok(Ran::Failed(format!(
+                "command timed out after {}",
+                minutes(limit)
+            )));
         }
     };
     let said = said.and_then(|t| t.join().ok()).unwrap_or_default();
+    let seconds = started.elapsed().as_secs_f64();
     if status.success() {
+        log::info!(
+            "command: {} done on {} in {seconds:.1} s",
+            words[0],
+            name_of(file)
+        );
         return Ok(Ran::Done);
     }
+    // What it said is its own, and may name a server or a user: only
+    // its exit goes to the log, the reason to the report.
+    log::warn!(
+        "command: {} failed on {} in {seconds:.1} s ({status})",
+        words[0],
+        name_of(file)
+    );
     let last = said.lines().rev().map(str::trim).find(|l| !l.is_empty());
     let code = match status.code() {
         Some(code) => format!("exit status {code}"),
@@ -285,20 +381,26 @@ fn run(words: &[String], file: &Path, cancel: &AtomicBool) -> Result<Ran> {
     }))
 }
 
-/// `child` waited for, looking at `cancel` between looks; none once it
-/// is up.
-fn wait(child: &mut Child, cancel: &AtomicBool) -> Option<std::process::ExitStatus> {
+/// `child` waited for, looking at the stop and the clock between looks.
+fn wait(child: &mut Child, progress: &Run, limit: Duration) -> Waited {
+    let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
+            Ok(Some(status)) => return Waited::Exited(status),
             Ok(None) => {}
             Err(e) => {
                 log::warn!("command: {e}");
-                return child.wait().ok();
+                return match child.wait() {
+                    Ok(status) => Waited::Exited(status),
+                    Err(_) => Waited::Stopped,
+                };
             }
         }
-        if cancel.load(Ordering::Relaxed) {
-            return None;
+        if progress.stopped() {
+            return Waited::Stopped;
+        }
+        if started.elapsed() >= limit {
+            return Waited::TimedOut;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -416,7 +518,7 @@ mod tests {
                     &Destination::Nowhere,
                     &files,
                     &mut |s| steps.push(s),
-                    &AtomicBool::new(false),
+                    &Run::new(),
                 )
                 .unwrap();
             assert_eq!(report.sent, 3);
@@ -441,7 +543,7 @@ mod tests {
                     &Destination::Nowhere,
                     &files,
                     &mut |_| {},
-                    &AtomicBool::new(false),
+                    &Run::new(),
                 )
                 .unwrap();
             assert_eq!(report.sent, 2);
@@ -464,7 +566,7 @@ mod tests {
                 &Destination::Nowhere,
                 &files,
                 &mut |_| {},
-                &AtomicBool::new(false),
+                &Run::new(),
             );
             assert!(matches!(sent, Err(Error::Setup(_))));
             greycard_core::testing::remove_dir_retry(&dir);
@@ -473,11 +575,11 @@ mod tests {
         #[test]
         fn a_stop_ends_a_slow_run() {
             let (dir, sh, files) = scratch("slow", "sleep 30\n");
-            let cancel = std::sync::Arc::new(AtomicBool::new(false));
-            let up = cancel.clone();
+            let progress = Run::new();
+            let up = progress.clone();
             let raise = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(200));
-                up.store(true, Ordering::Relaxed);
+                up.stop();
             });
             let started = std::time::Instant::now();
             let report = Command
@@ -486,7 +588,7 @@ mod tests {
                     &Destination::Nowhere,
                     &files,
                     &mut |_| {},
-                    &cancel,
+                    &progress,
                 )
                 .unwrap();
             raise.join().unwrap();
@@ -494,6 +596,54 @@ mod tests {
             assert_eq!(report.sent, 0);
             assert!(started.elapsed() < Duration::from_secs(10));
             greycard_core::testing::remove_dir_retry(&dir);
+        }
+
+        #[test]
+        fn a_run_past_its_timeout_is_ended_and_failed() {
+            let (dir, sh, files) = scratch("timeout", "sleep 30\n");
+            let mut c = config(&format!("sh '{}'", sh.display()));
+            // 1.2 s.
+            c.insert("timeout".into(), "0.02".into());
+            let started = std::time::Instant::now();
+            let report = Command
+                .send(
+                    &c,
+                    &Destination::Nowhere,
+                    &files[..1],
+                    &mut |_| {},
+                    &Run::new(),
+                )
+                .unwrap();
+            assert_eq!(report.sent, 0);
+            assert_eq!(
+                report.failed,
+                [(
+                    "a b.jpg".to_string(),
+                    "command timed out after 1 s".to_string()
+                )]
+            );
+            assert!(!report.canceled);
+            assert!(started.elapsed() < Duration::from_secs(10));
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    #[test]
+    fn a_timeout_is_minutes_or_ten_when_empty() {
+        let mut c = config("up {file}");
+        assert_eq!(timeout_of(&c).unwrap(), TIMEOUT);
+        assert_eq!(Command.missing(&c), None);
+        c.insert("timeout".into(), " 2,5 ".into());
+        assert_eq!(timeout_of(&c).unwrap(), Duration::from_secs(150));
+        assert_eq!(minutes(Duration::from_secs(150)), "2.5 min");
+        assert_eq!(minutes(TIMEOUT), "10 min");
+        for bad in ["0", "-1", "soon"] {
+            c.insert("timeout".into(), bad.into());
+            assert!(timeout_of(&c).is_err(), "{bad}");
+            assert_eq!(
+                Command.missing(&c).as_deref(),
+                Some(format!("Timeout is not a number of minutes: {bad}").as_str())
+            );
         }
     }
 }

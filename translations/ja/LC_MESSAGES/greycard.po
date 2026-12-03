@@ -45,268 +45,290 @@ msgid "Fit"
 msgstr "フィット"
 
 #. The status line as shown.
-#: crates/greycard-slint/ui/app.slint:2468
+#: crates/greycard-slint/ui/app.slint:2482
 msgid "preparing..."
 msgstr "準備中..."
 
-#: crates/greycard-slint/ui/app.slint:2553
+#: crates/greycard-slint/ui/app.slint:2567
 msgid "Proof: {}"
 msgstr "校正：{}"
 
-#: crates/greycard-slint/ui/app.slint:2553
+#: crates/greycard-slint/ui/app.slint:2567
 msgid "Proof: {} · gamut"
 msgstr "校正：{} · 色域"
 
-#: crates/greycard-slint/ui/app.slint:2556
+#: crates/greycard-slint/ui/app.slint:2570
 msgid "File"
 msgstr "ファイル"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Black"
 msgstr "黒"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Dark grey"
 msgstr "ダークグレー"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Light grey"
 msgstr "ライトグレー"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "Mid grey"
 msgstr "ミドルグレー"
 
 #. The five canvas shades, in Settings and the View menu
-#: crates/greycard-slint/ui/app.slint:2581
+#: crates/greycard-slint/ui/app.slint:2595
 msgid "White"
 msgstr "白"
 
 #. The download ask's yes button, for a model or the lens database
-#: crates/greycard-slint/ui/app.slint:2696
+#: crates/greycard-slint/ui/app.slint:2710
 msgid "Download"
 msgstr "ダウンロード"
 
 #. The download ask's button that declines for now
-#: crates/greycard-slint/ui/app.slint:2698
+#: crates/greycard-slint/ui/app.slint:2712
 msgid "Not now"
 msgstr "後で"
 
 #. The models ask's button that downloads every model
-#: crates/greycard-slint/ui/app.slint:2705
+#: crates/greycard-slint/ui/app.slint:2719
 msgid "Download all"
 msgstr "すべてダウンロード"
 
-#: crates/greycard-slint/ui/app.slint:4354
+#: crates/greycard-slint/ui/app.slint:4373
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr ""
 "書き出し待ちのため、書き出される状態で表示しています。編集はそのフォルダーか"
 "ら行ってください。"
 
 #. The Loupe's mode button at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4365
+#: crates/greycard-slint/ui/app.slint:4384
 msgid "Cull"
 msgstr "選別"
 
-#: crates/greycard-slint/ui/app.slint:4370
+#: crates/greycard-slint/ui/app.slint:4389
 msgid "Cull mode"
 msgstr "選別モード"
 
 #. Develop, Crop, Masks, and Retouch
-#: crates/greycard-slint/ui/app.slint:4389
+#: crates/greycard-slint/ui/app.slint:4408
 msgid "Panel tabs"
 msgstr "パネルのタブ"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Crop"
 msgstr "切り抜き"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Develop"
 msgstr "現像"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Masks"
 msgstr "マスク"
 
 #. The Loupe's mode buttons at the top of the develop panel
-#: crates/greycard-slint/ui/app.slint:4392
+#: crates/greycard-slint/ui/app.slint:4411
 msgid "Retouch"
 msgstr "レタッチ"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5618
+#: crates/greycard-slint/ui/app.slint:5637
 msgid "Full screen"
 msgstr "全画面表示"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5618
+#: crates/greycard-slint/ui/app.slint:5637
 msgid "Full screen (F11)"
 msgstr "全画面表示 (F11)"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5626
+#: crates/greycard-slint/ui/app.slint:5645
 msgid "Export..."
 msgstr "書き出し..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:5626
+#: crates/greycard-slint/ui/app.slint:5645
 msgid "Stop export"
 msgstr "書き出しを停止"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5757
+#: crates/greycard-slint/ui/app.slint:5776
 msgid "Right panel"
 msgstr "右パネル"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5759
+#: crates/greycard-slint/ui/app.slint:5778
 msgid "Hide panel"
 msgstr "パネルを隠す"
 
 #. View menu
-#: crates/greycard-slint/ui/app.slint:5759
+#: crates/greycard-slint/ui/app.slint:5778
 msgid "Show panel"
 msgstr "パネルを表示"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5796
+#: crates/greycard-slint/ui/app.slint:5815
 msgid "Filmstrip"
 msgstr "フィルムストリップ"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5798
+#: crates/greycard-slint/ui/app.slint:5817
 msgid "Hide filmstrip"
 msgstr "フィルムストリップを隠す"
 
 #. View menu: the filmstrip
-#: crates/greycard-slint/ui/app.slint:5798
+#: crates/greycard-slint/ui/app.slint:5817
 msgid "Show filmstrip"
 msgstr "フィルムストリップを表示"
 
 #. Frame menu: {} is Back up or Bring back, over a list of archives
-#: crates/greycard-slint/ui/app.slint:5960
+#: crates/greycard-slint/ui/app.slint:5984
 msgid "{} to"
 msgstr "{}先"
 
 #. The view button at the top left: the grid
-#: crates/greycard-slint/ui/app.slint:6006
+#: crates/greycard-slint/ui/app.slint:6030
 msgid "Library"
 msgstr "ライブラリ"
 
-#: crates/greycard-slint/ui/app.slint:6010
+#: crates/greycard-slint/ui/app.slint:6034
 msgid "Library view"
 msgstr "ライブラリ表示"
 
 #. The view button at the top left: one frame
-#: crates/greycard-slint/ui/app.slint:6024
+#: crates/greycard-slint/ui/app.slint:6048
 msgid "Loupe"
 msgstr "ルーペ"
 
-#: crates/greycard-slint/ui/app.slint:6028
+#: crates/greycard-slint/ui/app.slint:6052
 msgid "Loupe view"
 msgstr "ルーペ表示"
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6116
+#: crates/greycard-slint/ui/app.slint:6140
 msgid "Open folder..."
 msgstr "フォルダーを開く..."
 
 #. File menu
-#: crates/greycard-slint/ui/app.slint:6149
+#: crates/greycard-slint/ui/app.slint:6173
 msgid "Import..."
 msgstr "読み込み..."
 
-#: crates/greycard-slint/ui/app.slint:6172
+#: crates/greycard-slint/ui/app.slint:6196
 msgid "Stop import"
 msgstr "読み込みを停止"
 
-#: crates/greycard-slint/ui/app.slint:6172
+#. The send going, on the status line: stop it; what went is filed
+#: crates/greycard-slint/ui/app.slint:6196
 msgid "Stopping..."
 msgstr "停止中..."
 
-#: crates/greycard-slint/ui/app.slint:6173
+#: crates/greycard-slint/ui/app.slint:6197
 msgid "Importing the catalog..."
 msgstr "カタログを読み込み中..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6194
+#: crates/greycard-slint/ui/app.slint:6218
 msgid "From a card or folder..."
 msgstr "カードまたはフォルダーから..."
 
 #. File menu, under Import
-#: crates/greycard-slint/ui/app.slint:6199
+#: crates/greycard-slint/ui/app.slint:6223
 msgid "A Lightroom catalog..."
 msgstr "Lightroomカタログ..."
 
 #. Help menu: a newer version is out; {} is its number
-#: crates/greycard-slint/ui/app.slint:6558
+#: crates/greycard-slint/ui/app.slint:6582
 msgid "{} is available"
 msgstr "{}が利用可能です"
 
 #. Help menu: under the version note
-#: crates/greycard-slint/ui/app.slint:6567
+#: crates/greycard-slint/ui/app.slint:6591
 msgid "Not now: do not offer {} again"
 msgstr "後で：{}を今後表示しない"
 
-#: crates/greycard-slint/ui/app.slint:6575
+#: crates/greycard-slint/ui/app.slint:6599
 msgid "Settings..."
 msgstr "設定..."
 
-#: crates/greycard-slint/ui/app.slint:6583
+#: crates/greycard-slint/ui/app.slint:6607
 msgid "Help"
 msgstr "ヘルプ"
 
-#: crates/greycard-slint/ui/app.slint:6586
+#: crates/greycard-slint/ui/app.slint:6610
 msgid "Help menu"
 msgstr "ヘルプメニュー"
 
 #. Help menu: the keys sheet, with the key that opens it
-#: crates/greycard-slint/ui/app.slint:6607
+#: crates/greycard-slint/ui/app.slint:6631
 msgid "Keys (?)"
 msgstr "キー操作 (?)"
 
-#: crates/greycard-slint/ui/app.slint:6611
+#: crates/greycard-slint/ui/app.slint:6635
 msgid "User guide"
 msgstr "ユーザーガイド"
 
-#: crates/greycard-slint/ui/app.slint:6616
+#: crates/greycard-slint/ui/app.slint:6640
 msgid "Report a problem..."
 msgstr "問題を報告..."
 
-#: crates/greycard-slint/ui/app.slint:6686
+#: crates/greycard-slint/ui/app.slint:6710
 msgid "Left panel"
 msgstr "左パネル"
 
-#: crates/greycard-slint/ui/app.slint:7022
+#: crates/greycard-slint/ui/app.slint:7046
 msgid "Search apps"
 msgstr "アプリを検索"
 
-#: crates/greycard-slint/ui/app.slint:7022
+#: crates/greycard-slint/ui/app.slint:7046
 msgid "Search archives"
 msgstr "アーカイブを検索"
 
-#: crates/greycard-slint/ui/app.slint:7023
+#: crates/greycard-slint/ui/app.slint:7047
 msgid "No matching apps."
 msgstr "一致するアプリはありません。"
 
-#: crates/greycard-slint/ui/app.slint:7023
+#: crates/greycard-slint/ui/app.slint:7047
 msgid "No matching archives."
 msgstr "一致するアーカイブはありません。"
 
 #. The failed send's warning: take it away
-#: crates/greycard-slint/ui/app.slint:7123
+#: crates/greycard-slint/ui/app.slint:7151
 msgid "Close the warning"
 msgstr "警告を閉じる"
 
-#: crates/greycard-slint/ui/app.slint:7457
+#. The question when the window closes during a send
+#: crates/greycard-slint/ui/app.slint:7180
+msgid "A send is under way"
+msgstr "送信中です"
+
+#: crates/greycard-slint/ui/app.slint:7192
+msgid ""
+"Closing stops it. The files already sent are put in their album first; the "
+"rest are not sent."
+msgstr ""
+"閉じると送信を止めます。送信済みのファイルは先にアルバムに入れられ、残りは送"
+"信されません。"
+
+#: crates/greycard-slint/ui/app.slint:7201
+msgid "Keep sending"
+msgstr "送信を続ける"
+
+#: crates/greycard-slint/ui/app.slint:7205
+msgid "Stop and close"
+msgstr "止めて閉じる"
+
+#: crates/greycard-slint/ui/app.slint:7541
 msgid "Edit in"
 msgstr "外部編集"
 
@@ -1884,60 +1906,65 @@ msgstr "{1}へ{0}..."
 msgid "All archives..."
 msgstr "すべてのアーカイブ..."
 
-#: crates/greycard-slint/ui/panel/grid.slint:436
+#: crates/greycard-slint/ui/panel/grid.slint:444
 msgid "{} and {n} other"
 msgid_plural "{} and {n} others"
 msgstr[0] "{}ほか{n}枚"
 
-#: crates/greycard-slint/ui/panel/grid.slint:496
+#. The send going, on the status line: stop it; what went is filed
+#: crates/greycard-slint/ui/panel/grid.slint:523
+msgid "Stop"
+msgstr "停止"
+
+#: crates/greycard-slint/ui/panel/grid.slint:543
 msgid "Export every queued set, in order"
 msgstr "キューのすべてのセットを順に書き出し"
 
-#: crates/greycard-slint/ui/panel/grid.slint:505
+#: crates/greycard-slint/ui/panel/grid.slint:552
 msgid "{n} frame"
 msgid_plural "{n} frames"
 msgstr[0] "{n}枚"
 
 #. Grid header: 'by capture time', after the frame count
-#: crates/greycard-slint/ui/panel/grid.slint:507
+#: crates/greycard-slint/ui/panel/grid.slint:554
 msgid "by {}"
 msgstr "並び順：{}"
 
-#: crates/greycard-slint/ui/panel/grid.slint:517
+#: crates/greycard-slint/ui/panel/grid.slint:564
 msgid "Tile size"
 msgstr "タイルサイズ"
 
-#: crates/greycard-slint/ui/panel/grid.slint:566
+#: crates/greycard-slint/ui/panel/grid.slint:613
 msgid "Rejects"
 msgstr "除外"
 
-#: crates/greycard-slint/ui/panel/grid.slint:567
+#: crates/greycard-slint/ui/panel/grid.slint:614
 msgid "{n} reject"
 msgid_plural "{n} rejects"
 msgstr[0] "除外{n}枚"
 
 #. Spoken by a screen reader: a folder tile
-#: crates/greycard-slint/ui/panel/grid.slint:715
+#: crates/greycard-slint/ui/panel/grid.slint:762
 msgid "Folder {}"
 msgstr "フォルダー「{}」"
 
 #. A tile's word when its picture could not be read
-#: crates/greycard-slint/ui/panel/grid.slint:947
+#: crates/greycard-slint/ui/panel/grid.slint:994
 msgid "Unreadable"
 msgstr "読み取り不可"
 
 #. A tile's word while its picture is made
-#: crates/greycard-slint/ui/panel/grid.slint:961
+#: crates/greycard-slint/ui/panel/grid.slint:1008
 msgid "Developing"
 msgstr "現像中"
 
 #. Spoken by a screen reader: the grid's scroll bar
-#: crates/greycard-slint/ui/panel/grid.slint:1283
+#: crates/greycard-slint/ui/panel/grid.slint:1330
 msgid "Grid scroll"
 msgstr "グリッドのスクロール"
 
 #. language.
-#: crates/greycard-slint/ui/panel/grid.slint:1357
+#: crates/greycard-slint/ui/panel/grid.slint:1404
 msgid "Close lightbox"
 msgstr "ライトボックスを閉じる"
 
@@ -2219,10 +2246,6 @@ msgstr "次のファイルが削除されます："
 #: crates/greycard-slint/ui/panel/look-remove-sheet.slint:64
 msgid "This file goes:"
 msgstr "次のファイルが削除されます："
-
-#: crates/greycard-slint/ui/panel/look-rename-sheet.slint:118
-msgid "Stop"
-msgstr "停止"
 
 #: crates/greycard-slint/ui/panel/look-rename-sheet.slint:122
 msgid "Renaming..."
@@ -2818,6 +2841,10 @@ msgstr "API キー"
 msgid "Command"
 msgstr "コマンド"
 
+#: crates/greycard-slint/ui/panel/send_accounts.slint:310
+msgid "Timeout (min)"
+msgstr "タイムアウト（分）"
+
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint:49
 msgid "Press a key"
@@ -3241,28 +3268,28 @@ msgid "Clear shift"
 msgstr "ずれをクリア"
 
 #. The word over the stand-in picture while the frame develops
-#: crates/greycard-slint/ui/panel/viewport.slint:807
+#: crates/greycard-slint/ui/panel/viewport.slint:815
 msgid "camera preview"
 msgstr "カメラのプレビュー"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:875
+#: crates/greycard-slint/ui/panel/viewport.slint:883
 msgid "Soft proof on (S turns it off)"
 msgstr "ソフト校正オン（Sでオフ）"
 
 #. People mask: the button over the picture that takes everyone in it
-#: crates/greycard-slint/ui/panel/viewport.slint:1362
+#: crates/greycard-slint/ui/panel/viewport.slint:1370
 msgid "All people"
 msgstr "すべての人物"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:1535
+#: crates/greycard-slint/ui/panel/viewport.slint:1543
 msgid "Now the second line"
 msgstr "次に2本目の線"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:1537
+#: crates/greycard-slint/ui/panel/viewport.slint:1545
 msgid "Drag along two lines that should stand upright"
 msgstr "垂直にしたい2本の線に沿ってドラッグしてください"
 
-#: crates/greycard-slint/ui/panel/viewport.slint:1538
+#: crates/greycard-slint/ui/panel/viewport.slint:1546
 msgid "Drag along two lines that should lie flat"
 msgstr "水平にしたい2本の線に沿ってドラッグしてください"
 
@@ -6479,27 +6506,27 @@ msgstr "。表示するには{}を開いてください"
 msgid "finishing {}... the window closes once it has landed"
 msgstr "{}を仕上げています... 完了するとウィンドウが閉じます"
 
-#: crates/greycard-ui/src/panel/import.rs:872
+#: crates/greycard-ui/src/panel/import.rs:874
 msgid "stopping the import after the frame in hand..."
 msgstr "処理中の写真の後で読み込みを停止します..."
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:884
+#: crates/greycard-ui/src/panel/import.rs:886
 msgid "Import from"
 msgstr "読み込み元"
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:886
+#: crates/greycard-ui/src/panel/import.rs:888
 msgid "Import to"
 msgstr "読み込み先"
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:888
+#: crates/greycard-ui/src/panel/import.rs:890
 msgid "Add to the library in place"
 msgstr "ライブラリに今の場所のまま追加"
 
 #. The folder chooser's title for the import sheet's row
-#: crates/greycard-ui/src/panel/import.rs:890
+#: crates/greycard-ui/src/panel/import.rs:892
 msgid "Back up to"
 msgstr "バックアップ先"
 
@@ -7498,12 +7525,12 @@ msgstr ""
 "ださい。"
 
 #. Send to: the plugin that runs a program of the user's choice on each file
-#: crates/greycard-ui/src/panel/send.rs:107
+#: crates/greycard-ui/src/panel/send.rs:119
 msgctxt "plugin"
 msgid "Command"
 msgstr "コマンド"
 
-#: crates/greycard-ui/src/panel/send.rs:117
+#: crates/greycard-ui/src/panel/send.rs:129
 msgid ""
 "Run once for each file written. {file} is the file's path, {name} its name, "
 "{folder} its folder; with none of them, the path goes last. No shell runs "
@@ -7513,82 +7540,107 @@ msgstr ""
 "前、{folder} はフォルダーです。どれもなければパスが最後に付きます。シェルは使"
 "わないので、空白を含む語は引用符で囲んでください。"
 
-#: crates/greycard-ui/src/panel/send.rs:175
+#: crates/greycard-ui/src/panel/send.rs:187
 msgid "the account {id} to send to is gone: choose another in Publish to"
 msgstr "送り先のアカウント {id} がありません：公開先で別のものを選んでください"
 
-#: crates/greycard-ui/src/panel/send.rs:181
+#: crates/greycard-ui/src/panel/send.rs:193
 msgid "{account} is not set up: {missing}"
 msgstr "{account} は設定されていません：{missing}"
 
-#: crates/greycard-ui/src/panel/send.rs:187
+#: crates/greycard-ui/src/panel/send.rs:199
 msgid "the new album has no name"
 msgstr "新しいアルバムに名前がありません"
 
-#: crates/greycard-ui/src/panel/send.rs:199
+#: crates/greycard-ui/src/panel/send.rs:218
 msgid "{field} is empty"
 msgstr "{field} が空です"
 
-#: crates/greycard-ui/src/panel/send.rs:241
-#: crates/greycard-ui/src/panel/send.rs:449
+#: crates/greycard-ui/src/panel/send.rs:262
+#: crates/greycard-ui/src/panel/send.rs:470
 msgctxt "send to"
 msgid "None"
 msgstr "なし"
 
-#: crates/greycard-ui/src/panel/send.rs:318
+#: crates/greycard-ui/src/panel/send.rs:339
 msgid "New album"
 msgstr "新しいアルバム"
 
-#: crates/greycard-ui/src/panel/send.rs:318
+#: crates/greycard-ui/src/panel/send.rs:339
 msgid "No album"
 msgstr "アルバムなし"
 
 #. Send to: a command plugin checked, its program found
-#: crates/greycard-ui/src/panel/send.rs:588
+#: crates/greycard-ui/src/panel/send.rs:609
 msgid "ready: the program is found"
 msgstr "準備完了：プログラムが見つかりました"
 
-#: crates/greycard-ui/src/panel/send.rs:595
+#: crates/greycard-ui/src/panel/send.rs:616
 msgid "connected: {n} album"
 msgid_plural "connected: {n} albums"
 msgstr[0] "接続しました：アルバム {n} 件"
 
-#: crates/greycard-ui/src/panel/send.rs:666
+#: crates/greycard-ui/src/panel/send.rs:687
 msgid "not sent: the account {name} is gone"
 msgstr "送信していません：アカウント {name} がありません"
 
-#: crates/greycard-ui/src/panel/send.rs:712
-msgid "sending {i} of {n} to {plugin}: {file}..."
-msgstr "{plugin} へ {n} 件中 {i} 件目を送信中：{file}..."
+#: crates/greycard-ui/src/panel/send.rs:872
+msgid "{account}: filing into {album}..."
+msgstr "{account}：{album} に整理中..."
 
-#: crates/greycard-ui/src/panel/send.rs:718
-msgid "filing into the album {album}..."
-msgstr "アルバム {album} に整理中..."
+#: crates/greycard-ui/src/panel/send.rs:876
+msgid "{account}: filing..."
+msgstr "{account}：整理中..."
 
-#: crates/greycard-ui/src/panel/send.rs:737
+#: crates/greycard-ui/src/panel/send.rs:881
+msgid "{account}: {i}/{n} {file}, {part}"
+msgstr "{account}：{i}/{n} {file}、{part}"
+
+#: crates/greycard-ui/src/panel/send.rs:890
+msgid "{account}: {i}/{n} {file}"
+msgstr "{account}：{i}/{n} {file}"
+
+#: crates/greycard-ui/src/panel/send.rs:898
+msgid "{account} {i}/{n}, {percent} %"
+msgstr "{account} {i}/{n}、{percent} %"
+
+#: crates/greycard-ui/src/panel/send.rs:908
+msgid " (+{n} set)"
+msgid_plural " (+{n} sets)"
+msgstr[0] "（+{n} セット）"
+
+#: crates/greycard-ui/src/panel/send.rs:1033
+msgid "stopping the send... the window closes once what went is filed"
+msgstr "送信を停止中... 送信済みのものがアルバムに入るとウィンドウが閉じます"
+
+#: crates/greycard-ui/src/panel/send.rs:1075
 msgid "not sent to {plugin}: {why}"
 msgstr "{plugin} に送信していません：{why}"
 
-#: crates/greycard-ui/src/panel/send.rs:760
+#: crates/greycard-ui/src/panel/send.rs:1087
+msgid "not sent: {why}"
+msgstr "送信していません：{why}"
+
+#: crates/greycard-ui/src/panel/send.rs:1110
 msgid "{n} file sent to {plugin}, into the new album {album}"
 msgid_plural "{n} files sent to {plugin}, into the new album {album}"
 msgstr[0] "{n} 件を {plugin} の新しいアルバム {album} に送信しました"
 
-#: crates/greycard-ui/src/panel/send.rs:766
+#: crates/greycard-ui/src/panel/send.rs:1116
 msgid "{n} file sent to {plugin}, into {album}"
 msgid_plural "{n} files sent to {plugin}, into {album}"
 msgstr[0] "{n} 件を {plugin} の {album} に送信しました"
 
-#: crates/greycard-ui/src/panel/send.rs:772
+#: crates/greycard-ui/src/panel/send.rs:1122
 msgid "{n} file sent to {plugin}"
 msgid_plural "{n} files sent to {plugin}"
 msgstr[0] "{n} 件を {plugin} に送信しました"
 
-#: crates/greycard-ui/src/panel/send.rs:777
+#: crates/greycard-ui/src/panel/send.rs:1127
 msgid " ({n} there already)"
 msgstr "（{n} 件は既存）"
 
-#: crates/greycard-ui/src/panel/send.rs:781
+#: crates/greycard-ui/src/panel/send.rs:1131
 msgid "; {n} failed, {file} first: {why}"
 msgstr "；{n} 件失敗、最初は {file}：{why}"
 
@@ -9054,6 +9106,19 @@ msgstr "確認中..."
 #: crates/greycard-ui/src/update.rs:415
 msgid "the release page is open in the browser: {url}"
 msgstr "ブラウザーでリリースページを開きました：{url}"
+
+#~ msgid "{i} of {n}: {file}, {done} of {size}"
+#~ msgstr "{n} 件中 {i} 件目：{file}、{size} 中 {done}"
+
+#~ msgid " ({n} more set waiting)"
+#~ msgid_plural " ({n} more sets waiting)"
+#~ msgstr[0] "（ほかに {n} セット待機中）"
+
+#~ msgid "Publishing to {account}: {progress}"
+#~ msgstr "{account} に公開中：{progress}"
+
+#~ msgid "sending {i} of {n} to {plugin}: {file}..."
+#~ msgstr "{plugin} へ {n} 件中 {i} 件目を送信中：{file}..."
 
 #~ msgid "learned: not on X-Trans yet"
 #~ msgstr "学習型：X-Transにはまだ非対応"
