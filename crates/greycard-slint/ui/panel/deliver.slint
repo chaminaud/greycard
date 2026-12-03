@@ -301,7 +301,7 @@ export component ExportSheet inherits Rectangle {
     property <string> new-name;
     // As wide as its rows ask, and never wider than the window: a long
     // label column in a narrow window would push the card off its edges.
-    property <length> sheet-width: min(600px + root.label-column - 68px, root.width - 2 * Theme.space-2);
+    property <length> sheet-width: min(540px + root.label-column - 68px, root.width - 2 * Theme.space-2);
 
     background: #000000a0;
     TouchArea { clicked => { root.export-open = false; } }
@@ -895,7 +895,13 @@ export component ExportSheet inherits Rectangle {
                         }
                     }
                 }
-                Rectangle { height: 1px; background: Theme.border; }
+                // Publish to and the footer apart, inset as the
+                // choices are.
+                HorizontalLayout {
+                    padding-left: Theme.space-5;
+                    padding-right: Theme.space-5;
+                    Rectangle { height: 1px; background: Theme.border; }
+                }
                 footer := VerticalLayout {
                     padding: Theme.space-5;
                     padding-top: Theme.space-3;
