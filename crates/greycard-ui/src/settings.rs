@@ -369,6 +369,11 @@ pub struct Settings {
     /// Off by default: a folder's own frames are the cheap way into a
     /// large archive. Written as the switch is flipped.
     pub folder_tree_subfolders: bool,
+    /// The folders made from a row's menu in FOLDERS that the index has
+    /// no frame in yet: kept in their root's tree, which is the index's
+    /// and would not show them, until a frame is found in them or they
+    /// are gone from the disk.
+    pub made_folders: Vec<PathBuf>,
     /// Whether the CAMERA PROFILE list shows every camera's profiles,
     /// grouped by camera, or only the open frame's camera's. Off by
     /// default. A view of the list, not part of any edit. Written as
@@ -1146,6 +1151,7 @@ impl Default for Settings {
             filter_tabs: Vec::new(),
             filter_tabs_loupe: Vec::new(),
             folder_tree_subfolders: false,
+            made_folders: Vec::new(),
             profiles_all_cameras: false,
             thumb_cache_mb: greycard_library::thumbs::DEFAULT_CAP / (1024 * 1024),
             preview_cache_mb: greycard_library::thumbs::DEFAULT_PREVIEW_CAP / (1024 * 1024),
@@ -1996,6 +2002,7 @@ mod tests {
             filter_tabs: vec!["attribute".into(), "metadata".into()],
             filter_tabs_loupe: vec!["text".into()],
             folder_tree_subfolders: true,
+            made_folders: vec!["/home/x/Pictures/b/new".into()],
             profiles_all_cameras: true,
             thumb_cache_mb: 1024,
             preview_cache_mb: 20000,
@@ -2116,6 +2123,7 @@ mod tests {
         assert!(read.preset_folds.is_empty());
         // And from before the folder tree, a folder's own frames.
         assert!(!read.folder_tree_subfolders);
+        assert!(read.made_folders.is_empty());
         // And from before every camera's profiles, this camera's.
         assert!(!read.profiles_all_cameras);
         // And from before the previews' own cap, 8 GB of them.

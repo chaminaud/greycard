@@ -70,6 +70,7 @@ fn sheet_done(st: &mut State, app: &App) {
             st.views.tree.making = None;
             app.set_folder_sheet_open(false);
             app.set_status(tr!("{} made", made.display()).into());
+            super::made(st, app, &parent, made);
         }
         Err(why) => app.set_folder_sheet_error(why.into()),
     }

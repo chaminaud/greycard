@@ -2154,3 +2154,83 @@ fn a_folders_menu_offers_its_local_previews() {
     );
     done(&dir, state);
 }
+
+/// A right-click on a folder's row offers a new folder in it and
+/// opens nothing; the folder named on the sheet is made on the disk
+/// and shown in the tree, empty, under its folder unfolded, though
+/// the index has nothing in it. Once a frame is found in it, the tree
+/// keeps it of its own accord and it is no longer held apart.
+#[test]
+fn a_folder_made_from_a_rows_menu_shows_in_the_tree_until_it_fills() {
+    let dir = scratch("make");
+    let (app, state, worker) = archive(&dir, Some((1200.0, 800.0)));
+    let root = dir.join("archive");
+    let day = root.join("day");
+    let made = day.join("new");
+    slint::platform::update_timers_and_animations();
+    let (x, y) = middle_key(&app, FOLDER_LINE, &key(&day));
+    crate::testing::click_with(&app, slint::platform::PointerEventButton::Right, x, y);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(crate::testing::menu_entries_starting(&app, "New folder"), 1);
+    assert_eq!(listed(&state), ["r.tif"], "the right-click opened nothing");
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    slint::platform::update_timers_and_animations();
+
+    let row = rows(&app).iter().position(|r| r.0 == "day").unwrap();
+    app.invoke_folder_tree_new_folder(row as i32);
+    assert!(app.get_folder_sheet_open());
+    assert_eq!(app.get_folder_sheet_note(), day.to_string_lossy().as_ref());
+    app.invoke_folder_sheet_edited("more".into());
+    assert_ne!(app.get_folder_sheet_error(), "", "more is already there");
+    app.set_folder_sheet_name("new".into());
+    app.invoke_folder_sheet_edited("new".into());
+    assert_eq!(app.get_folder_sheet_error(), "");
+    app.invoke_folder_sheet_done();
+    assert!(!app.get_folder_sheet_open());
+    assert!(made.is_dir());
+    land_sent(&state, &app, &worker);
+    assert_eq!(
+        &rows(&app)[1..],
+        [
+            ("day".into(), 1, 2, false),
+            ("more".into(), 2, 1, false),
+            ("new".into(), 2, 0, false),
+        ]
+    );
+    assert!(state.borrow().views.tree.made.contains(&made));
+
+    // A frame in it, indexed: in the tree as any folder, and let go.
+    frames(&made, &["n.tif"]);
+    greycard_library::Library::open(&dir.join("index").join("library.sqlite"))
+        .unwrap()
+        .index_tree(&root, &mut |_| {})
+        .unwrap();
+    {
+        let mut st = state.borrow_mut();
+        crate::roots::recount(&mut st);
+        passed(&mut st, &made);
+        want(&mut st, &app);
+    }
+    land_sent(&state, &app, &worker);
+    assert_eq!(rows(&app)[3], ("new".into(), 2, 1, false));
+    assert!(state.borrow().views.tree.made.is_empty());
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A folder made from the tree that has gone from the disk is not
+/// shown, and is let go.
+#[test]
+fn a_made_folder_gone_from_the_disk_is_let_go() {
+    let dir = scratch("made-gone");
+    let (app, state, worker) = archive(&dir, None);
+    let day = dir.join("archive").join("day");
+    let gone = day.join("gone");
+    {
+        let mut st = state.borrow_mut();
+        made(&mut st, &app, &day, gone.clone());
+    }
+    land_sent(&state, &app, &worker);
+    assert!(!rows(&app).iter().any(|r| r.0 == "gone"));
+    assert!(state.borrow().views.tree.made.is_empty());
+    crate::testing::remove_scratch(state, &dir);
+}
