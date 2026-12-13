@@ -451,7 +451,7 @@ fn walk() -> Vec<(String, Survey)> {
     app.set_export_border(true);
     settle(&app);
     type Sheet = (&'static str, fn(&App, bool));
-    let sheets: [Sheet; 23] = [
+    let sheets: [Sheet; 24] = [
         ("the sync sheet", App::set_sync_open),
         ("the collection sheet", App::set_collection_sheet_open),
         ("the archive sheet", App::set_archive_open),
@@ -460,6 +460,7 @@ fn walk() -> Vec<(String, Survey)> {
         ("the rejects sheet", App::set_rejects_open),
         ("the delete sheet", App::set_delete_open),
         ("the preset group sheet", App::set_preset_group_sheet_open),
+        ("the folder sheet", App::set_folder_sheet_open),
         ("the preset report", App::set_preset_report_open),
         ("the preset sheet", App::set_preset_open),
         ("the look remove sheet", App::set_look_remove_open),

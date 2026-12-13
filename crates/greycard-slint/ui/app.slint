@@ -2167,6 +2167,15 @@ export component App inherits Window {
     /// Why the name typed was refused; empty for none.
     in property <string> preset-group-sheet-note;
     callback preset-group-sheet-done();
+    /// The folder sheet: a new folder's name, inside the folder whose
+    /// path is the note, from a row's menu in FOLDERS.
+    in-out property <bool> folder-sheet-open: false;
+    in-out property <string> folder-sheet-name;
+    in property <string> folder-sheet-note;
+    /// Why the name typed will not do; empty for one that will.
+    in property <string> folder-sheet-error;
+    callback folder-sheet-edited(string);
+    callback folder-sheet-done();
     callback preset-import();
     /// The import's report, when the status line is too short for it:
     /// what came in, what each passed over, and the files refused.
@@ -3145,6 +3154,8 @@ export component App inherits Window {
     /// row, and the sheet it opens (`panel::local_previews`): the
     /// folder, the count as it comes, and the answer.
     callback folder-tree-make-previews(int);
+    /// A new folder asked for inside a row's folder, from its menu.
+    callback folder-tree-new-folder(int);
     in-out property <bool> local-previews-open: false;
     in property <string> local-previews-title: "";
     in property <string> local-previews-path: "";
@@ -4433,7 +4444,7 @@ export component App inherits Window {
             || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
             || root.time-shift-open || root.geotag-open
             || root.settings-open || root.sync-open || root.import-open || root.match-open
-            || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.preset-report-open
+            || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.folder-sheet-open || root.preset-report-open
             || root.lr-open || root.rt-open || root.keys-open;
     }
 
@@ -4562,6 +4573,9 @@ export component App inherits Window {
     changed preset-group-sheet-open => {
         if (!root.preset-group-sheet-open && !root.sheet-open()) { keys.focus(); }
     }
+    changed folder-sheet-open => {
+        if (!root.folder-sheet-open && !root.sheet-open()) { keys.focus(); }
+    }
     changed preset-report-open => {
         if (!root.preset-report-open && !root.sheet-open()) { keys.focus(); }
     }
@@ -4582,6 +4596,7 @@ export component App inherits Window {
         + (root.match-open ? 1 : 0) + (root.root-sheet-open ? 1 : 0)
         + (root.collection-picker-open ? 1 : 0) + (root.choice-sheet-open ? 1 : 0)
         + (root.collection-sheet-open ? 1 : 0) + (root.preset-group-sheet-open ? 1 : 0)
+        + (root.folder-sheet-open ? 1 : 0)
         + (root.preset-report-open ? 1 : 0) + (root.lr-open ? 1 : 0) + (root.rt-open ? 1 : 0)
         + (root.keys-open ? 1 : 0);
     property <int> sheets-were: 0;
@@ -5757,6 +5772,7 @@ export component App inherits Window {
             if (chord == "Esc" && root.choice-sheet-open) { root.choice-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.collection-sheet-open) { root.collection-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.preset-group-sheet-open) { root.preset-group-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.folder-sheet-open) { root.folder-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.rejects-open) { root.rejects-answered(false); return EventResult.accept; }
             if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return EventResult.accept; }
             if (chord == "Esc" && root.look-remove-open) { root.look-remove-answered(0); return EventResult.accept; }
@@ -8901,6 +8917,7 @@ export component App inherits Window {
                                 menu-shown => { return root.menu-shown(); }
                                 menu-done => { root.menu-done(); }
                                 make-previews(r) => { root.folder-tree-make-previews(r); }
+                                new-folder(r) => { root.folder-tree-new-folder(r); }
                             }
                         }
                         // The collections, beside the roots and the folders.
@@ -9836,6 +9853,19 @@ export component App inherits Window {
         name <=> root.preset-group-sheet-name;
         placeholder: "";
         done => { root.preset-group-sheet-done(); }
+    }
+    // The folder sheet: the collection sheet's card, asking a new
+    // folder's name.
+    if root.folder-sheet-open: CollectionSheet {
+        open <=> root.folder-sheet-open;
+        title: @tr("New folder");
+        note: root.folder-sheet-note;
+        verb: @tr("Create");
+        name <=> root.folder-sheet-name;
+        placeholder: "";
+        error: root.folder-sheet-error;
+        edited(t) => { root.folder-sheet-edited(t); }
+        done => { root.folder-sheet-done(); }
     }
     // The root sheet: a root's name, from its row's menu.
     if root.root-sheet-open: RootSheet {

@@ -4,7 +4,8 @@
 // opens the folder's frames from the index; the switch above takes in
 // the folders under it too. Built from the index, so a root that is
 // offline still shows its shape. A right-click on a folder's row (or a
-// Mac's Control+click) opens its menu.
+// Mac's Control+click) opens its menu: a new folder inside that one,
+// or local previews made.
 
 import { Theme } from "../theme.slint";
 import { NameTip, Section, Toggle, ScrollPane, FrameDrag } from "../controls.slint";
@@ -37,6 +38,9 @@ export component FoldersSection inherits Section {
     callback focus-keys();
     /// Make local previews... picked from a folder's menu, by its row.
     callback make-previews(int);
+    /// New folder... picked from a folder's menu: one inside it, by its
+    /// row.
+    callback new-folder(int);
     /// After a pick from the menu: the focus back on the keys once the
     /// menu has closed.
     callback menu-done();
@@ -163,6 +167,11 @@ export component FoldersSection inherits Section {
                 enabled: false;
             }
             PopLine { }
+            PopItem {
+                // A folder's menu in the FOLDERS tree: make a folder inside it
+                text: @tr("New folder...");
+                activated => { root.new-folder(root.menu-row); root.menu-done(); }
+            }
             PopItem {
                 text: @tr("Make local previews...");
                 activated => { root.make-previews(root.menu-row); root.menu-done(); }

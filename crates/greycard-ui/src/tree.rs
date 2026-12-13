@@ -107,6 +107,9 @@ pub(crate) struct Tree {
     /// Temporary root previewed in FOLDERS while a frame drag hovers over
     /// another root row (spring-loaded folder tree).
     spring_root: Option<PathBuf>,
+    /// The folder a new one is being named in, while the folder sheet
+    /// is up.
+    making: Option<PathBuf>,
 }
 
 /// The tree of `root`'s folders from the index's counts of the frames
@@ -1122,7 +1125,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
+    make::install(app, state);
 }
 
+mod make;
 #[cfg(test)]
 mod tests;
