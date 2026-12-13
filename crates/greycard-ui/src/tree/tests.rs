@@ -2168,11 +2168,15 @@ fn a_folder_made_from_a_rows_menu_shows_in_the_tree_until_it_fills() {
     let day = root.join("day");
     let made = day.join("new");
     slint::platform::update_timers_and_animations();
+    let before = listed(&state);
+    let view = state.borrow().views.view.clone();
     let (x, y) = middle_key(&app, FOLDER_LINE, &key(&day));
     crate::testing::click_with(&app, slint::platform::PointerEventButton::Right, x, y);
     slint::platform::update_timers_and_animations();
     assert_eq!(crate::testing::menu_entries_starting(&app, "New folder"), 1);
-    assert_eq!(listed(&state), ["r.tif"], "the right-click opened nothing");
+    land_sent(&state, &app, &worker);
+    assert_eq!(listed(&state), before, "the right-click opened nothing");
+    assert_eq!(state.borrow().views.view, view);
     crate::testing::press(&app, slint::platform::Key::Escape);
     slint::platform::update_timers_and_animations();
 

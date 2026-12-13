@@ -116,7 +116,7 @@ mod tests {
     fn scratch(what: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("greycard-ui-make-{what}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::testing::remove_dir_retry(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -127,7 +127,7 @@ mod tests {
         let made = make_folder(&dir, "  Prints ").unwrap();
         assert_eq!(made, dir.join("Prints"));
         assert!(made.is_dir());
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -142,6 +142,6 @@ mod tests {
         let gone = dir.join("gone");
         assert!(make_folder(&gone, "x").is_err(), "the parent is not made");
         assert!(!gone.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
+        crate::testing::remove_dir_retry(&dir);
     }
 }
