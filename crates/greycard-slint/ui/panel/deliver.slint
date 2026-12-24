@@ -4,7 +4,7 @@
 // everything until a choice is made.
 
 import { Theme } from "../theme.slint";
-import { EditSlider, Steps, Toggle, PanelButton, Segmented, ScrollPane, SliderKeys, Heading, Rule, NamePreview, IconChoice, TextField } from "../controls.slint";
+import { EditSlider, Steps, Toggle, PanelButton, Segmented, ScrollPane, SliderKeys, FoldHeading, Rule, NamePreview, IconChoice, TextField } from "../controls.slint";
 import { QueueRow } from "../structs.slint";
 
 // Nine places for a watermark, three by three, one chosen.
@@ -152,6 +152,59 @@ export component ExportSheet inherits Rectangle {
     /// sRGB.
     in property <bool> export-embed-forced;
     in-out property <string> export-sharpen;
+    /// Which of the sheet's sections show their rows, and whether
+    /// opening one folds the others; kept in the settings at each
+    /// change (`export-folds-changed`).
+    in-out property <bool> export-open-picture: true;
+    in-out property <bool> export-open-file: true;
+    in-out property <bool> export-open-naming: true;
+    in-out property <bool> export-open-marks: true;
+    in-out property <bool> export-one-section: false;
+    callback export-folds-changed();
+    /// Whether the section `name` shows its rows.
+    pure function open-of(name: string) -> bool {
+        return name == "picture" ? root.export-open-picture
+            : name == "file" ? root.export-open-file
+            : name == "naming" ? root.export-open-naming
+            : name == "marks" ? root.export-open-marks
+            : false;
+    }
+    /// The section `name` open and every other folded; "" folds all.
+    function only(name: string) {
+        root.export-open-picture = name == "picture";
+        root.export-open-file = name == "file";
+        root.export-open-naming = name == "naming";
+        root.export-open-marks = name == "marks";
+    }
+    /// A section's heading clicked: it folds or opens, and opened with
+    /// one section at a time, it folds the others.
+    function turn(name: string) {
+        if (root.open-of(name)) {
+            if (name == "picture") { root.export-open-picture = false; }
+            if (name == "file") { root.export-open-file = false; }
+            if (name == "naming") { root.export-open-naming = false; }
+            if (name == "marks") { root.export-open-marks = false; }
+        } else if (root.export-one-section) {
+            root.only(name);
+        } else {
+            if (name == "picture") { root.export-open-picture = true; }
+            if (name == "file") { root.export-open-file = true; }
+            if (name == "naming") { root.export-open-naming = true; }
+            if (name == "marks") { root.export-open-marks = true; }
+        }
+        root.export-folds-changed();
+    }
+    /// One at a time turned on: the first section open stays so.
+    function one-at-a-time() {
+        if (root.export-one-section) {
+            root.only(root.export-open-picture ? "picture"
+                : root.export-open-file ? "file"
+                : root.export-open-naming ? "naming"
+                : root.export-open-marks ? "marks"
+                : "");
+        }
+        root.export-folds-changed();
+    }
     in-out property <string> export-on-exists;
     in-out property <string> export-subfolder;
     /// The pattern each file is named by.
@@ -277,11 +330,23 @@ export component ExportSheet inherits Rectangle {
                     padding: Theme.space-5;
                     padding-bottom: Theme.space-3;
                     spacing: Theme.space-2;
-                    title := Text {
-                        text: root.set-count > 1 ? @tr("Export {n} frame" | "Export {n} frames" % root.set-count) : @tr("Export");
-                        font-size: Theme.font-lg;
-                        font-weight: Theme.weight-medium;
-                        color: Theme.text;
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        title := Text {
+                            text: root.set-count > 1 ? @tr("Export {n} frame" | "Export {n} frames" % root.set-count) : @tr("Export");
+                            font-size: Theme.font-lg;
+                            font-weight: Theme.weight-medium;
+                            color: Theme.text;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        one-section-toggle := Toggle {
+                            // Export sheet: opening one of its sections folds the others
+                            label: @tr("One section open at a time");
+                            checked <=> root.export-one-section;
+                            horizontal-stretch: 0;
+                            toggled => { root.one-at-a-time(); }
+                        }
                     }
                     Text {
                         text: root.set-count > 1
@@ -372,8 +437,12 @@ export component ExportSheet inherits Rectangle {
                         padding-bottom: Theme.space-3;
                         spacing: Theme.space-2;
                         // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("Picture"); }
-                        VerticalLayout {
+                        picture-fold := FoldHeading {
+                            text: @tr("Picture");
+                            open: root.export-open-picture;
+                            toggled => { root.turn("picture"); }
+                        }
+                        if root.export-open-picture: VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
                             padding-left: Theme.space-4;
                             spacing: Theme.space-3;
@@ -448,8 +517,12 @@ export component ExportSheet inherits Rectangle {
                         }
                         Rule { }
                         // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("File"); }
-                        VerticalLayout {
+                        file-fold := FoldHeading {
+                            text: @tr("File");
+                            open: root.export-open-file;
+                            toggled => { root.turn("file"); }
+                        }
+                        if root.export-open-file: VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
                             padding-left: Theme.space-4;
                             spacing: Theme.space-3;
@@ -504,8 +577,12 @@ export component ExportSheet inherits Rectangle {
                         }
                         Rule { }
                         // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("Name and path"); }
-                        VerticalLayout {
+                        naming-fold := FoldHeading {
+                            text: @tr("Name and path");
+                            open: root.export-open-naming;
+                            toggled => { root.turn("naming"); }
+                        }
+                        if root.export-open-naming: VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
                             padding-left: Theme.space-4;
                             spacing: Theme.space-3;
@@ -564,8 +641,12 @@ export component ExportSheet inherits Rectangle {
                         }
                         Rule { }
                         // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("Watermark and border"); }
-                        VerticalLayout {
+                        marks-fold := FoldHeading {
+                            text: @tr("Watermark and border");
+                            open: root.export-open-marks;
+                            toggled => { root.turn("marks"); }
+                        }
+                        if root.export-open-marks: VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
                             padding-left: Theme.space-4;
                             spacing: Theme.space-3;

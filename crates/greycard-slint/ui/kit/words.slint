@@ -23,6 +23,50 @@ export component Heading inherits VerticalLayout {
     }
 }
 
+// A section's heading within a sheet that folds: a chevron before the
+// words, and a click on either shows the rows under it or puts them
+// away. The sheet keeps whether it is open, and says so with `open`.
+export component FoldHeading inherits Rectangle {
+    in property <string> text;
+    in property <bool> open: true;
+    callback toggled();
+    height: row.preferred-height;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.toggled(); }
+    accessible-action-expand => { if (!root.open) { root.toggled(); } }
+    row := HorizontalLayout {
+        padding-bottom: 2px;
+        spacing: Theme.space-1;
+        alignment: start;
+        Image {
+            source: @image-url("../icons/chevron-down.svg");
+            colorize: head.has-hover ? Theme.text : Theme.text-secondary;
+            width: Theme.icon;
+            height: Theme.icon;
+            y: (parent.height - self.height) / 2;
+            transform-rotation: root.open ? 0deg : -90deg;
+            animate transform-rotation { duration: 120ms; easing: ease-out; }
+        }
+        Text {
+            // Said by the heading, which it names.
+            accessible-role: none;
+            // In capitals, whatever case it is given in.
+            text: root.text.to-uppercase();
+            font-size: Theme.font-md;
+            font-weight: Theme.weight-medium;
+            color: head.has-hover ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+    head := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
 // The break before a heading within a sheet or a settings category: room, a rule, room.
 export component Rule inherits VerticalLayout {
     padding-top: Theme.space-2;

@@ -173,6 +173,12 @@ pub struct Settings {
     /// others of its tab. Off by default. Written as the switch is
     /// flipped.
     pub one_section: bool,
+    /// The export sheet's sections folded, by name (`picture`, `file`,
+    /// `naming`, `marks`); none by default. Written as they fold.
+    pub export_folded: Vec<String>,
+    /// Whether opening one of the export sheet's sections folds the
+    /// others. Off by default. Written as the switch is flipped.
+    pub export_one_section: bool,
     /// Whether the filmstrip keeps the selected frame at its center,
     /// as far as the row's ends allow; off, it moves the least that
     /// shows the frame with one either side (`strip::Layout`). Off by
@@ -1108,6 +1114,8 @@ impl Default for Settings {
             section_orders: Default::default(),
             shares: Default::default(),
             one_section: false,
+            export_folded: Vec::new(),
+            export_one_section: false,
             strip_centered: false,
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
@@ -1945,6 +1953,8 @@ mod tests {
             section_orders: Default::default(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
+            export_folded: vec!["marks".into()],
+            export_one_section: true,
             strip_centered: true,
             grid_cell: 256.0,
             grid_wheel: false,

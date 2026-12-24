@@ -3289,7 +3289,8 @@ fn a_letter_picks_only_in_an_open_list() {
             .to_string()
     };
 
-    // The keys on the closed list.
+    // The keys on the closed list, past the one-section switch above it.
+    press(&app, Key::Tab);
     press(&app, Key::Tab);
     press(&app, "w");
     assert_eq!(shown(), none, "a letter on the closed list");
@@ -6394,4 +6395,85 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     assert!(!row.can_stop);
     app.invoke_job_stopped(catalog);
     assert_eq!(stops.borrow().len(), 3, "nothing to stop");
+}
+
+/// The export sheet's sections fold by their headings, each on its
+/// own; with one section open at a time, the switch keeps the first
+/// open one and an opening folds the others. Both are written at once,
+/// and shown again as the settings have them.
+#[test]
+fn the_sheets_sections_fold_one_at_a_time_or_freely() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::retouch_state(&app);
+    let dir = std::env::temp_dir().join(format!("greycard-export-folds-{}", std::process::id()));
+    crate::testing::remove_dir_retry(&dir);
+    let file = dir.join("greycard").join("settings.json");
+    settings::Settings::default().save_to(&file);
+    state.borrow_mut().window.settings_file = Some(file.clone());
+    let read = || settings::Settings::load_from(&file);
+    app.set_export_open(true);
+    crate::testing::settle(&app);
+    let click_fold = |id: &str| {
+        let fold = i_slint_backend_testing::ElementHandle::find_by_element_id(&app, id)
+            .next()
+            .unwrap_or_else(|| panic!("no {id}"));
+        let (at, size) = crate::testing::bounds_of(&fold);
+        crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        crate::testing::settle(&app);
+    };
+    let sharpen_rows = || {
+        i_slint_backend_testing::ElementHandle::find_by_element_id(
+            &app,
+            "ExportSheet::sharpen-words",
+        )
+        .count()
+    };
+    let open = || {
+        [
+            app.get_export_open_picture(),
+            app.get_export_open_file(),
+            app.get_export_open_naming(),
+            app.get_export_open_marks(),
+        ]
+    };
+    assert_eq!(open(), [true; 4], "all open at first");
+    assert_eq!(sharpen_rows(), 1);
+
+    // Free: a heading folds its own section and no other.
+    click_fold("ExportSheet::picture-fold");
+    assert_eq!(open(), [false, true, true, true]);
+    assert_eq!(sharpen_rows(), 0, "the folded section's rows are gone");
+    assert_eq!(read().export_folded, ["picture"]);
+
+    // One at a time: the first open section stays, the rest fold.
+    crate::testing::click_switch_by_id(&app, "ExportSheet::one-section-toggle");
+    crate::testing::settle(&app);
+    assert!(app.get_export_one_section());
+    assert_eq!(open(), [false, true, false, false]);
+    assert!(read().export_one_section);
+
+    // An opening folds the one open.
+    click_fold("ExportSheet::marks-fold");
+    assert_eq!(open(), [false, false, false, true]);
+    assert_eq!(read().export_folded, ["picture", "file", "naming"]);
+    // And the open one folds by its heading, leaving none.
+    click_fold("ExportSheet::marks-fold");
+    assert_eq!(open(), [false; 4]);
+
+    // Free again: the sections stay as they are, and open side by side.
+    crate::testing::click_switch_by_id(&app, "ExportSheet::one-section-toggle");
+    crate::testing::settle(&app);
+    click_fold("ExportSheet::picture-fold");
+    click_fold("ExportSheet::file-fold");
+    assert_eq!(open(), [true, true, false, false]);
+    assert!(!read().export_one_section);
+
+    // As the settings have them, the next time the window opens.
+    let remembered = read();
+    let again = crate::testing::window(1);
+    show_folds(&again, &remembered);
+    assert!(again.get_export_open_picture() && again.get_export_open_file());
+    assert!(!again.get_export_open_naming() && !again.get_export_open_marks());
+    assert!(!again.get_export_one_section());
+    crate::testing::remove_dir_retry(&dir);
 }

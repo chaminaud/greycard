@@ -256,6 +256,37 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     show_embed(app);
 }
 
+/// The export sheet's sections, by the names the settings keep them
+/// under.
+const SECTIONS: [&str; 4] = ["picture", "file", "naming", "marks"];
+
+/// The export sheet's sections folded or open, and its one-at-a-time
+/// switch, as the settings have them.
+pub(crate) fn show_folds(app: &App, s: &settings::Settings) {
+    let open = |name: &str| !s.export_folded.iter().any(|f| f == name);
+    app.set_export_open_picture(open("picture"));
+    app.set_export_open_file(open("file"));
+    app.set_export_open_naming(open("naming"));
+    app.set_export_open_marks(open("marks"));
+    app.set_export_one_section(s.export_one_section);
+}
+
+/// The sections the sheet has folded now, by name.
+pub(crate) fn read_folds(app: &App) -> Vec<String> {
+    let open = [
+        app.get_export_open_picture(),
+        app.get_export_open_file(),
+        app.get_export_open_naming(),
+        app.get_export_open_marks(),
+    ];
+    SECTIONS
+        .iter()
+        .zip(open)
+        .filter(|(_, open)| !open)
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
 /// The picker's word for no preset. A preset cannot take it as a
 /// name, in any case.
 pub(crate) const NO_PRESET: &str = sheet::NO_PRESET;
@@ -3248,6 +3279,26 @@ fn choose_export_folder(state: &Rc<Shared>, app: &App) {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
+    // The export sheet's sections folded, and its one at a time: kept
+    // as they change.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_export_folds_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let folded = read_folds(&app);
+            let one = app.get_export_one_section();
+            let st = state.borrow();
+            let Some(path) = &st.window.settings_file else {
+                return;
+            };
+            settings::Settings::change_at(path, |s| {
+                s.export_folded = folded;
+                s.export_one_section = one;
+            });
+        });
+    }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_overwrite_answered(move |answer| {

@@ -3646,6 +3646,14 @@ export component App inherits Window {
     /// whatever Embed profile says (deliver.rs `show_embed`).
     in property <bool> export-embed-forced: false;
     in-out property <string> export-sharpen: "Standard";
+    /// The export sheet's sections open, and whether opening one folds
+    /// the others: from the settings, and kept there as they change.
+    in-out property <bool> export-open-picture: true;
+    in-out property <bool> export-open-file: true;
+    in-out property <bool> export-open-naming: true;
+    in-out property <bool> export-open-marks: true;
+    in-out property <bool> export-one-section: false;
+    callback export-folds-changed();
     /// What an export does when a file of that name is already there.
     in-out property <string> export-on-exists: "Increment";
     /// A folder under each frame's own to export into; empty for the
@@ -9904,6 +9912,12 @@ export component App inherits Window {
         export-embed <=> root.export-embed;
         export-embed-forced: root.export-embed-forced;
         export-sharpen <=> root.export-sharpen;
+        export-open-picture <=> root.export-open-picture;
+        export-open-file <=> root.export-open-file;
+        export-open-naming <=> root.export-open-naming;
+        export-open-marks <=> root.export-open-marks;
+        export-one-section <=> root.export-one-section;
+        export-folds-changed => { root.export-folds-changed(); }
         export-on-exists <=> root.export-on-exists;
         export-subfolder <=> root.export-subfolder;
         export-name <=> root.export-name;

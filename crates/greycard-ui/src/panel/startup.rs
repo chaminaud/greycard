@@ -654,6 +654,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     crate::panel::crop::overlay::show(&app, &remembered);
     crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
+    crate::panel::deliver::show_folds(&app, &remembered);
     app.set_strip_centered(remembered.strip_centered);
     app.set_filter_bar(remembered.filter_bar);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
@@ -2852,6 +2853,8 @@ fn merged(
         folder_tree_subfolders,
         profiles_all_cameras,
         one_section,
+        export_folded,
+        export_one_section,
         strip_centered,
         exported,
         export_recent_presets,
@@ -2954,6 +2957,8 @@ fn merged(
     settings.shared.copyright = copyright;
     settings.shared.models_folder = models_folder;
     settings.one_section = one_section;
+    settings.export_folded = export_folded;
+    settings.export_one_section = export_one_section;
     settings.strip_centered = strip_centered;
     settings.exported = exported;
     settings.export_recent_presets = export_recent_presets;
@@ -3293,6 +3298,9 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         shares: crate::panel::shares::read(app),
         // Written as the switch is flipped; the caller keeps the file's.
         one_section: false,
+        // Written as they change; the caller keeps the file's.
+        export_folded: Vec::new(),
+        export_one_section: false,
         // Written as the switch is flipped; the caller keeps the file's.
         strip_centered: false,
         grid_cell: app.get_grid_cell(),
