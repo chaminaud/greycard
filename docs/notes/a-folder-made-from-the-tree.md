@@ -2,9 +2,11 @@
 
 A folder's row in FOLDERS has a menu on a right-click (Cmd+click
 too, with that setting on), the one that offers Make local
-previews.... Its first entry, **New folder...**, asks a name on the
-collection sheet's card and makes the folder inside the row's
-folder.
+previews.... Its entry **New folder...**, after that one, asks a
+name on the collection sheet's card and makes the folder inside the
+row's folder. Under an offline root the entry is greyed, and asked
+all the same it puts up no sheet: nothing is made on a drive that is
+not there.
 
 **What is made.** One folder, with `create_dir`, never
 `create_dir_all`: a parent gone since the tree was built is an

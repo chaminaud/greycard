@@ -38,9 +38,13 @@ pub(crate) fn make_folder(parent: &Path, typed: &str) -> Result<PathBuf, String>
 }
 
 /// The folder sheet put up for a new folder in the folder of `row`,
-/// unless another sheet is up.
+/// unless another sheet is up or the tree's root is offline.
 fn ask(st: &mut State, app: &App, row: i32) {
     if app.invoke_sheet_open() {
+        return;
+    }
+    if app.get_folder_tree_offline() {
+        tracing::info!("library: no new folder under an offline root");
         return;
     }
     let Some(parent) = super::row_folder(st, row) else {

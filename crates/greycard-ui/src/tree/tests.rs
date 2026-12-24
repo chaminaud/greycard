@@ -886,6 +886,34 @@ fn an_offline_roots_tree_comes_from_the_index() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// An offline root offers no new folder: its rows' New folder... is
+/// greyed, and asked all the same, it puts up no sheet and makes
+/// nothing.
+#[test]
+fn an_offline_root_makes_no_folder() {
+    let dir = scratch("make-offline");
+    let (app, state, worker) = archive(&dir, None);
+    let root = dir.join("archive");
+    greycard_core::testing::rename_retry(&root, dir.join("away"));
+    {
+        let mut st = state.borrow_mut();
+        st.views.tree.stale = true;
+        want(&mut st, &app);
+    }
+    land_sent(&state, &app, &worker);
+    pick(&app, "day");
+    land_sent(&state, &app, &worker);
+    assert!(state.borrow().views.library.offline.contains(&root));
+    let row = rows(&app).iter().position(|r| r.0 == "day").unwrap();
+    assert!(app.get_folder_tree_offline(), "New folder... greyed");
+    app.invoke_folder_tree_new_folder(row as i32);
+    assert!(!app.get_folder_sheet_open());
+    assert!(state.borrow().views.tree.making.is_none());
+    state.borrow_mut().views.index_reader = None;
+    drop(state);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The two ways an archive lays out a client: `cedar` with its raws
 /// in it and an export folder beside them, and `birch` with nothing
 /// of its own, a same-named folder of raws under it and an export
