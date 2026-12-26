@@ -369,6 +369,10 @@ pub struct Settings {
     /// Off by default: a folder's own frames are the cheap way into a
     /// large archive. Written as the switch is flipped.
     pub folder_tree_subfolders: bool,
+    /// Whether the Map module uses the network: its tiles, place search,
+    /// addresses, and altitudes. Off until it is turned on there. Written
+    /// as the switch is flipped.
+    pub map_online: bool,
     /// Whether the CAMERA PROFILE list shows every camera's profiles,
     /// grouped by camera, or only the open frame's camera's. Off by
     /// default. A view of the list, not part of any edit. Written as
@@ -1146,6 +1150,7 @@ impl Default for Settings {
             filter_tabs: Vec::new(),
             filter_tabs_loupe: Vec::new(),
             folder_tree_subfolders: false,
+            map_online: false,
             profiles_all_cameras: false,
             thumb_cache_mb: greycard_library::thumbs::DEFAULT_CAP / (1024 * 1024),
             preview_cache_mb: greycard_library::thumbs::DEFAULT_PREVIEW_CAP / (1024 * 1024),
@@ -1996,6 +2001,7 @@ mod tests {
             filter_tabs: vec!["attribute".into(), "metadata".into()],
             filter_tabs_loupe: vec!["text".into()],
             folder_tree_subfolders: true,
+            map_online: true,
             profiles_all_cameras: true,
             thumb_cache_mb: 1024,
             preview_cache_mb: 20000,

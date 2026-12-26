@@ -107,6 +107,11 @@ export global FrameDrag {
     in-out property <int> target-row: -1;
     in-out property <string> target-root: "";
     in-out property <string> target-name: "";
+    /// The pointer is over the Map module's map; a release there counts
+    /// `map-drops` up, `map-row` the row dragged and `x` and `y` where.
+    in-out property <bool> target-map: false;
+    in-out property <int> map-row: -1;
+    in-out property <int> map-drops: 0;
     in-out property <int> cancels: 0;
 }
 

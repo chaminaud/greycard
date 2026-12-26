@@ -40,6 +40,13 @@ pub(crate) const MODULES: &[Entry] = &[
         action: "develop",
         icon: icon!("color-rings.svg"),
     },
+    Entry {
+        id: "map",
+        // Module strip: Map workspace
+        name: || tr!("Map"),
+        action: "workspace-map",
+        icon: icon!("map-fold.svg"),
+    },
 ];
 
 /// Entries pinned to the bottom of the left module strip.

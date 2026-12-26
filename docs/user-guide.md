@@ -223,6 +223,8 @@ Working with your frames:
   profiles
 - [Importing](guide/import.md): from a card, a folder where it is, or
   a Lightroom Classic catalog
+- [The Map module](guide/map.md): frames on a map, placing them, and
+  GPX tracks
 - [Culling and rating](guide/culling.md): ratings, flags, labels,
   the lightbox, stacks, rejects and deleting
 - [Archives and backup](guide/archives.md): a NAS or a big drive as
@@ -319,6 +321,7 @@ Compare, and Develop (Alt is Option on a Mac).
 | D | Develop: the Loupe with the edit panel |
 | Ctrl+1 or Ctrl+Alt+1 | Library, as it was left: the grid, the Loupe, or Compare |
 | Ctrl+2 or Ctrl+Alt+2 | Develop, on the open frame |
+| Ctrl+3 or Ctrl+Alt+3 | Map: the frames listed, by their positions |
 | I | Info: the frame's metadata, and back |
 | L | The lightbox, and back |
 | V | In Compare, two or four frames side by side |

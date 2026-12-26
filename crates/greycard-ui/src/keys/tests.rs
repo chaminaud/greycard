@@ -1202,6 +1202,7 @@ fn the_actions_are_the_tables_lines() {
         [
             ("workspace-library", "Ctrl+1", &["Ctrl+Alt+1"][..]),
             ("workspace-develop", "Ctrl+2", &["Ctrl+Alt+2"][..]),
+            ("workspace-map", "Ctrl+3", &["Ctrl+Alt+3"][..]),
             ("redo", "Ctrl+Shift+Z", &["Ctrl+Y"][..]),
             ("crop", "C", &["R"][..]),
             ("remove", "H", &["Q"][..]),
@@ -1371,6 +1372,7 @@ fn redo_moved_lets_go_of_both_defaults_and_reset_brings_them_back() {
         [
             "workspace-library",
             "workspace-develop",
+            "workspace-map",
             "redo",
             "crop",
             "remove"
@@ -1386,7 +1388,13 @@ fn redo_moved_lets_go_of_both_defaults_and_reset_brings_them_back() {
     assert_eq!(redo_keys(&map, true), ("Cmd+U".into(), "Cmd+U".into()));
     assert_eq!(
         wide(&map),
-        ["workspace-library", "workspace-develop", "crop", "remove"]
+        [
+            "workspace-library",
+            "workspace-develop",
+            "workspace-map",
+            "crop",
+            "remove"
+        ]
     );
     assert!(map.conflicts(false).is_empty());
     // Either default, now free, is another action's without a word.

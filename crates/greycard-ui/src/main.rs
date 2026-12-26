@@ -1271,6 +1271,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::time_shift::install(app, &state, &worker);
     panel::position::install(app, &state, &worker);
     panel::geotag::install(app, &state, &worker);
+    panel::map::install(app, &state, &worker);
     panel::look_preview::install(app, &state);
     panel::archive::install(app, &state, &worker);
     sync::install(app, &state);

@@ -231,6 +231,9 @@ pub struct Frame<'a> {
     /// the index, and when the index has no row for the frame yet:
     /// it shows until the pass says otherwise.
     pub index: bool,
+    /// Whether the frame has a position, as the window shows it. Only
+    /// read under [`Filter::placed`], and false when nobody asks.
+    pub placed: bool,
 }
 
 /// The text field, read: the words looked for as they always were,
@@ -633,6 +636,9 @@ pub struct Filter {
     pub not_flags: Vec<Flag>,
     pub not_labels: Vec<Label>,
     pub not_facets: [Vec<String>; Facet::ALL.len()],
+    /// The Map module's: the frames that have a position, or those that
+    /// have none; none for every frame. A filter saved goes without it.
+    pub placed: Option<bool>,
 }
 
 impl Filter {
@@ -781,25 +787,26 @@ impl Filter {
     /// keyword asked of the sidecar, as the text field's keyword
     /// terms are, and the kind of the path, as `kind:` is.
     pub fn shows_in_hand(&self, frame: Frame, except: Option<Facet>) -> bool {
-        Facet::ALL
-            .into_iter()
-            .filter(|f| in_hand(*f) && Some(*f) != except)
-            .all(|facet| {
-                let (on, out) = (self.chosen(facet), self.held_out(facet));
-                (on.is_empty()
-                    || Term::Facet {
-                        facet,
-                        values: on.to_vec(),
-                    }
-                    .on_meta(frame.path, frame.meta)
-                    .unwrap_or(true))
-                    && Term::NotFacet {
-                        facet,
-                        values: out.to_vec(),
-                    }
-                    .on_meta(frame.path, frame.meta)
-                    .unwrap_or(true)
-            })
+        self.placed.is_none_or(|p| p == frame.placed)
+            && Facet::ALL
+                .into_iter()
+                .filter(|f| in_hand(*f) && Some(*f) != except)
+                .all(|facet| {
+                    let (on, out) = (self.chosen(facet), self.held_out(facet));
+                    (on.is_empty()
+                        || Term::Facet {
+                            facet,
+                            values: on.to_vec(),
+                        }
+                        .on_meta(frame.path, frame.meta)
+                        .unwrap_or(true))
+                        && Term::NotFacet {
+                            facet,
+                            values: out.to_vec(),
+                        }
+                        .on_meta(frame.path, frame.meta)
+                        .unwrap_or(true)
+                })
     }
 
     /// What the index is asked: the EXIF terms typed and every facet
@@ -972,6 +979,13 @@ impl Filter {
                 ),
             };
             parts.push(if not { tr!("not {}", asked) } else { asked });
+        }
+        match self.placed {
+            // The filter in words: frames that have a position
+            Some(true) => parts.push(tr!("on the map")),
+            // The filter in words: frames that have no position
+            Some(false) => parts.push(tr!("not placed")),
+            None => {}
         }
         if parts.is_empty() {
             tr!("all frames")

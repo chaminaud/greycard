@@ -230,7 +230,7 @@ fn gap_words(ms: i64) -> String {
 /// though UTC), in seconds east of UTC: its summer time where the date
 /// has one. A wall time a clock change skips is read at the zone just
 /// before it.
-fn local_offset(local: i64) -> i64 {
+pub(crate) fn local_offset(local: i64) -> i64 {
     use chrono::{Local, Offset, TimeZone};
     let Some(naive) = chrono::DateTime::from_timestamp(local, 0).map(|d| d.naive_utc()) else {
         return 0;
@@ -254,6 +254,13 @@ fn taken_of(st: &State, file: usize, camera: Option<&str>) -> (Option<i64>, Stri
         .and_then(|c| crate::panel::time_shift::moved_time(c, shift))
         .unwrap_or_default();
     (taken, time)
+}
+
+/// File `file`'s capture time as a geotag takes it, from what the window
+/// and the index know, with no file read.
+pub(crate) fn taken(st: &mut State, file: usize) -> Option<i64> {
+    let camera = crate::panel::time_shift::camera_time_known(st, file);
+    taken_of(st, file, camera.as_deref()).0
 }
 
 /// The frame menu's item: the sheet over the selection, its sidecars
@@ -322,7 +329,9 @@ fn open(st: &mut State, app: &App) -> Option<Vec<Unread>> {
         }
         .into(),
     );
-    app.set_geotag_track(String::new().into());
+    // Opened from the map, it starts on the track drawn there.
+    let (track, words) = crate::panel::map::track(st, app).unzip();
+    app.set_geotag_track(words.unwrap_or_default().into());
     app.set_geotag_zones(ModelRc::new(VecModel::from(zone_names())));
     app.set_geotag_zone_index(THIS_COMPUTER);
     app.set_geotag_correction(crate::panel::time_shift::field(0).into());
@@ -335,7 +344,7 @@ fn open(st: &mut State, app: &App) -> Option<Vec<Unread>> {
     st.sheets.position.geotag = Some(Asked {
         generation: st.sheets.position.geotag_asks,
         reading: !unread.is_empty(),
-        ..Asked::new(frames, None)
+        ..Asked::new(frames, track)
     });
     show(st, app);
     app.set_geotag_open(true);
@@ -646,6 +655,16 @@ pub(crate) fn choose(st: &State, app: &App) {
         .and_then(|a| a.frames.first())
         .and_then(|c| c.key.path.parent().map(PathBuf::from))
         .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")));
+    read_tracks(app, start, took);
+}
+
+/// Ask for GPX files, from the folder `start`, and hand what they read
+/// as to `took`: the sheet's, or the map's.
+pub(crate) fn read_tracks(
+    app: &App,
+    start: PathBuf,
+    took: fn(&mut State, &App, anyhow::Result<Vec<(PathBuf, Result<Track, gpx::Error>)>>),
+) {
     let app_weak = app.as_weak();
     chooser::choose_open_many(
         // The file chooser's title, from the Geotag from GPX menu

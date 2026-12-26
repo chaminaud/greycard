@@ -42,8 +42,8 @@ complete, battle-tested editor.
 - **Local AI masks** for subjects, objects, skies, and people, down to
   eyes, lips, hair, and clothing. All on your machine, and nothing
   phones home: the network is used to fetch a model, the lens database,
-  or the film data when you first ask for one, and for the update check
-  you can turn off.
+  or the film data when you first ask for one, for the online map if you
+  turn it on, and for the update check you can turn off.
 - **Quick culling** from the camera's embedded previews, so getting
   through a shoot is smooth.
 - **Merges in the editor.** A bracket to HDR, frames to a panorama, a
@@ -133,7 +133,9 @@ Privacy: greycard has no accounts, telemetry, or analytics. On its own
 it does one thing over the network: once a day at launch it asks GitHub
 whether there's a newer release, and you can turn that off in Settings.
 Everything else it downloads (AI models, the lens database, the film
-data, a CPU runtime) it asks about first. **Report a problem** opens a
+data, a CPU runtime) it asks about first. The Map module's online map is
+off until you turn it on; it then sends the places you look at to
+openstreetmap.org and opentopodata.org, and nothing of your photos. **Report a problem** opens a
 prefilled GitHub issue in your browser and sends nothing itself.
 
 ## Feedback

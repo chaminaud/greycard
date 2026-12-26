@@ -1,0 +1,141 @@
+// The Map module's state: what Rust (`panel::map`) draws on the map and
+// what the map asks of it.
+
+/// A tile of the map: where it is, and the part of `picture` it shows (a
+/// tile not in yet stands on a corner of the one above it).
+export struct MapTile {
+    x: length,
+    y: length,
+    picture: image,
+    /// Whether there is a picture to draw.
+    shown: bool,
+    clip-x: int,
+    clip-y: int,
+    clip-size: int,
+}
+
+/// The frames at one spot, or near enough to be one mark.
+export struct MapMark {
+    x: length,
+    y: length,
+    count: int,
+    /// How many of them are selected: 0 none, 1 some, 2 every one.
+    chosen: int,
+    /// Its frame's file name, or how many frames.
+    name: string,
+}
+
+export struct MapDot {
+    x: length,
+    y: length,
+}
+
+/// Frames on the timeline, one or several taken too close to tell apart.
+export struct TimeMark {
+    x: length,
+    count: int,
+    /// How many of them are selected: 0 none, 1 some, 2 every one.
+    chosen: int,
+    /// 0 with no position, 1 the track would place, 2 on the map.
+    kind: int,
+    name: string,
+}
+
+export struct TimeTick {
+    x: length,
+    text: string,
+}
+
+/// A stretch of the track recorded without a break.
+export struct TimeBar {
+    x: length,
+    width: length,
+}
+
+export struct MapFound {
+    name: string,
+    detail: string,
+}
+
+export global MapState {
+    in property <[MapTile]> tiles;
+    in property <[MapMark]> marks;
+    /// The GPX track, as a path's commands in the map's own pixels, and
+    /// where its frames would land.
+    in property <string> track;
+    in property <[MapDot]> landings;
+    in property <bool> track-on;
+    /// How many frames the track would place.
+    in property <int> landing-count;
+    in property <string> track-words;
+
+    /// The frames listed that have a position, and all of them.
+    in property <int> placed: 0;
+    in property <int> total: 0;
+    /// The frames' files are still being read for a position.
+    in property <bool> reading;
+
+    /// The pin: whether it is set, where, and what is there.
+    in property <bool> pin-on;
+    in property <length> pin-x;
+    in property <length> pin-y;
+    in property <string> pin-words;
+    in property <string> pin-detail;
+    /// Whether placing frames writes the place's name to them too.
+    in-out property <bool> fill-place: true;
+
+    /// The online map: tiles, place search, addresses, and altitudes.
+    in-out property <bool> online: false;
+    callback online-changed();
+    in property <[MapFound]> found;
+    in property <bool> searching;
+    /// "", "with", or "without": the frames listed by position.
+    in property <string> filter: "";
+
+    /// The timeline under the map: up when a track or a frame's time is
+    /// known, the frames on it, its axis, the track's stretches, and its
+    /// altitudes as a path's commands in the lane's own pixels.
+    in property <bool> time-on;
+    in property <[TimeMark]> time-marks;
+    in property <[TimeTick]> time-ticks;
+    in property <[TimeBar]> time-bars;
+    in property <string> time-profile;
+    /// The moment under the pointer: its place on the timeline, its
+    /// words, and where the track was then.
+    in property <bool> cursor-on;
+    in property <length> cursor-x;
+    in property <string> cursor-words;
+    in property <bool> spot-on;
+    in property <length> spot-x;
+    in property <length> spot-y;
+    callback time-resized(length);
+    callback time-hovered(length);
+    callback time-left();
+    callback time-dragged(length);
+    callback time-wheeled(length, length);
+    callback time-clicked(length, bool);
+    callback time-pressed(int);
+    callback time-fit();
+
+    callback resized(length, length);
+    callback dragged(length, length);
+    /// The wheel, and where the pointer is.
+    callback wheeled(length, length, length);
+    callback zoomed(int);
+    callback zoomed-at(int, length, length);
+    /// A click, with Ctrl held or not: a mark's frames, or a pin.
+    callback clicked(length, length, bool);
+    callback mark-pressed(int);
+    callback fit();
+    callback searched(string);
+    callback found-picked(int);
+    callback found-closed();
+    callback filter-picked(string);
+    callback track-asked();
+    callback track-cleared();
+    callback track-geotag();
+    callback pin-cleared();
+    callback place();
+    callback dropped(int, length, length);
+    callback credit();
+}

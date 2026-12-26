@@ -100,6 +100,7 @@ pub(crate) enum Module {
     #[default]
     Library,
     Develop,
+    Map,
 }
 
 /// A view of Library. Develop has none.
@@ -137,6 +138,7 @@ impl Screen {
         let module = match module {
             "library" => Module::Library,
             "develop" => Module::Develop,
+            "map" => Module::Map,
             _ => {
                 tracing::warn!("visited: unknown screen {name:?}");
                 return None;
@@ -153,7 +155,7 @@ impl Screen {
                     return None;
                 }
             }),
-            Module::Develop => None,
+            Module::Develop | Module::Map => None,
         };
         Some(Screen { module, view })
     }
@@ -162,6 +164,7 @@ impl Screen {
         match self.module {
             Module::Library => "library",
             Module::Develop => "develop",
+            Module::Map => "map",
         }
     }
 

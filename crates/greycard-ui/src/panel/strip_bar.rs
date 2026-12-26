@@ -87,6 +87,9 @@ pub(crate) fn summary(filter: &Filter) -> (Vec<FilterMark>, i32) {
     {
         groups.push(vec![mark("facets", 0)]);
     }
+    if filter.placed.is_some() {
+        groups.push(vec![mark("facets", 0)]);
+    }
     let criteria = groups.len() as i32;
     let mut marks = Vec::new();
     for (i, group) in groups.iter().take(SHOWN_GROUPS).enumerate() {

@@ -284,6 +284,12 @@ pub(crate) const TABLE: &[Group] = &[
                 "Ctrl+2 or Ctrl+Alt+2",
                 marked::tr!("Develop, on the open frame"),
             ),
+            acts(
+                "workspace-map",
+                &["Ctrl+3", "Ctrl+Alt+3"],
+                "Ctrl+3 or Ctrl+Alt+3",
+                marked::tr!("Map: the frames listed, by their positions"),
+            ),
             act(
                 "info",
                 &["I"],

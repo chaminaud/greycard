@@ -4,6 +4,7 @@
 
 
 import { Theme } from "../theme.slint";
+import { GpsState } from "../stores/gps.slint";
 import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
 import { Section, Typing, Folds, TextField } from "../controls.slint";
 
@@ -390,12 +391,36 @@ export component MetaSection inherits Section {
         sent(t) => { root.text-edited(5, t); }
         focus-keys => { root.focus-keys(); }
     }
-    // Where the frames were taken, read-only: a geotag or the frame
-    // menu's Paste position sets it.
-    if root.frame-position != "": Rectangle { height: Theme.space-1; }
+    // Where the frames were taken, read-only: a geotag, the map, or the
+    // frame menu's Paste position sets it. One frame says all that is
+    // known; several, the position they share.
+    if root.frame-position != "" || GpsState.lines.length > 0: Rectangle { height: Theme.space-1; }
+    // METADATA section: the read-only lines of where a frame was taken
+    if GpsState.lines.length > 0: FieldName { text: @tr("GPS"); }
+    for line in GpsState.lines: HorizontalLayout {
+        spacing: Theme.space-2;
+        accessible-role: text;
+        accessible-label: line.name + ": " + line.value;
+        Text {
+            width: 40%;
+            accessible-role: none;
+            text: line.name;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+        Text {
+            horizontal-stretch: 1;
+            accessible-role: none;
+            text: line.value;
+            color: Theme.text-secondary;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
     // METADATA section: the read-only line of the frames' GPS position
-    if root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
-    if root.frame-position != "": Text {
+    if GpsState.lines.length == 0 && root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
+    if GpsState.lines.length == 0 && root.frame-position != "": Text {
         text: root.frame-position;
         color: Theme.text-secondary;
         font-size: Theme.font-sm;

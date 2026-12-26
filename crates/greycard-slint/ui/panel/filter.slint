@@ -9,6 +9,7 @@ import { PanelButton, TipArea, Typing, TextField } from "../controls.slint";
 import { IconButton, PopoverCard } from "../kit/mod.slint";
 import { FlagTray, StarRatingRow, ColorLabelSwatches } from "../widgets/rating-controls.slint";
 import { FilterPresets } from "../widgets/filter-presets.slint";
+import { MapState } from "../stores/map.slint";
 import { FilterState, FilterPresetState } from "../stores/filters.slint";
 
 // The Sort button and its menu: at the end of the filter bar, and on
@@ -474,6 +475,18 @@ component KindMenu inherits Rectangle {
     }
 }
 
+// The map's filter by position while it is in force, away from the map
+// that set it: a press lifts it.
+component PlacedChip inherits PanelButton {
+    text: MapState.filter == "with"
+        // The Attribute section: only frames that have a position are listed
+        ? @tr("On the map")
+        // The Attribute section: only frames that have no position are listed
+        : @tr("Not placed");
+    icon: @image-url("../icons/x.svg");
+    clicked => { MapState.filter-picked(""); }
+}
+
 // The Attribute section: the flags, the rating, the labels, and the
 // kind, a group each with its caption, along a row over the grid and a
 // group to a line in the CULLING section.
@@ -582,6 +595,9 @@ component Attributes inherits Rectangle {
         kind-menu := KindMenu {
             y: (parent.height - self.height) / 2;
         }
+        if MapState.filter != "": PlacedChip {
+            y: (parent.height - self.height) / 2;
+        }
     }
     if root.stacked: VerticalLayout {
         spacing: Theme.space-1;
@@ -655,6 +671,9 @@ component Attributes inherits Rectangle {
             spacing: Theme.space-2;
             alignment: start;
             stacked-kind-menu := KindMenu {
+                y: (parent.height - self.height) / 2;
+            }
+            if MapState.filter != "": PlacedChip {
                 y: (parent.height - self.height) / 2;
             }
         }

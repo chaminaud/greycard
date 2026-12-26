@@ -3804,6 +3804,7 @@ fn counts_in_hand(
             path,
             meta: &s.meta,
             index: st.views.index_passed.get(i).copied().unwrap_or(true),
+            placed: crate::panel::position::asked(st, i),
         };
         if !frame.index || !st.views.filter.shows_meta(typed, frame, Some(facet)) {
             continue;
@@ -3992,11 +3993,12 @@ fn narrowed_key(st: &State) -> Option<NarrowedKey> {
         .zip(&st.views.index_ids)
         .enumerate()
         .filter(|(i, _)| !behind.as_ref().is_some_and(|b| b[*i]))
-        .filter_map(|(_, ((path, s), id))| {
+        .filter_map(|(i, ((path, s), id))| {
             let frame = filter::Frame {
                 path,
                 meta: &s.meta,
                 index: true,
+                placed: crate::panel::position::asked(st, i),
             };
             id.filter(|_| st.views.filter.shows_meta(&typed, frame, None))
         })

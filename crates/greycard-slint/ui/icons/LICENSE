@@ -60,6 +60,10 @@ is a filled rounded square for stopping a running job; and
 They are this repository's to license, GPL-3.0-or-later with the rest
 of it.
 
+`map-fold.svg`, a sheet in three folds for the Map module, and
+`minus.svg` are drawn for greycard in the same conventions, and are
+this repository's to license, GPL-3.0-or-later.
+
 `bloom.svg`, the BLOOM section's glow, is after Lucide's `sun-dim`: a
 core with a ring of points round it, redrawn in the same conventions,
 under Lucide's ISC license above.

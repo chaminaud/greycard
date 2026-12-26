@@ -1545,6 +1545,123 @@ pub fn gps_of(gps: &::rawler::exif::ExifGPS) -> Option<Position> {
     Position::new(lat, lon, alt)
 }
 
+/// A way the camera was pointed or moving, in degrees from north.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bearing {
+    pub degrees: f64,
+    /// Whether north is the magnetic one; true north otherwise.
+    pub magnetic: bool,
+}
+
+/// What a file's GPS directory says beside the place ([`gps_of`]), each
+/// where the file says it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GpsDetail {
+    /// The fix's date and time in UTC, `YYYY-MM-DD HH:MM:SS`, or either
+    /// alone.
+    pub at: Option<String>,
+    /// The way the camera pointed.
+    pub direction: Option<Bearing>,
+    /// The way it was moving, and how fast, in kilometers an hour.
+    pub course: Option<Bearing>,
+    pub speed: Option<f64>,
+    /// How far off the place may be, in meters.
+    pub error: Option<f64>,
+    /// The dilution of precision: under 5 is a good fix.
+    pub dilution: Option<f64>,
+    pub satellites: Option<String>,
+    /// 2 for a fix with no height, 3 for one with.
+    pub dimensions: Option<u8>,
+    /// The fix was marked void: the place is not to be trusted.
+    pub void: bool,
+    pub differential: Option<bool>,
+    pub method: Option<String>,
+    pub area: Option<String>,
+    pub datum: Option<String>,
+    /// The place aimed at: where, which way, and how far in kilometers.
+    pub destination: Option<Position>,
+    pub destination_bearing: Option<Bearing>,
+    pub destination_distance: Option<f64>,
+}
+
+impl GpsDetail {
+    /// `gps`'s detail; none when it says nothing beside a place.
+    pub fn of(gps: &::rawler::exif::ExifGPS) -> Option<GpsDetail> {
+        use ::rawler::formats::tiff::Rational;
+        let ratio = |r: &Option<Rational>| {
+            r.as_ref()
+                .and_then(|r| (r.d != 0).then(|| f64::from(r.n) / f64::from(r.d)))
+        };
+        let text = |t: &Option<String>| {
+            let t = t
+                .as_deref()?
+                .trim_matches(|c: char| c == '\0' || c.is_whitespace());
+            (!t.is_empty()).then(|| t.to_string())
+        };
+        let is = |t: &Option<String>, k: &str| text(t).is_some_and(|t| t.eq_ignore_ascii_case(k));
+        let bearing = |r: &Option<Rational>, north: &Option<String>| {
+            ratio(r).map(|degrees| Bearing {
+                degrees,
+                magnetic: is(north, "M"),
+            })
+        };
+        // Kilometers, miles, or knots and nautical miles, in kilometers.
+        let metric = |r: &Option<Rational>, unit: &Option<String>| {
+            ratio(r).map(|v| {
+                v * if is(unit, "M") {
+                    1.609_344
+                } else if is(unit, "N") {
+                    1.852
+                } else {
+                    1.0
+                }
+            })
+        };
+        // An 8-byte name of the characters, then the characters.
+        let coded = |b: &Option<Vec<u8>>| {
+            let b = b.as_deref()?;
+            let b = b.strip_prefix(b"ASCII\0\0\0").unwrap_or(b);
+            text(&Some(String::from_utf8_lossy(b).into_owned()))
+        };
+        let time = gps.gps_timestamp.as_ref().and_then(|t| {
+            let [h, m, s] = t.clone().map(|r| ratio(&Some(r)));
+            Some(format!(
+                "{:02}:{:02}:{:02}",
+                h? as u32, m? as u32, s? as u32
+            ))
+        });
+        let date = text(&gps.gps_date_stamp).map(|d| d.replace(':', "-"));
+        let detail = GpsDetail {
+            at: match (date, time) {
+                (Some(d), Some(t)) => Some(format!("{d} {t}")),
+                (d, t) => d.or(t),
+            },
+            direction: bearing(&gps.gps_img_direction, &gps.gps_img_direction_ref),
+            course: bearing(&gps.gps_track, &gps.gps_track_ref),
+            speed: metric(&gps.gps_speed, &gps.gps_speed_ref),
+            error: ratio(&gps.gps_h_positioning_error),
+            dilution: ratio(&gps.gps_dop),
+            satellites: text(&gps.gps_satellites),
+            dimensions: text(&gps.gps_measure_mode).and_then(|m| m.parse().ok()),
+            void: is(&gps.gps_status, "V"),
+            differential: gps.gps_differential.map(|d| d == 1),
+            method: coded(&gps.gps_processing_method),
+            area: coded(&gps.gps_area_information),
+            datum: text(&gps.gps_map_datum),
+            destination: gps_of(&::rawler::exif::ExifGPS {
+                gps_latitude: gps.gps_dest_latitude.clone(),
+                gps_latitude_ref: gps.gps_dest_latitude_ref.clone(),
+                gps_longitude: gps.gps_dest_longitude.clone(),
+                gps_longitude_ref: gps.gps_dest_longitude_ref.clone(),
+                ..Default::default()
+            }),
+            destination_bearing: bearing(&gps.gps_dest_bearing, &gps.gps_dest_bearing_ref),
+            destination_distance: metric(&gps.gps_dest_distance, &gps.gps_dest_distance_ref),
+        };
+        (detail != GpsDetail::default()).then_some(detail)
+    }
+}
+
 /// The GPS directory a camera writes for `place`, as rawler reads
 /// one: EXIF 2.3's version, the two angles as [`put_position`] writes
 /// them, the altitude when known, and the datum.
@@ -2437,6 +2554,33 @@ mod tests {
         assert_eq!(with_capture_shifted(&m, 0), m);
         m.exif.create_date = None;
         assert_eq!(with_capture_shifted(&m, 60).exif.create_date, None);
+    }
+
+    /// The rest of a GPS directory, its units and its padding taken off.
+    #[test]
+    fn a_gps_directory_says_more_than_a_place() {
+        use ::rawler::formats::tiff::Rational;
+        let gps = ::rawler::exif::ExifGPS {
+            gps_date_stamp: Some("2026:07:14\0".into()),
+            gps_timestamp: Some([
+                Rational::new(8, 1),
+                Rational::new(3, 1),
+                Rational::new(59, 1),
+            ]),
+            gps_speed: Some(Rational::new(10, 1)),
+            gps_speed_ref: Some("N".into()),
+            gps_img_direction: Some(Rational::new(2475, 10)),
+            gps_img_direction_ref: Some("M".into()),
+            gps_processing_method: Some(b"ASCII\0\0\0GPS\0".to_vec()),
+            ..Default::default()
+        };
+        let d = super::GpsDetail::of(&gps).unwrap();
+        assert_eq!(d.at.as_deref(), Some("2026-07-14 08:03:59"));
+        assert!((d.speed.unwrap() - 18.52).abs() < 1e-9);
+        let north = d.direction.unwrap();
+        assert_eq!((north.degrees, north.magnetic), (247.5, true));
+        assert_eq!(d.method.as_deref(), Some("GPS"));
+        assert_eq!(super::GpsDetail::of(&Default::default()), None);
     }
 
     /// A place written as a GPS directory reads back as itself to well

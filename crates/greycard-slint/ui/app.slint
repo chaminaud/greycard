@@ -31,6 +31,8 @@ export { StripMarks } from "stores/marks.slint";
 export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
+export { MapState, MapTile, MapMark, MapDot, MapFound, TimeMark, TimeTick, TimeBar } from "stores/map.slint";
+export { GpsLine, GpsState } from "stores/gps.slint";
 export { ToastItem, ToastKind, ToastState } from "stores/toast.slint";
 import { ToastHost } from "kit/mod.slint";
 import { ExportMenuState } from "stores/export-menu.slint";
@@ -69,6 +71,8 @@ import { ImportSheet } from "panel/import-sheet.slint";
 import { SettingsSheet } from "panel/settings-sheet.slint";
 export { LanguageWords } from "panel/settings-sheet.slint";
 import { GridSheet } from "panel/grid.slint";
+import { MapView } from "panel/map.slint";
+import { MapState } from "stores/map.slint";
 import { LoadingCard } from "panel/loading.slint";
 import { Filmstrip } from "panel/strip.slint";
 import { StripBar } from "panel/strip-bar.slint";
@@ -705,6 +709,7 @@ export component App inherits Window {
     /// the same queue ordering the strip's range drives.
     callback grid-range(length, length, int, length);
     changed grid-open => {
+        if (!root.grid-open) { root.map-open = false; }
         if (root.grid-open) {
             root.library-in-loupe = false;
         } else if (root.cull-mode) {
@@ -1020,6 +1025,18 @@ export component App inherits Window {
     }
     /// Active workspace: "library" (grid or culling loupe) or "develop".
     out property <string> workspace: root.grid-open || root.cull-mode ? "library" : "develop";
+    /// The Map module: Library with a map in place of its grid. It is
+    /// Library in every other way, its panels, its bar, and its keys, so
+    /// `workspace` stays Library's and `module` is what is lit.
+    property <bool> map-open;
+    out property <bool> map-on: root.map-open && root.grid-open && !root.lightbox && !root.frozen;
+    out property <string> module: root.map-on ? "map" : root.workspace;
+    callback map-shown();
+    changed map-on => {
+        FrameDrag.target-map = false;
+        root.library-right-default();
+        if (root.map-on) { root.map-shown(); }
+    }
     /// Whether Library was last in its Loupe (culling) so returning from
     /// Develop restores that view.
     property <bool> library-in-loupe;
@@ -1035,9 +1052,9 @@ export component App inherits Window {
     /// module plus Library view. The lightbox counts as a Library view
     /// regardless of the view underneath it.
     out property <string> screen-view: root.lightbox ? "lightbox"
-        : root.workspace == "library" ? root.library-view : "";
+        : root.module == "library" ? root.library-view : "";
     out property <string> screen: root.lightbox ? "library/lightbox"
-        : root.workspace + "/" + root.screen-view;
+        : root.module + "/" + root.screen-view;
     /// Fires when the screen changes or a list lands (`screen-tick`, set
     /// from Rust). Runs after the current event once all flags settle, so a
     /// multi-flag transition is recorded once.
@@ -1080,10 +1097,10 @@ export component App inherits Window {
     /// list lands.
     public function show-screen(module: string, view: string) {
         let queued = root.queue-view-on;
-        if (queued || root.workspace != module || (root.lightbox && view != "lightbox")) {
+        if (queued || root.module != module || (root.lightbox && view != "lightbox")) {
             root.workspace-asked(module);
         }
-        if (queued || root.workspace != module) { return; }
+        if (queued || root.module != module) { return; }
         if (view == "lightbox") {
             root.lightbox-enter();
         } else if (module == "library") {
@@ -1105,11 +1122,11 @@ export component App inherits Window {
     /// first-time default or by hand; from then on its state is one for
     /// the grid, the Loupe and Compare, and is saved.
     in-out property <bool> library-right-set;
-    /// The first-time default of Library's right panel: open as the Loupe
-    /// or Compare comes up, the grid leaving it as it is.
+    /// The first-time default of Library's right panel: open as the Loupe,
+    /// Compare, or the map comes up, the grid leaving it as it is.
     public function library-right-default() {
         if (root.library-right-set || root.workspace != "library" || root.folds-for != "library"
-                || root.grid-open || root.lightbox) {
+                || (root.grid-open && !root.map-on) || root.lightbox) {
             return;
         }
         root.right-hidden = false;
@@ -1181,6 +1198,20 @@ export component App inherits Window {
     /// Back to Library's Last view comes back to.
     property <bool> library-in-lightbox: false;
     workspace-asked(w) => {
+        if (w == "map") {
+            if (root.map-on) { return; }
+            root.library-in-lightbox = false;
+            root.lightbox-leave();
+            root.grid-open = true;
+            if (root.queue-view-on) { root.queue-leave(false); }
+            root.map-open = true;
+            root.swap-strip();
+            return;
+        }
+        // From the map to Library is to its grid, which is up already.
+        let from-map = root.map-on;
+        root.map-open = false;
+        if (from-map && w == "library") { return; }
         // Library asked for in any of its views, the lightbox among
         // them, leaves it as it is.
         if (w == root.workspace && !root.queue-view-on) { return; }
@@ -1278,6 +1309,7 @@ export component App inherits Window {
         }
         let from-grid = root.grid-open;
         root.lightbox-leave();
+        root.map-open = false;
         if (v == "grid") {
             root.grid-open = true;
             root.swap-strip();
@@ -5386,6 +5418,12 @@ export component App inherits Window {
                 shortcut: root.menu-key("Ctrl+2", root.keys-rev, root.menu-live);
                 activated => { root.menu-chord("Ctrl+2", false); }
             }
+            MenuItem {
+                title: @tr("Map");
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+3", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+3", false); }
+            }
             MenuSeparator { }
             // Library's views, as its switch names them.
             MenuItem {
@@ -5715,9 +5753,20 @@ export component App inherits Window {
                 FrameDrag.target-row = -1;
                 FrameDrag.target-root = "";
                 FrameDrag.target-name = "";
+                FrameDrag.target-map = false;
                 FrameDrag.source-row = -1;
                 FrameDrag.cancels += 1;
                 root.frame-drag-ended();
+                return EventResult.accept;
+            }
+            // Esc on the map: what was found, then the pin.
+            if (chord == "Esc" && root.map-on && !root.sheet-open()
+                    && (MapState.found.length > 0 || MapState.pin-on)) {
+                if (MapState.found.length > 0) {
+                    MapState.found-closed();
+                } else {
+                    MapState.pin-cleared();
+                }
                 return EventResult.accept;
             }
             // Any key but its own turns the Original back to the edit,
@@ -6031,7 +6080,9 @@ export component App inherits Window {
             // G toggles Grid/Loupe. E opens Edit in Develop or Loupe in Library.
             // D opens Develop from anywhere.
             if (chord == "G" && !root.sheet-open()) {
-                if (root.grid-open) {
+                if (root.map-on) {
+                    root.map-open = false;
+                } else if (root.grid-open) {
                     root.show-loupe();
                 } else {
                     root.grid-open = true;
@@ -6050,8 +6101,8 @@ export component App inherits Window {
                 root.workspace-asked("develop");
                 return EventResult.accept;
             }
-            if ((chord == "Ctrl+1" || chord == "Ctrl+2") && !root.sheet-open()) {
-                root.workspace-asked(chord == "Ctrl+1" ? "library" : "develop");
+            if ((chord == "Ctrl+1" || chord == "Ctrl+2" || chord == "Ctrl+3") && !root.sheet-open()) {
+                root.workspace-asked(chord == "Ctrl+1" ? "library" : chord == "Ctrl+2" ? "develop" : "map");
                 return EventResult.accept;
             }
             // I: Info, in Library's views and in Develop.
@@ -8380,6 +8431,8 @@ export component App inherits Window {
     if root.grid-open: GridSheet {
         x: root.edge-l + root.left-w;
         y: root.top-h + root.banner-h;
+        // Under the map, which covers it, it keeps its place and its size.
+        visible: !root.map-on;
         width: root.width - root.edge-l - root.edge-r - root.left-w - (root.library-right ? root.right-w : 0px);
         height: root.height - root.top-h - root.banner-h - root.strip-room - root.edge-b;
         head-room: root.library-bar-h;
@@ -8463,6 +8516,16 @@ export component App inherits Window {
         loading-fraction: root.loading-fraction;
         loading-line: root.loading-line;
     }
+    // The Map module's map, in the grid's place.
+    if root.map-on: MapView {
+        x: root.edge-l + root.left-w;
+        y: root.top-h + root.banner-h + root.library-bar-h;
+        width: root.width - root.edge-l - root.edge-r - root.left-w - (root.library-right ? root.right-w : 0px);
+        height: root.height - self.y - root.strip-room - root.edge-b;
+        set-count: root.set-count;
+        has-selection: root.selected >= 0;
+        focus-keys => { keys.focus(); }
+    }
     // Library's toolbar, over the grid's head and over the photo in
     // the Loupe and Compare, and over Library's lightbox. Always there
     // and of no height where it is away (Develop, and the export
@@ -8477,7 +8540,7 @@ export component App inherits Window {
             - (root.grid-open ? (root.library-right ? root.right-w : 0px) : root.right-w);
         visible: root.library-bar-on;
         height: root.library-bar-on ? self.high : 0px;
-        view: root.lightbox ? "lightbox" : root.library-view;
+        view: root.lightbox ? "lightbox" : root.map-on ? "map" : root.library-view;
         view-asked(v) => { root.library-view-to(v); }
         grid-cell: root.tile-cell;
         size-at: root.lightbox ? root.lightbox-slider-at(root.lightbox-across)
@@ -8619,7 +8682,9 @@ export component App inherits Window {
         // The panel's head: the module's name and, last, the button
         // that shuts the panel.
         SideHead {
-            title: root.workspace == "develop" ? @tr("DEVELOP") : @tr("LIBRARY");
+            title: root.workspace == "develop" ? @tr("DEVELOP")
+                // Left panel: its title in the Map module
+                : root.map-on ? @tr("MAP") : @tr("LIBRARY");
             // Library's way to a folder, left of the collapse.
             if root.workspace != "develop": left-open := PanelButton {
                 quiet: true;
@@ -9261,7 +9326,7 @@ export component App inherits Window {
         entries: root.module-entries;
         foot: root.module-foot;
         foot-checkable: false;
-        lit: root.workspace;
+        lit: root.module;
         chosen(id) => {
             if (id == "settings") { root.settings-asked(); } else { root.workspace-asked(id); }
             keys.focus();
@@ -10347,8 +10412,8 @@ export component App inherits Window {
     // Floating pill following the pointer while dragging frames toward
     // the folder tree or roots. Hidden during in-grid collection
     // reordering until the pointer enters a drop target.
-    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || !root.collection-reorder): Rectangle {
-        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "";
+    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-map || !root.collection-reorder): Rectangle {
+        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-map;
         x: max(4px, min(FrameDrag.x + 14px, root.width - self.width - 4px));
         y: max(4px, min(FrameDrag.y + 14px, root.height - self.height - 4px));
         width: min(drag-label.preferred-width + 2 * Theme.space-2, root.width - 8px);
@@ -10360,7 +10425,10 @@ export component App inherits Window {
         drag-label := Text {
             x: Theme.space-2;
             width: parent.width - 2 * Theme.space-2;
-            text: has-target
+            text: FrameDrag.target-map
+                // Frames dragged over the Map module's map
+                ? @tr("Place {n} frame here" | "Place {n} frames here" % max(1, FrameDrag.count))
+                : has-target
                 ? @tr("Move {n} frame to {}" | "Move {n} frames to {}" % max(1, FrameDrag.count), FrameDrag.target-name)
                 : @tr("Move {n} frame" | "Move {n} frames" % max(1, FrameDrag.count));
             color: has-target ? Theme.text : Theme.text-secondary;

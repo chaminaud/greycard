@@ -2948,6 +2948,25 @@ impl Library {
             .optional()?)
     }
 
+    /// Where the cameras of the files with these ids say they were
+    /// taken, for each the index holds.
+    pub fn camera_positions(&self, ids: &[i64]) -> Result<Vec<(i64, Option<Position>)>> {
+        let mut found = Vec::with_capacity(ids.len());
+        for some in ids.chunks(500) {
+            let marks = vec!["?"; some.len()].join(",");
+            let sql =
+                format!("SELECT id, gps_lat, gps_lon, gps_alt FROM files WHERE id IN ({marks})");
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(some), |r| {
+                Ok((r.get(0)?, gps_of_columns(r.get(1)?, r.get(2)?, r.get(3)?)))
+            })?;
+            for row in rows {
+                found.push(row?);
+            }
+        }
+        Ok(found)
+    }
+
     /// The folders the index holds files in, sorted.
     pub fn folders(&self) -> Result<Vec<PathBuf>> {
         let mut stmt = self

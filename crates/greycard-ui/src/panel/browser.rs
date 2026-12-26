@@ -1654,6 +1654,7 @@ pub(crate) fn filter_frames(st: &State) -> Vec<filter::Frame<'_>> {
             path,
             meta: &s.meta,
             index: st.views.index_passed.get(i).copied().unwrap_or(true),
+            placed: crate::panel::position::asked(st, i),
         })
         .collect()
 }
@@ -1669,6 +1670,7 @@ pub(crate) fn filter_shows(st: &State, c: usize) -> bool {
             path,
             meta: &s.meta,
             index: st.views.index_passed.get(file).copied().unwrap_or(true),
+            placed: crate::panel::position::asked(st, file),
         }),
         _ => false,
     }

@@ -17,7 +17,7 @@ export component LibraryBar inherits Rectangle {
     // The view switch's keys as bound now (`ViewSwitch.keys`).
     in property <[string]> view-keys;
     pure function cells-view() -> bool {
-        return root.view == "grid" || root.view == "lightbox";
+        return root.view == "grid" || root.view == "map" || root.view == "lightbox";
     }
     callback view-asked(string);
     in property <length> grid-cell;
@@ -300,7 +300,7 @@ export component LibraryBar inherits Rectangle {
                 released => { root.focus-keys(); }
             }
             // Hide the tile-size slider in narrow windows so ViewSwitch stays visible.
-            if root.cells-view() && root.width >= 580px: SizeSlider {
+            if root.cells-view() && root.view != "map" && root.width >= 580px: SizeSlider {
                 width: 96px;
                 label: @tr("Tile size");
                 words: @tr("Tile size");
@@ -313,7 +313,7 @@ export component LibraryBar inherits Rectangle {
                 stepped(by) => { root.size-stepped(by); }
                 released => { root.focus-keys(); }
             }
-            if !root.queue-view && root.cells-view() && root.width >= 580px: Rectangle {
+            if !root.queue-view && root.cells-view() && root.view != "map" && root.width >= 580px: Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 1px;
                 height: 16px;

@@ -73,6 +73,7 @@ fn view(folder: &[(PathBuf, Meta)]) -> Vec<Frame<'_>> {
             path,
             meta,
             index: true,
+            placed: false,
         })
         .collect()
 }
@@ -523,6 +524,7 @@ fn a_facet_chip_joins_its_group_and_the_index_decides_the_rest() {
             path,
             meta,
             index: i != 1 && i != 3,
+            placed: false,
         })
         .collect();
     assert_eq!(filter.apply(&frames), vec![0, 2, 4]);

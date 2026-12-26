@@ -441,7 +441,10 @@ export component Filmstrip inherits Rectangle {
                             FrameDrag.target-root = "";
                             FrameDrag.target-name = "";
                             FrameDrag.source-row = -1;
-                            if (target >= 0) {
+                            if (FrameDrag.target-map) {
+                                FrameDrag.map-row = i;
+                                FrameDrag.map-drops += 1;
+                            } else if (target >= 0) {
                                 root.frame-dropped-on-folder(i, target);
                             } else if (target-root != "") {
                                 root.frame-dropped-on-root(i, target-root);

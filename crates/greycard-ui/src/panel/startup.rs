@@ -834,6 +834,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             ..Default::default()
         };
         let tree = crate::tree::Tree::with_subfolders(remembered.folder_tree_subfolders);
+        app.global::<crate::MapState>()
+            .set_online(remembered.map_online);
         let awaiting_index = !facets_wanted.is_empty();
         let mut st = State::empty(Vec::new(), &app);
         st.launch.tweak_at_start = tweak_at_start;
@@ -2850,6 +2852,7 @@ fn merged(
         grid_wheel,
         info_expanded,
         folder_tree_subfolders,
+        map_online,
         profiles_all_cameras,
         one_section,
         strip_centered,
@@ -2945,6 +2948,7 @@ fn merged(
     settings.grid_wheel = grid_wheel;
     settings.info_expanded = info_expanded;
     settings.folder_tree_subfolders = folder_tree_subfolders;
+    settings.map_online = map_online;
     settings.profiles_all_cameras = profiles_all_cameras;
     settings.shared.xmp_sidecars = xmp_sidecars;
     settings.shared.sidecars_in_folder = sidecars_in_folder;
@@ -3357,6 +3361,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         filter_tabs_loupe: Vec::new(),
         // Written as the tree's switch is flipped.
         folder_tree_subfolders: false,
+        map_online: false,
         // Written as the profile list's switch is flipped.
         profiles_all_cameras: false,
         // Not the panel's either: the settings file is where it is set.

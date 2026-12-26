@@ -389,6 +389,12 @@ pub(crate) fn show_in_force(st: &State, app: &App) {
     let store = app.global::<FilterState>();
     store.set_text_in_force(!st.views.filter.text.trim().is_empty());
     store.set_attribute_in_force(attribute_in_force(&st.views.filter));
+    app.global::<crate::MapState>()
+        .set_filter(match st.views.filter.placed {
+            Some(true) => "with".into(),
+            Some(false) => "without".into(),
+            None => "".into(),
+        });
     store.set_metadata_in_force(metadata_in_force(st));
     crate::panel::filter_presets::show(st, app);
 }

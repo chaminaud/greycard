@@ -1,0 +1,13 @@
+// What is known of where the frame chosen was taken, for the METADATA
+// section, which Rust (`panel::position`) fills.
+
+export struct GpsLine {
+    name: string,
+    value: string,
+}
+
+export global GpsState {
+    /// A line a fact, for one frame alone; none over several, whose
+    /// position is the section's one line.
+    in property <[GpsLine]> lines;
+}
