@@ -14,6 +14,13 @@ pub enum NoFill {
     NoGpu,
     /// It could not run.
     Failed(String),
+    /// Its pictures would not fit in what the system could give
+    /// ([`fill_ram`]). Passing: an export asks again.
+    Memory,
+    /// The process that was making it ended first, its mark at the path
+    /// ([`fill_mark`]): it waits for its row to be pressed. An export
+    /// makes it all the same.
+    CutShort(PathBuf),
     /// A removal on a card whose whole memory is under the remove's
     /// need ([`FillNotHere::Card`]): the need and the card, bytes.
     Card { need: u64, have: u64 },
@@ -26,7 +33,45 @@ pub enum NoFill {
     /// shows its picture first and makes its fills after, one at a
     /// time.
     Later,
+    /// Given up before it was made, its patch gone from the edit since
+    /// ([`Ai::set_fill_wanted`]). Not a failure, and nothing is kept.
+    GivenUp,
 }
+
+/// The system's memory a fill's own pictures take, bytes a pixel of its
+/// window at their most: the window encoded and its answer, the tiles
+/// blended or the level's reads, the region's values, and the grain put
+/// back. Measured, with the two below, on windows of 0.4 to 54
+/// megapixels, and rounded up.
+const WINDOW_BYTES: u64 = 100;
+
+/// What the evening of LaMa's fill takes besides
+/// ([`greycard_ai::remove::evened`]), bytes a pixel of the one tile it
+/// works on at a time, and that tile's pixels.
+const EVENED_BYTES: u64 = 200;
+const EVENED_PIXELS: u64 = 2128 * 2128;
+
+/// What LaMa's session takes on the CPU, loaded and run, bytes.
+const LAMA_BYTES: u64 = 1_100_000_000;
+
+/// The bytes of the system's memory a fill by `engine` in `window` asks
+/// for: its own pictures, and LaMa's session as on the CPU unless it is
+/// `loaded`. The remove's has its own room ([`Ai::fit_removal`]).
+pub(crate) fn fill_ram(window: Window, engine: Engine, loaded: bool) -> u64 {
+    let pixels = window.width as u64 * window.height as u64;
+    let pictures = pixels * WINDOW_BYTES;
+    match engine {
+        Engine::Remove => pictures,
+        Engine::Lama => {
+            let session = if loaded { 0 } else { LAMA_BYTES };
+            pictures + pixels.min(EVENED_PIXELS) * EVENED_BYTES + session
+        }
+    }
+}
+
+/// Asked in the making of a fill whether its patch is still in the
+/// edit ([`Ai::set_fill_wanted`]).
+pub type FillWanted = Arc<dyn Fn(&Patch) -> bool + Send + Sync>;
 
 /// A fill made: the patch, window and engine it was made for, what
 /// the crop hid of the window ([`crate::shown::fingerprint`]), the
@@ -57,6 +102,14 @@ pub enum FillValues {
     Reduced(Vec<f32>),
 }
 
+impl NoFill {
+    /// Why, for the log and a report, of a refusal for the system's
+    /// memory.
+    pub(crate) const MEMORY: &str = "not enough memory for a fill this large";
+    /// And of one the process that was making it died in.
+    pub(crate) const CUT_SHORT: &str = "greycard ended while making it";
+}
+
 impl From<FillData> for FillValues {
     fn from(data: FillData) -> Self {
         Self::Kept(data)
@@ -81,7 +134,7 @@ impl greycard_core::develop::retouch::Replacement for FillValues {
 
 /// A fill that failed: the patch and window it was asked for, what the
 /// crop hid of the window ([`crate::shown::fingerprint`]), and why.
-pub(super) type FillFailed = (Patch, Window, Option<u64>, String);
+pub(super) type FillFailed = (Patch, Window, Option<u64>, NoFill);
 
 /// Which model makes a Fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,7 +374,7 @@ pub(super) fn remove_seed(patch: &Patch) -> u64 {
 /// Whether a kept fill was made for this patch as it is now: its
 /// opacity is applied afterwards and does not count, and its seed is
 /// the cache's key.
-pub(super) fn same_fill(a: &Patch, b: &Patch) -> bool {
+pub(crate) fn same_fill(a: &Patch, b: &Patch) -> bool {
     a.points == b.points
         && a.radius == b.radius
         && a.more == b.more
@@ -342,13 +395,80 @@ struct Regrained {
     after: [f32; 2],
     shape: [noise::GrainShape; 2],
     widths: [f32; 2],
+    noise: noise::PictureNoise,
+}
+
+/// The variance of the noise `n` at a color as a window is `shown` to a
+/// model, the mean of its channels there: each channel's own through
+/// the matrix to sRGB, and what one spread of it up and down is once
+/// encoded, where a channel near black or white is cut off.
+fn noise_as_shown(
+    n: &noise::PictureNoise,
+    shown: greycard_ai::fill::Shown,
+    (to_srgb, from_srgb): (&[[f32; 3]; 3], &[[f32; 3]; 3]),
+    color: [f32; 3],
+) -> f32 {
+    let values = color.map(|v| shown.back(v));
+    let p = mul(from_srgb, values);
+    let level = ((p[0] + p[1] + p[2]) / 3.0).max(0.0);
+    let luma = n.axes.variance(0, level);
+    let chroma = (n.axes.variance(1, level) + n.axes.variance(2, level)) / 2.0;
+    let channel = |k: usize| {
+        let along = to_srgb[k].iter().sum::<f32>().powi(2) / 3.0;
+        let across = to_srgb[k].iter().map(|v| v * v).sum::<f32>() - along;
+        let sigma = (luma * along + chroma * across.max(0.0)).sqrt();
+        let (down, up) = ((values[k] - sigma).max(0.0), values[k] + sigma);
+        ((shown.show(up) - shown.show(down)) / 2.0).powi(2)
+    };
+    (channel(0) + channel(1) + channel(2)) / 3.0
+}
+
+/// The side of the tiles [`frame_noise`] reads, and the most of them
+/// each way.
+const NOISE_TILE: usize = 256;
+const NOISE_TILES: usize = 8;
+
+/// The whole frame's noise, from tiles of it spread evenly, without
+/// what `covered` says is to be filled.
+fn frame_noise(
+    image: &WorkingImage,
+    covered: &dyn Fn(usize, usize) -> bool,
+) -> noise::PictureNoise {
+    let axis = |len: usize| -> (usize, Vec<usize>) {
+        let side = len.min(NOISE_TILE);
+        let n = (len / side.max(1)).clamp(1, NOISE_TILES);
+        let starts = (0..n).map(|i| i * (len - side) / (n - 1).max(1)).collect();
+        (side, starts)
+    };
+    let ((tw, xs), (th, ys)) = (axis(image.width), axis(image.height));
+    // The tiles one under another. The estimate reads two pixels round
+    // a block, so a block over the seam of two is left out by a line
+    // of unknown pixels at each tile's top and bottom.
+    let count = xs.len() * ys.len();
+    let mut values = Vec::with_capacity(tw * th * count * 3);
+    let mut known = Vec::with_capacity(tw * th * count);
+    for &y0 in &ys {
+        for &x0 in &xs {
+            for y in 0..th {
+                let row = ((y0 + y) * image.width + x0) * 3;
+                values.extend_from_slice(&image.data[row..row + tw * 3]);
+                let seam = y == 0 || y + 1 == th;
+                known.extend((x0..x0 + tw).map(|px| !seam && !covered(px, y0 + y)));
+            }
+        }
+    }
+    noise::estimate_picture_noise(&values, tw, th * count, &known)
 }
 
 /// The frame's own noise put under a fill the model made smooth:
 /// `out` is the region's replacement in the picture's values, filled
 /// in `window` of `image`. The noise is measured on the window's known
 /// pixels, those neither covered nor hidden by the crop (`hidden`, row
-/// by row), in the picture's values after the develop's own denoise, so
+/// by row), or over the whole frame where that reads less at their
+/// level ([`frame_noise`]): in a window that is all grass or gravel the
+/// texture is read as noise, and noise is the same all over a frame,
+/// so the lower reading is the nearer. It is read in the picture's
+/// values after the develop's own denoise, so
 /// a denoised frame is given back only what it kept, and on its luma
 /// and chroma axes, so its grain keeps the frame's color
 /// ([`noise::PictureNoise`]), and drawn to make up the frame's grain at
@@ -389,7 +509,23 @@ fn regrain(
                 !covered(px, py) && !hidden.is_some_and(|h| h[(py - wy) * ww + px - wx])
             }));
     }
-    let frame = noise::estimate_picture_noise(&values, ww, wh, &known);
+    let mut frame = noise::estimate_picture_noise(&values, ww, wh, &known);
+    let (mut sum, mut n) = (0.0f32, 0usize);
+    for (p, _) in values
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(&known)
+        .filter(|k| *k.1)
+    {
+        sum += (p[0] + p[1] + p[2]) / 3.0;
+        n += 1;
+    }
+    let level = (sum / n.max(1) as f32).max(0.0);
+    let whole = frame_noise(image, &covered);
+    if !whole.is_silent() && whole.luma_sigma(level) < frame.luma_sigma(level) {
+        frame = whole;
+    }
     if frame.is_silent() {
         return None;
     }
@@ -423,6 +559,7 @@ fn regrain(
         after: at(&after),
         shape: [frame.shape.at(level), present.shape.at(level)],
         widths: [widths[0], widths[1]],
+        noise: frame,
     })
 }
 
@@ -438,12 +575,7 @@ fn regrains(engine: Engine, scale: f32) -> bool {
 /// region covers, at the picture's own pixels
 /// ([`greycard_ai::fill::window`]).
 pub(crate) fn window_for(region: &Region, width: usize, height: usize) -> (Window, f32) {
-    let hole: Vec<f32> = region
-        .cover
-        .iter()
-        .map(|&c| if c > 0.0 { 1.0 } else { 0.0 })
-        .collect();
-    let depth = greycard_ai::fill::depth(&hole, region.width, region.height);
+    let depth = greycard_ai::fill::depth(&region.cover, region.width, region.height);
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
     for y in 0..region.height {
         for x in 0..region.width {
@@ -626,7 +758,7 @@ impl Ai {
     ) -> Option<NoFill> {
         let (window, _) = self.window_of(patch, region, image);
         if let Some(why) = self.failed_before(patch, region, image) {
-            return Some(NoFill::Failed(why));
+            return Some(why);
         }
         if let Some((need, have)) = self.never_on_card(patch, window) {
             return Some(NoFill::Card { need, have });
@@ -653,9 +785,17 @@ impl Ai {
     }
 
     /// The patch `id`'s fill is asked for again, from its row: the
-    /// failure kept for it, and a refusal for the card's memory, let go.
+    /// failure kept for it, with the mark of a making cut short, and a
+    /// refusal for the card's memory, let go.
     pub fn try_fill_again(&mut self, id: u64) {
-        self.failed.retain(|(p, _), _| *p != id);
+        self.failed.retain(|(p, _), (.., why)| {
+            if *p == id
+                && let NoFill::CutShort(mark) = why
+            {
+                fill_mark::let_go(mark);
+            }
+            *p != id
+        });
         self.refused.remove(&id);
     }
 
@@ -679,20 +819,92 @@ impl Ai {
         why
     }
 
-    /// Why the patch's fill failed when its model last ran on it as it
-    /// is now, if it did.
+    /// Why the patch's fill failed when it was last asked for as it is
+    /// now, if it did, or that the process making it ended first
+    /// ([`fill_mark`]). Neither that nor a refusal for the system's memory
+    /// stands for an export, patient, which asks the system again.
     pub(crate) fn failed_before(
         &mut self,
         patch: &Patch,
         region: &Region,
         image: &WorkingImage,
-    ) -> Option<String> {
+    ) -> Option<NoFill> {
         let (window, _) = self.window_of(patch, region, image);
-        let hidden = self.hidden_key(window, (image.width, image.height));
-        self.failed
+        let size = (image.width, image.height);
+        let hidden = self.hidden_key(window, size);
+        let patient = self.patience.is_some();
+        let failed = self
+            .failed
             .get(&(patch.id, patch.seed))
             .filter(|(p, w, k, _)| same_fill(p, patch) && *w == window && *k == hidden)
-            .map(|(_, _, _, why)| why.clone())
+            .map(|(_, _, _, why)| why.clone());
+        if failed.is_some() {
+            return failed
+                .filter(|why| !patient || !matches!(why, NoFill::Memory | NoFill::CutShort(_)));
+        }
+        if patient {
+            return None;
+        }
+        let mark = self.mark_left(patch, region, size, window)?;
+        tracing::warn!(
+            "fill {}: greycard ended while making it; it waits for its row to be pressed",
+            patch.name()
+        );
+        Some(self.remember_failure(patch, window, size, NoFill::CutShort(mark)))
+    }
+
+    /// What the system could give now without swapping, none where it
+    /// does not say ([`greycard_ai::ram::measured_available`]), or a
+    /// test's figure; a test build reads no system's.
+    fn ram_available(&self) -> Option<u64> {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.ram_by_test
+                .as_ref()
+                .map(|by_test| by_test.load(SeqCst))
+        }
+        #[cfg(not(any(test, feature = "testing")))]
+        greycard_ai::ram::measured_available()
+    }
+
+    /// What the system can give where that is under the `needs` bytes of
+    /// `what`, as the log names it, the shelf's oldest bases let go
+    /// first where it is lent; none where it can give them.
+    pub(super) fn ram_short(&mut self, what: &str, needs: u64) -> Option<u64> {
+        let short = |ai: &Self| ai.ram_available().filter(|have| *have < needs);
+        let have = short(self)?;
+        if let Some(let_go) = self.shelf_let_go.as_mut() {
+            let (went, bytes) = let_go(needs - have);
+            tracing::info!(
+                "{what}: {} GiB of memory short: {went} of the shelf's bases let go, {} GiB",
+                gib_said(needs - have),
+                gib_said(bytes)
+            );
+        }
+        short(self)
+    }
+
+    /// Whether the system can give the pictures of `patch`'s fill by
+    /// `engine` in `window` their memory. Short, the shelf's oldest bases
+    /// go first where it is lent ([`Ai::set_shelf_let_go`]), and the
+    /// system is asked again. Past what it can give, the system ends the
+    /// editor, and does again at each open of the frame, whose edit has
+    /// the fill.
+    fn ram_holds(&mut self, patch: &Patch, window: Window, engine: Engine) -> bool {
+        let needs = fill_ram(window, engine, self.fill.is_some());
+        let Some(have) = self.ram_short(&format!("fill {}", patch.name()), needs) else {
+            return true;
+        };
+        tracing::info!(
+            "fill {}: not made: a window of {}x{} takes {} GiB of memory, and the system can give {}",
+            patch.name(),
+            window.width,
+            window.height,
+            gib_said(needs),
+            gib_said(have)
+        );
+        false
     }
 
     /// The patch's fill, as it is now, failed with `why` in `window`
@@ -703,14 +915,24 @@ impl Ai {
         patch: &Patch,
         window: Window,
         size: (usize, usize),
-        why: String,
+        why: NoFill,
     ) -> NoFill {
         let hidden = self.hidden_key(window, size);
-        self.failed.insert(
-            (patch.id, patch.seed),
-            (patch.clone(), window, hidden, why.clone()),
-        );
-        NoFill::Failed(why)
+        let key = (patch.id, patch.seed);
+        // An export's own does not take the place of a making cut short,
+        // whose mark a press on the row is to remove.
+        let waits = self.patience.is_some()
+            && self.failed.get(&key).is_some_and(|(p, w, k, kept)| {
+                same_fill(p, patch)
+                    && *w == window
+                    && *k == hidden
+                    && matches!(kept, NoFill::CutShort(_))
+            });
+        if !waits {
+            self.failed
+                .insert(key, (patch.clone(), window, hidden, why.clone()));
+        }
+        why
     }
 
     /// Whether the patch's fill is made already and kept, so asking
@@ -742,14 +964,27 @@ impl Ai {
 
     /// The pixels of `window`, in a picture of `size`, the crop hides:
     /// none when it hides none.
-    fn hidden(&self, window: Window, size: (usize, usize)) -> Option<Vec<bool>> {
+    pub(super) fn hidden(&self, window: Window, size: (usize, usize)) -> Option<Vec<bool>> {
+        if !self.unmade.is_empty() {
+            let hidden: Vec<bool> = (0..window.width * window.height)
+                .map(|i| {
+                    let (x, y) = (window.x + i % window.width, window.y + i / window.width);
+                    self.unmade.iter().any(|u| {
+                        (u.x..u.x + u.width).contains(&x) && (u.y..u.y + u.height).contains(&y)
+                    })
+                })
+                .collect();
+            return hidden.contains(&true).then_some(hidden);
+        }
         self.shown.as_ref()?.hidden(window, size)
     }
 
     /// [`Ai::hidden`]'s fingerprint, for the fill's keys: worked out
     /// once for the window and size under this crop.
     pub(super) fn hidden_key(&self, window: Window, size: (usize, usize)) -> Option<u64> {
-        self.shown?;
+        if self.shown.is_none() && self.unmade.is_empty() {
+            return None;
+        }
         if let Some(key) = self.hidden_keys_kept().get(&(window, size)) {
             return *key;
         }
@@ -819,6 +1054,33 @@ impl Ai {
             self.superseded(patch, window, &print)
                 .map(|(.., data)| Arc::clone(data))
         })
+    }
+
+    /// Whether the patch's fill was refused for what may pass, and not
+    /// asked for again yet ([`NoFill::Memory`], [`NoFill::CutShort`]).
+    pub(crate) fn refused_for_now(&self, patch: &Patch) -> bool {
+        self.failed
+            .get(&(patch.id, patch.seed))
+            .is_some_and(|(p, .., why)| {
+                same_fill(p, patch) && matches!(why, NoFill::Memory | NoFill::CutShort(_))
+            })
+    }
+
+    /// LaMa's fill of the patch, kept from before the remove took its
+    /// window ([`Ai::superseded`]), where the remove's is refused; made
+    /// under this crop, as another showed it what this one hides.
+    pub(crate) fn earlier_fill(
+        &mut self,
+        patch: &Patch,
+        region: &Region,
+        image: &WorkingImage,
+    ) -> Option<FillData> {
+        let (window, _) = self.window_of(patch, region, image);
+        let print = window_print(image, region, window);
+        let hidden = self.hidden_key(window, (image.width, image.height));
+        self.superseded(patch, window, &print)
+            .filter(|(_, _, k, ..)| *k == hidden)
+            .map(|(.., data)| Arc::clone(data))
     }
 
     /// The engine the patch's fill is made by here, or why it is left
@@ -1071,7 +1333,7 @@ impl Ai {
             return Ok((data, engine));
         }
         if let Some(why) = self.failed_before(patch, region, image) {
-            return Err(NoFill::Failed(why));
+            return Err(why);
         }
         // A card under the remove's need never holds it, as the panel
         // greys it: refused at once, before its model is asked for (it is
@@ -1142,6 +1404,23 @@ impl Ai {
             );
             return Err(NoFill::Later);
         }
+        // Sure to start, the system's memory is asked for before anything
+        // is made, and the refusal kept as a failure is, so it is asked
+        // again from the patch's row. An export's is its own alone.
+        if !self.ram_holds(patch, window, engine) {
+            if self.patience.is_some() {
+                return Err(NoFill::Memory);
+            }
+            return Err(self.remember_failure(patch, window, size, NoFill::Memory));
+        }
+        // An export heeds no mark, but one it finds still holds the fill
+        // in the window whatever comes of it here.
+        if self.patience.is_some()
+            && let Some(mark) = self.mark_left(patch, region, size, window)
+        {
+            self.remember_failure(patch, window, size, NoFill::CutShort(mark));
+        }
+        let _making = self.mark_making(patch, region, size, window, &print);
         // Sure to start, the card is asked: given back on a short, and
         // waited on as an export's [`Patience`] says ([`Ai::room`]). What
         // the window lent for it stays lent across the removals after it
@@ -1208,8 +1487,33 @@ impl Ai {
             self.removes_ran = true;
             self.fit_removal(patch, side);
         }
+        // Asked between the parts of the making: a patch taken out of the
+        // edit since (a reset, an undo) has its fill given up there.
+        let wanted = self.fill_wanted.clone();
+        let gone = || wanted.as_ref().is_some_and(|w| !w(patch));
+        let given_up = || {
+            tracing::info!("fill {}: given up, its patch gone", patch.name());
+            Err(NoFill::GivenUp)
+        };
+        if gone() {
+            return given_up();
+        }
         #[cfg(any(test, feature = "testing"))]
         if let Some(v) = self.fill_by_test.filter(|_| engine != Engine::Remove) {
+            assert!(!v.is_nan(), "a test's model panics");
+            // At work until nobody wants it any more.
+            let began = Instant::now();
+            while v == f32::INFINITY && began.elapsed().as_secs() < 30 {
+                if gone() {
+                    return given_up();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            // Ran and failed, which is kept as a real one's is.
+            if v == f32::NEG_INFINITY {
+                let why = NoFill::Failed("the model failed".into());
+                return Err(self.remember_failure(patch, window, size, why));
+            }
             if v < 0.0 {
                 return Err(NoFill::Failed("the model would not load".into()));
             }
@@ -1239,30 +1543,27 @@ impl Ai {
         // the engine is not shown it either ([`crate::shown`]).
         let hidden = self.hidden(window, (image.width, image.height));
         let hole = engine_hole(region, window, hidden.as_deref());
-        // The picture's values over the window.
+        // The picture's values over the window, encoded in place below: a
+        // panorama's window is a gigabyte.
         let mut values = Vec::with_capacity(ww * wh * 3);
-        let (mut luma_sum, mut luma_n) = (0.0f32, 0usize);
         for y in 0..wh {
             for x in 0..ww {
                 let i = ((wy + y) * image.width + wx + x) * 3;
                 let p = [image.data[i], image.data[i + 1], image.data[i + 2]];
-                let s = mul(&to_srgb, p).map(|v| v.max(0.0));
-                values.extend(s);
-                if hole[y * ww + x] <= 0.0 {
-                    luma_sum += 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
-                    luma_n += 1;
-                }
+                values.extend(mul(&to_srgb, p).map(|v| v.max(0.0)));
             }
         }
-        // The window shown at a middle grey, so the model sees a picture.
-        let mean = if luma_n > 0 {
-            luma_sum / luma_n as f32
-        } else {
-            0.18
-        };
-        let gain = (0.18 / mean.max(1e-4)).clamp(0.25, 16.0);
-        let encoded: Vec<f32> = values.iter().map(|v| encode(v * gain)).collect();
-        let input = Rgbf::new(ww, wh, encoded);
+        // The window shown at a middle grey, so the model sees a picture,
+        // and its highlights kept within white.
+        let shown = greycard_ai::fill::Shown::of(&mut values, &hole);
+        let input = Rgbf::new(ww, wh, values);
+        if shown.draws_in() {
+            tracing::debug!(
+                "fill {}: at a gain of {:.2} the window's highlights pass white; drawn in under it",
+                patch.name(),
+                shown.gain
+            );
+        }
         // The hidden pixels made the hole deeper: LaMa's scale follows,
         // so near a crop's edge LaMa may take the window down further
         // and fill softer, the regrain making up the grain.
@@ -1295,7 +1596,7 @@ impl Ai {
                     );
                 }
                 // The card is asked right before the load and the run.
-                let on = self.lama_room(greycard_ai::fill::tile_pixels(ww, wh, lama_depth));
+                let on = self.lama_room(greycard_ai::fill::tile_pixels(&hole, ww, wh, lama_depth));
                 if self.fill.is_none() {
                     match Fill::load(&store, &on) {
                         Ok(f) => self.fill = Some(f),
@@ -1307,23 +1608,43 @@ impl Ai {
                     }
                 }
                 let fill = self.fill.as_mut().expect("LaMa, loaded above");
-                let made = match fill.fill_window(&input, &hole, lama_depth) {
+                let made = match fill.fill_window_until(&input, &hole, lama_depth, &gone) {
                     Ok(f) => f,
+                    Err(greycard_ai::runtime::Error::Stopped) => return given_up(),
                     Err(e) => {
                         tracing::debug!("fill: {e}");
-                        return Err(self.remember_failure(patch, window, size, e.to_string()));
+                        return Err(self.remember_failure(
+                            patch,
+                            window,
+                            size,
+                            NoFill::Failed(e.to_string()),
+                        ));
                     }
                 };
                 let fill = self.fill.as_ref().expect("LaMa, loaded above");
                 // A deep hole in one smooth surface is that surface,
                 // whatever LaMa drew there, as the remove's is.
-                let (image, surface) = greycard_ai::remove::surfaced(&input, &hole, &made.image);
+                // Each answer takes the place of the one before, so only
+                // two are ever held.
+                let mut made = made;
+                let surface;
+                (made.image, surface) = greycard_ai::remove::surfaced(&input, &hole, &made.image);
+                if gone() {
+                    return given_up();
+                }
                 // LaMa's answer sits a little off the picture's level
                 // too, across a wide hole; matched across the edge as
                 // the remove's is.
-                let (image, under) = greycard_ai::remove::matched(&input, &hole, &image);
-                let (image, evened) = greycard_ai::remove::evened(&input, &hole, &image);
-                let made = greycard_ai::fill::Filled { image, ..made };
+                let under;
+                (made.image, under) = greycard_ai::remove::matched(&input, &hole, &made.image);
+                if gone() {
+                    return given_up();
+                }
+                let evened;
+                (made.image, evened) = greycard_ai::remove::evened(&input, &hole, &made.image);
+                if gone() {
+                    return given_up();
+                }
                 tracing::info!(
                     "fill {}: LaMa, a window of {ww}x{wh} at {:.2} ({}x{}), {} tile(s) of up to {} on {}, {:.2}s",
                     patch.name(),
@@ -1371,21 +1692,37 @@ impl Ai {
                 // the sizes the machine's memory allows.
                 let remove = self.remove.as_mut().expect("the remove, loaded above");
                 remove.hold_unet(self.fills_queued);
+                remove.stop_when(wanted.clone().map(|w| -> greycard_ai::remove::StopWhen {
+                    let patch = patch.clone();
+                    Box::new(move || !w(&patch))
+                }));
                 if let Err(e) = remove.set_steps(steps_for(patch)) {
                     if past_four(window) {
                         tracing::info!("fill {}: the remove failed ({e}); LaMa's", patch.name());
                         return self.lama_instead(patch, region, image, window, told);
                     }
-                    return Err(self.remember_failure(patch, window, size, e.to_string()));
+                    return Err(self.remember_failure(
+                        patch,
+                        window,
+                        size,
+                        NoFill::Failed(e.to_string()),
+                    ));
                 }
                 let said = self.shorts_said();
                 let made = self.run_removal(patch, window, (side, last), (&input, &hole), told);
+                if let Some(remove) = self.remove.as_mut() {
+                    remove.stop_when(None);
+                }
                 // Whether its context outlived it, for the next removal.
                 self.note_context();
                 let made = match made {
                     Ok((f, at)) => {
                         lesser |= at < side;
                         f
+                    }
+                    Err(greycard_ai::runtime::Error::Stopped) => {
+                        self.say_shorts(said);
+                        return given_up();
                     }
                     Err(e) => {
                         tracing::debug!("remove: {e}");
@@ -1409,7 +1746,12 @@ impl Ai {
                         if short {
                             return Err(NoFill::Failed(e.to_string()));
                         }
-                        return Err(self.remember_failure(patch, window, size, e.to_string()));
+                        return Err(self.remember_failure(
+                            patch,
+                            window,
+                            size,
+                            NoFill::Failed(e.to_string()),
+                        ));
                     }
                 };
                 let remove = self.remove.as_ref().expect("the remove, loaded above");
@@ -1476,23 +1818,28 @@ impl Ai {
         // The region's window, decoded to the picture's values; where
         // the region reaches past the window (its ring, at the frame's
         // edge) the picture as it is, under no coverage.
-        let mut out = Vec::with_capacity(region.width * region.height * 3);
-        for y in 0..region.height {
-            for x in 0..region.width {
-                let (px, py) = (region.x + x, region.y + y);
-                if (wx..wx + ww).contains(&px) && (wy..wy + wh).contains(&py) {
-                    let s = filled.at(px - wx, py - wy).map(|v| decode(v) / gain);
-                    out.extend(mul(&from_srgb, s));
-                } else {
-                    let i = (py * image.width + px) * 3;
-                    out.extend_from_slice(&image.data[i..i + 3]);
+        let decoded = |made: &Rgbf| {
+            let mut out = Vec::with_capacity(region.width * region.height * 3);
+            for y in 0..region.height {
+                for x in 0..region.width {
+                    let (px, py) = (region.x + x, region.y + y);
+                    if (wx..wx + ww).contains(&px) && (wy..wy + wh).contains(&py) {
+                        let s = made.at(px - wx, py - wy).map(|v| shown.back(v));
+                        out.extend(mul(&from_srgb, s));
+                    } else {
+                        let i = (py * image.width + px) * 3;
+                        out.extend_from_slice(&image.data[i..i + 3]);
+                    }
                 }
             }
-        }
+            out
+        };
+        let mut out = decoded(&filled);
         // Taken down for LaMa, the hole comes back smooth where the
         // frame round it has grain; at its own pixels it keeps its
         // own. The remove's answer is smooth at any size, its VAE
         // giving back no grain: the frame's is put back always.
+        let mut grain = noise::PictureNoise::default();
         if regrains(engine, scale)
             && let Some(r) = regrain(
                 &mut out,
@@ -1503,6 +1850,7 @@ impl Ai {
                 patch.id ^ (u64::from(patch.seed) << 40),
             )
         {
+            grain = r.noise;
             tracing::info!(
                 "fill {}: the frame's noise put back, luma and chroma sigma at {:.2}: {:.5} and {:.5} round the hole, {:.5} and {:.5} in the fill before, {:.5} and {:.5} after; spread at one over two {:.2} and {:.2} round the hole, {:.2} and {:.2} in the fill before, drawn smoothed by {:.2} and {:.2} px",
                 patch.name(),
@@ -1520,6 +1868,35 @@ impl Ai {
                 r.widths[0],
                 r.widths[1]
             );
+        }
+        // And where the picture round it is texture, the detail finer
+        // than LaMa saw is borrowed from there, in the grain's place;
+        // where it is smooth, the grain stays as it is.
+        if engine == Engine::Lama && scale < 1.0 {
+            let started = Instant::now();
+            let seed = patch.id ^ (u64::from(patch.seed) << 40);
+            let noise = |c| noise_as_shown(&grain, shown, (&to_srgb, &from_srgb), c);
+            let made =
+                greycard_ai::borrow::borrowed(&filled, &hole, 1.0 / scale, seed, &noise, &gone);
+            let Ok((fine, share)) = made else {
+                return given_up();
+            };
+            let covered = hole.iter().filter(|h| **h > 0.0).count().max(1);
+            tracing::info!(
+                "fill {}: fine detail borrowed from round it for {:.0}% of the hole, {:.2}s",
+                patch.name(),
+                100.0 * share.iter().sum::<f32>() / covered as f32,
+                started.elapsed().as_secs_f64()
+            );
+            for (i, (o, f)) in out.iter_mut().zip(decoded(&fine)).enumerate() {
+                let (px, py) = (
+                    region.x + i / 3 % region.width,
+                    region.y + i / 3 / region.width,
+                );
+                if (wx..wx + ww).contains(&px) && (wy..wy + wh).contains(&py) {
+                    *o += (f - *o) * share[(py - wy) * ww + px - wx];
+                }
+            }
         }
         let out = self.keep_fill(patch, region, image, window, (engine, lesser), out);
         Ok((out, engine))
@@ -1540,19 +1917,6 @@ fn invert(m: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
         m[r1][k1] * m[r2][k2] - m[r1][k2] * m[r2][k1]
     };
     std::array::from_fn(|r| std::array::from_fn(|k| c(k, r) / det))
-}
-
-fn encode(v: f32) -> f32 {
-    greycard_render::finish::encode(v.clamp(0.0, 1.0))
-}
-
-fn decode(v: f32) -> f32 {
-    let v = v.clamp(0.0, 1.0);
-    if v <= 0.04045 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 #[cfg(test)]

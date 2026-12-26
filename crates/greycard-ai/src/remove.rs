@@ -221,6 +221,10 @@ pub struct Load {
 /// the removal there, [`Error::Short`], with the graph not loaded.
 pub type Ask<'a> = dyn FnMut(Load) -> std::result::Result<(), String> + 'a;
 
+/// Asked between the UNet calls of a removal: a yes ends it in
+/// [`Error::Stopped`] ([`Remove::stop_when`]).
+pub type StopWhen = Box<dyn Fn() -> bool + Send>;
+
 /// How the three sessions share the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Memory {
@@ -1784,6 +1788,19 @@ fn unet_slot() -> &'static held::Slot<Loaded> {
     &UNET
 }
 
+/// `run` while a UNet is being opened ([`prepare`]), in a slot of this
+/// thread's own; none is opened: for a test of what is let go beside it.
+#[cfg(any(test, feature = "testing"))]
+pub fn while_unet_opens_by_test(run: impl FnOnce()) {
+    let slot: &'static held::Slot<Loaded> = Box::leak(Box::new(held::Slot::new()));
+    let before = UNET_BY_TEST.replace(Some(slot));
+    let _ = slot.prepare(std::path::Path::new("unet"), || {
+        run();
+        Err::<Loaded, ()>(())
+    });
+    UNET_BY_TEST.set(before);
+}
+
 /// The side the UNet is opened at ahead of a removal ([`prepare`]),
 /// before its window is known: the larger, which every window past it
 /// is also taken down to.
@@ -1977,6 +1994,8 @@ pub struct Remove {
     /// The sampler, side, and way the last removal ran by, none before
     /// the first ([`Remove::left_for_other`]).
     ran: Option<(Steps, usize, Way)>,
+    /// What ends a removal part way ([`Remove::stop_when`]).
+    stop: Option<StopWhen>,
     /// What loads the graphs in a test ([`Remove::loading_by_test`]).
     #[cfg(any(test, feature = "testing"))]
     load_by_test: Option<LoadByTest>,
@@ -2063,6 +2082,7 @@ impl Remove {
             ran: None,
             #[cfg(any(test, feature = "testing"))]
             load_by_test: None,
+            stop: None,
         })
     }
 
@@ -2210,6 +2230,7 @@ impl Remove {
             size: MAX,
             ran: None,
             load_by_test: None,
+            stop: None,
         }
     }
 
@@ -2227,6 +2248,13 @@ impl Remove {
     #[cfg(any(test, feature = "testing"))]
     pub fn loads_by_test(&self) -> bool {
         self.load_by_test.is_some()
+    }
+
+    /// The removals from here end part way in [`Error::Stopped`] once
+    /// `stop`, asked before each UNet call and after the last, says so; none
+    /// for removals that run through.
+    pub fn stop_when(&mut self, stop: Option<StopWhen>) {
+        self.stop = stop;
     }
 
     /// The way the next removal runs.
@@ -2798,12 +2826,18 @@ impl Remove {
         };
         let latents: Vec<f32> = image_lat.iter().map(|z| z * SCALE).collect();
         let steps = self.steps;
+        // Out of `self`, which the UNet's run borrows.
+        let stop = self.stop.take();
+        let asked = || stop.as_ref().is_some_and(|s| s());
         let mut calls = 0;
         let of = steps.calls();
         told(0, of);
         let t = Instant::now();
-        let (x, load) = self.with(Part::Unet, size, ask, |s| {
+        let sampled = self.with(Part::Unet, size, ask, |s| {
             sample(steps, &latents, noise, |input, timestep| {
+                if asked() {
+                    return Err(Error::Stopped);
+                }
                 calls += 1;
                 let mut sample: Vec<f16> = Vec::with_capacity(9 * l * l);
                 sample.extend(input.iter().map(|&v| f16::from_f32(v)));
@@ -2813,7 +2847,13 @@ impl Remove {
                 told(calls, of);
                 Ok(eps)
             })
-        })?;
+        });
+        let stopped = asked();
+        self.stop = stop;
+        let (x, load) = sampled?;
+        if stopped {
+            return Err(Error::Stopped);
+        }
         times.loads += load;
         times.steps = t.elapsed().as_secs_f64() - load;
         times.unet_calls = calls;
@@ -4258,6 +4298,37 @@ mod tests {
         }
         assert_eq!(Steps::Euler25.calls(), 24);
         assert_eq!(Steps::Lcm4.calls(), 3);
+    }
+
+    /// A removal nobody asks for any more ends between its UNet calls,
+    /// in [`Error::Stopped`], its decoder never loaded; one after it,
+    /// told of no stop, runs through.
+    #[test]
+    fn a_removal_told_to_stop_ends_at_the_next_unet_call() {
+        use std::sync::{Arc, Mutex};
+        let image = Rgbf::new(600, 520, vec![0.461; 600 * 520 * 3]);
+        let mut hole = vec![0.0; 600 * 520];
+        hole[260 * 600 + 300] = 1.0;
+        let loads = Arc::new(Mutex::new(Vec::new()));
+        let seen = loads.clone();
+        let mut remove =
+            Remove::for_test(None, true).loading_by_test(Arc::new(move |load: Load| {
+                seen.lock().unwrap().push(load.part);
+                Box::new(())
+            }));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let made = calls.clone();
+        remove.stop_when(Some(Box::new(move || {
+            made.load(std::sync::atomic::Ordering::SeqCst) >= 3
+        })));
+        let out = remove.remove_window_told(&image, &hole, 1, &mut |n, _| {
+            calls.store(n, std::sync::atomic::Ordering::SeqCst)
+        });
+        assert!(matches!(out, Err(Error::Stopped)), "{:?}", out.map(|_| ()));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(*loads.lock().unwrap(), [Part::Encoder, Part::Unet]);
+        remove.stop_when(None);
+        remove.remove_window(&image, &hole, 1).expect("made");
     }
 
     /// Every graph is asked for right before it is loaded, by its part

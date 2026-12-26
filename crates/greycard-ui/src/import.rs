@@ -44,6 +44,9 @@ pub struct Options {
     pub name: String,
     /// Laid over each frame as one history step, "Preset: X".
     pub preset: Option<Preset>,
+    /// What a raw with no edit starts from by the settings: the root
+    /// the preset's step goes on.
+    pub fresh: greycard_edit_io::on_disk::Fresh,
     /// A second copy of every file, under the same folders and names.
     pub backup: Option<PathBuf>,
     /// The library index to ask whether a file is imported already.
@@ -636,6 +639,7 @@ pub fn probe_file(file: &Path, seq: usize) -> (Fields, Option<greycard_core::dec
         total: 0,
         date_seq: 1,
         folder: String::new(),
+        title: String::new(),
     };
     (fields, body)
 }
@@ -2129,6 +2133,7 @@ fn sample() -> Fields {
         total: 0,
         date_seq: 1,
         folder: "100CANON".into(),
+        title: String::new(),
     }
 }
 
@@ -2774,9 +2779,15 @@ fn import_one(
         }
         // A `.gcd` that will not read is never written over, nor a newer
         // build's (§724): the preset is not laid on it.
-        match greycard_edit::Sidecar::load_as_file(&frame) {
+        // Read as an open would read it, so the step's root is the start
+        // the frame would have opened at: the settings', with its lift.
+        use greycard_edit_io::on_disk::{Lift, fresh_sidecar, lift_unrecorded};
+        // The start whole, the plain one under a default preset's in it.
+        let fresh = fresh_sidecar(&frame, &opts.fresh);
+        match greycard_edit::Sidecar::load(&frame, &fresh.start) {
             Ok(sidecar) => {
-                let mut sidecar = sidecar.unwrap_or_default();
+                let mut sidecar = sidecar.unwrap_or(fresh);
+                lift_unrecorded(&frame, &mut sidecar, Lift::Read);
                 greycard_edit_io::on_disk::camera_stars_on_first(&frame, &mut sidecar);
                 crate::preset_fit::preset_at_start(
                     &mut sidecar,

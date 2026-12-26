@@ -342,6 +342,7 @@ pub mod edited {
                 edit: edit.clone(),
                 turn,
                 iso: None,
+                start: None,
             });
         }
 

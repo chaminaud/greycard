@@ -1,4 +1,4 @@
-//! Pictures that are not raws: a JPEG, PNG or TIFF taken into the
+//! Pictures that are not raws: a JPEG, PNG, TIFF, or JPEG XL taken into the
 //! working space as if it had just been developed.
 //!
 //! Such a file is somebody's rendering already: white balanced, color
@@ -48,6 +48,7 @@ mod heif_colr;
 mod imageio;
 #[cfg(any(target_os = "macos", test))]
 mod imageio_map;
+pub(crate) mod jxl;
 #[cfg(not(target_os = "macos"))]
 mod libheif;
 #[cfg(not(target_os = "macos"))]
@@ -109,10 +110,22 @@ pub fn white_temp_tint(white: Chromaticity) -> rawcolor::TempTint {
 /// not got, and a Fujifilm one may be plain sRGB. So the file's own
 /// transfer decides, read from its head ([`heif_colr`]): a HEIF whose
 /// primary image declares PQ or HLG is left out where a folder is
-/// listed ([`is_hdr_heif_file`]) and refused where one is decoded
+/// listed ([`is_hdr_file`]) and refused where one is decoded
 /// ([`heif_gate`]), and any other, or one that declares nothing the
 /// head shows, opens.
-pub const EXTENSIONS: [&str; 8] = ["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "hif"];
+pub const EXTENSIONS: [&str; 9] = [
+    "jpg", "jpeg", "png", "tif", "tiff", "jxl", "heic", "heif", "hif",
+];
+
+/// The extension of [`EXTENSIONS`] that is a JPEG XL's.
+pub const JXL_EXTENSION: &str = "jxl";
+
+/// Whether a path's extension is a JPEG XL's ([`JXL_EXTENSION`]).
+pub fn is_jxl_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(JXL_EXTENSION))
+}
 
 /// The extensions of [`EXTENSIONS`] that are a HEIF's, the last there.
 pub const HEIF_EXTENSIONS: [&str; 3] = ["heic", "heif", "hif"];
@@ -145,7 +158,7 @@ pub fn heif_readable() -> bool {
 /// By the name alone: it never touches the disk, since it is asked of
 /// every cell, by the window's thread and by SQL over bare names. A
 /// HEIF in PQ or HLG is one by its name; the folder's listings leave
-/// it out ([`is_hdr_heif_file`]) and its decode refuses it
+/// it out ([`is_hdr_file`]) and its decode refuses it
 /// ([`heif_gate`]).
 pub fn is_picture_path(path: &Path) -> bool {
     path.extension()
@@ -205,14 +218,23 @@ pub fn heif_heads_read_under(dir: &Path) -> usize {
         .count()
 }
 
-/// Whether the file at `path` is a HEIF read here whose head declares
-/// PQ or HLG: a picture by its name ([`is_picture_path`]) that no
-/// decode here takes ([`heif_gate`]). It opens the file and reads its
+/// Whether the kind of file `path` names may hold PQ or HLG, which its
+/// head has to say ([`is_hdr_file`]): a HEIF or a JPEG XL.
+pub fn may_be_hdr(path: &Path) -> bool {
+    is_heif_path(path) || is_jxl_path(path)
+}
+
+/// Whether the file at `path` is a HEIF read here, or a JPEG XL, whose
+/// head declares PQ or HLG: a picture by its name
+/// ([`is_picture_path`]) that no decode here takes ([`heif_gate`]). It opens the file and reads its
 /// head, so it is asked by a pass that lists a folder off the window's
 /// thread, of each file once, never of a name in hand. Any other file,
 /// and one that cannot be read, is not.
-pub fn is_hdr_heif_file(path: &Path) -> bool {
+pub fn is_hdr_file(path: &Path) -> bool {
     use std::io::Read;
+    if is_jxl_path(path) {
+        return jxl::is_hdr(path);
+    }
     if !is_heif_path(path) || !heif_read_at(path) {
         return false;
     }
@@ -313,6 +335,9 @@ pub fn stance_path(path: &Path) -> Result<Stance> {
 /// [`stance_path`] of a picture held whole.
 fn stance_of(bytes: &[u8]) -> Result<Stance> {
     use image::ImageDecoder;
+    if jxl::is_jxl(bytes) {
+        return jxl_stance(std::io::Cursor::new(bytes));
+    }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|e| Error::Decode(e.to_string()))?;
@@ -344,6 +369,22 @@ fn stance_of(bytes: &[u8]) -> Result<Stance> {
     ))
 }
 
+/// [`stance_path`] of a JPEG XL, from its header: the size as shown, and
+/// no orientation left to turn by, since the decoder turns by the
+/// codestream's and the EXIF's says nothing.
+fn jxl_stance(file: impl std::io::Read + std::io::Seek) -> Result<Stance> {
+    let (w, h) = jxl::Decoder::new(file)?.dimensions();
+    Ok((Orientation::Normal, (w > 0 && h > 0).then_some((w, h))))
+}
+
+/// The size a JPEG XL held in memory is shown at, from its header; none
+/// when it is not one we open. What the fuzz target weighs a file by.
+pub fn jxl_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    jxl::is_jxl(bytes)
+        .then(|| jxl_stance(std::io::Cursor::new(bytes)).ok()?.1)
+        .flatten()
+}
+
 /// A JPEG's or a PNG's [`stance_path`] from the segments or chunks
 /// before its picture data, read [`PROBE_HEAD`] bytes first and on only
 /// while the head goes past them ([`read_on`]): the size its frame header (a JPEG's start of
@@ -373,6 +414,9 @@ fn head_stance(path: &Path) -> Result<Option<Stance>> {
         heif_gate(&bytes)?;
         drop(file);
         return Ok(Some(libheif::header_path(path)?.stance()));
+    }
+    if jxl::is_jxl(&bytes) {
+        return Ok(Some(jxl_stance(file)?));
     }
     let container = match Container::sniff(&bytes) {
         Some(c @ (Container::Jpeg | Container::Png)) => c,
@@ -523,6 +567,11 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
             Some(bytes)
         }
         Some(container) => container.read_exif(&mut file, bytes)?,
+        // Its boxes, wherever in the file they are.
+        None if jxl::is_jxl(&bytes) => {
+            let len = file.metadata()?.len();
+            jxl::exif(&mut crate::decode::rating::Plain::new(file, len))
+        }
         None => {
             #[cfg(target_os = "macos")]
             if is_heif(&bytes) {
@@ -539,7 +588,7 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
                 return Ok(Probe::from_metadata(&tags.metadata));
             }
             return Err(Error::Decode(format!(
-                "{} is not a JPEG, PNG or TIFF",
+                "{} is not a JPEG, PNG, TIFF, or JPEG XL",
                 path.display()
             )));
         }
@@ -723,8 +772,8 @@ fn png_exif(buf: &[u8]) -> Scan {
     }
 }
 
-/// The most pixels a picture may have, whether a JPEG, a PNG, or a
-/// TIFF: 500 MP. Above the largest file a camera writes (a multi-shot
+/// The most pixels a picture may have, whether a JPEG, a PNG, a TIFF,
+/// or a JPEG XL: 500 MP. Above the largest file a camera writes (a multi-shot
 /// medium format frame, 400 MP) and most stitched panoramas; a picture
 /// past it is refused before a pixel of it is allocated, a JPEG or PNG
 /// as well as a TIFF. The cap counts pixels, not bytes: at the cap an
@@ -836,22 +885,114 @@ fn decode_limits(total_bytes: u64) -> image::Limits {
     limits
 }
 
-/// The decoder for a JPEG, PNG, or TIFF `reader`, its limits set for
+/// The decoder for a JPEG, PNG, TIFF, or JPEG XL `reader`, its limits set for
 /// the picture it holds: a TIFF refused when the file cannot hold what
 /// its header claims ([`tiff_holds`]), then as [`sized_decoder`]. Every
 /// reader of a picture's pixels comes here, so a picture that opens in
 /// one place opens in all.
-pub fn picture_decoder<'a, R>(mut reader: image::ImageReader<R>) -> Result<impl ImageDecoder + 'a>
+pub fn picture_decoder<'a, R>(mut reader: image::ImageReader<R>) -> Result<PictureDecoder<'a>>
 where
     R: std::io::BufRead + std::io::Seek + 'a,
 {
-    if reader.format() == Some(image::ImageFormat::Tiff) {
+    // The image crate knows no JPEG XL: told by the head, whatever the
+    // name says.
+    let format = reader.format();
+    let mut inner = reader.into_inner();
+    let mut head = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(&mut inner, jxl::SIGNATURE as u64),
+        &mut head,
+    )?;
+    inner.seek(std::io::SeekFrom::Start(0))?;
+    if jxl::is_jxl(&head) {
+        let mut decoder = jxl::Decoder::new(inner)?;
+        decoder
+            .set_limits(decode_limits(decoder.total_bytes()))
+            .map_err(decode_error)?;
+        let working = decoder.working();
+        return Ok(PictureDecoder {
+            inner: Box::new(decoder),
+            working,
+        });
+    }
+    reader = image::ImageReader::new(inner);
+    if let Some(format) = format {
+        reader.set_format(format);
+    }
+    if format == Some(image::ImageFormat::Tiff) {
         let mut inner = reader.into_inner();
         tiff_holds(&mut inner)?;
         inner.seek(std::io::SeekFrom::Start(0))?;
         reader = image::ImageReader::with_format(inner, image::ImageFormat::Tiff);
     }
-    sized_decoder(reader)
+    Ok(PictureDecoder {
+        inner: Box::new(sized_decoder(reader)?),
+        working: 0,
+    })
+}
+
+/// A picture file's decoder ([`picture_decoder`]), its header read.
+pub struct PictureDecoder<'a> {
+    inner: Box<dyn ImageDecoder + 'a>,
+    working: u64,
+}
+
+impl PictureDecoder<'_> {
+    /// The bytes the decode may hold beside the picture, where that is by
+    /// the pixel: a JPEG XL's; 0 for the rest, whose buffers are small.
+    pub fn working(&self) -> u64 {
+        self.working
+    }
+}
+
+impl ImageDecoder for PictureDecoder<'_> {
+    fn dimensions(&self) -> (u32, u32) {
+        self.inner.dimensions()
+    }
+
+    fn color_type(&self) -> image::ColorType {
+        self.inner.color_type()
+    }
+
+    fn original_color_type(&self) -> image::ExtendedColorType {
+        self.inner.original_color_type()
+    }
+
+    fn icc_profile(&mut self) -> image::ImageResult<Option<Vec<u8>>> {
+        self.inner.icc_profile()
+    }
+
+    fn exif_metadata(&mut self) -> image::ImageResult<Option<Vec<u8>>> {
+        self.inner.exif_metadata()
+    }
+
+    fn xmp_metadata(&mut self) -> image::ImageResult<Option<Vec<u8>>> {
+        self.inner.xmp_metadata()
+    }
+
+    fn iptc_metadata(&mut self) -> image::ImageResult<Option<Vec<u8>>> {
+        self.inner.iptc_metadata()
+    }
+
+    fn orientation(&mut self) -> image::ImageResult<image::metadata::Orientation> {
+        self.inner.orientation()
+    }
+
+    fn total_bytes(&self) -> u64 {
+        self.inner.total_bytes()
+    }
+
+    fn read_image(self, buf: &mut [u8]) -> image::ImageResult<()> {
+        self.inner.read_image_boxed(buf)
+    }
+
+    fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> image::ImageResult<()> {
+        self.inner.read_image_boxed(buf)
+    }
+
+    fn set_limits(&mut self, limits: image::Limits) -> image::ImageResult<()> {
+        self.inner.set_limits(limits)
+    }
 }
 
 /// The decoder for `reader`, its head read under [`HEAD_ALLOC`],
@@ -871,15 +1012,15 @@ where
     Ok(decoder)
 }
 
-/// Read a JPEG, PNG, or TIFF (or, where one is read, a HEIF) into the
-/// working space.
+/// Read a JPEG, PNG, TIFF, or JPEG XL (or, where one is read, a HEIF)
+/// into the working space.
 pub fn decode_picture_path(path: &Path) -> Result<Picture> {
     let bytes = std::fs::read(path)?;
     decode_picture(&bytes)
 }
 
-/// Read a JPEG, PNG or TIFF (or, where one is read, a HEIF) held in
-/// memory into the working space.
+/// Read a JPEG, PNG, TIFF, or JPEG XL (or, where one is read, a HEIF)
+/// held in memory into the working space.
 pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
     #[cfg(target_os = "macos")]
     if is_heif(bytes) {
@@ -928,7 +1069,11 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
         _ => decoder.exif_metadata().ok().flatten(),
     };
     let decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
-    let tags = exif_bytes.as_deref().and_then(read_tags);
+    let mut tags = exif_bytes.as_deref().and_then(read_tags);
+    if let Some(tags) = tags.as_mut().filter(|_| jxl::is_jxl(bytes)) {
+        // Its decoder has turned it upright, as [`stance_path`] says.
+        tags.orientation = Orientation::Normal;
+    }
     picture_of(decoded, icc.as_deref(), tags)
 }
 
@@ -1059,8 +1204,11 @@ fn transform_of(icc: Option<&[u8]>) -> Result<(Transform, String)> {
         Some(Some(profile)) => {
             let name = profile
                 .description
-                .clone()
-                .unwrap_or_else(|| "embedded profile".into());
+                .as_deref()
+                .map_or("embedded profile", |said| {
+                    jxl::space_said(said).unwrap_or(said)
+                })
+                .into();
             (Transform::from_profile(&profile)?, name)
         }
         Some(None) => (
@@ -2548,7 +2696,8 @@ mod tests {
         assert_eq!(is_picture_path(Path::new("IMG_0001.HEIC")), heif);
         assert_eq!(is_picture_path(Path::new("x.heif")), heif);
         assert_eq!(is_picture_path(Path::new("x.HIF")), heif);
-        assert_eq!(EXTENSIONS[5..], HEIF_EXTENSIONS);
+        assert_eq!(EXTENSIONS[6..], HEIF_EXTENSIONS);
+        assert!(is_picture_path(Path::new("x.JXL")));
         assert!(is_heif_path(Path::new("a.HeIc")));
         assert!(!is_heif_path(Path::new("a.jpg")));
         assert!(is_heif_path(Path::new("a.HIF")));
@@ -2592,7 +2741,7 @@ mod tests {
                 std::fs::write(&path, &bytes).unwrap();
                 // A picture by its name; its listing reads the head.
                 assert_eq!(is_picture_path(&path), heif_readable(), "{name}");
-                assert_eq!(is_hdr_heif_file(&path), heif_readable(), "{name}");
+                assert_eq!(is_hdr_file(&path), heif_readable(), "{name}");
                 if heif_readable() {
                     let said = |e: Error| e.to_string();
                     let wants = "PQ or HLG";
@@ -2617,7 +2766,7 @@ mod tests {
         assert!(heif_gate(&cut).is_ok());
         // A path with no file is a picture by its name, and not HDR.
         assert_eq!(is_picture_path(Path::new("none/x.hif")), heif_readable());
-        assert!(!is_hdr_heif_file(Path::new("none/x.hif")));
+        assert!(!is_hdr_file(Path::new("none/x.hif")));
     }
 
     /// A file with a HEIF's head and nothing a decoder can read is

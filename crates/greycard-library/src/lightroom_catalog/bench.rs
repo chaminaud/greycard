@@ -190,7 +190,7 @@ fn both_ways(what: &str, n: usize, raws: Option<&Path>) -> BothWays {
     let reports = dirs.clone().map(|dir| {
         let raws = raws.map_or_else(|| dngs(&dir), Path::to_path_buf);
         let (catalog, here) = (dir.join("Archive.lrcat"), dir.join("photos"));
-        archive(&catalog, &here, &raws, n);
+        archive(&catalog, &here, &raws, n, Fill::Small);
         // A frame with a sidecar of its own beside it, and a folder whose
         // sidecars live under its `.greycard`, one of them there.
         let shoot = std::fs::read_dir(here.join("2015"))
@@ -268,6 +268,451 @@ fn an_import_writes_what_it_wrote_before_from_fewer_reads() {
     for dir in &both.dirs {
         greycard_core::testing::remove_dir_retry(dir);
     }
+}
+
+/// A catalog's stack that names one frame thousands of times over, and
+/// a hundred stacks after it that share that frame: counted as a scan
+/// counts them, and at once. The write has no stop, so what a catalog
+/// can make it do is bounded by the catalog's size, not its square.
+#[test]
+fn a_frame_named_over_and_over_in_a_stack_does_not_hold_the_write() {
+    let dir = scratch("lrcat-one-frame-stack").keep();
+    let (catalog, here) = (dir.join("Archive.lrcat"), dir.join("photos"));
+    archive(&catalog, &here, &dngs(&dir), 120, Fill::Small);
+    let mut c = read(&catalog).unwrap();
+    c.images.retain(|i| i.master.is_none());
+    let at: HashMap<i64, PathBuf> = c
+        .images
+        .iter()
+        .filter_map(|i| Some((i.id, under(&here, &i.relative)?)))
+        .filter(|(_, p)| p.is_file())
+        .collect();
+    // Three frames of one folder, and none of them the same file.
+    let beside = |a: &i64, b: &i64| a != b && at[a].parent() == at[b].parent() && at[a] != at[b];
+    let ids: Vec<i64> = c
+        .images
+        .iter()
+        .map(|i| i.id)
+        .filter(|i| at.contains_key(i))
+        .collect();
+    let (one, two, three) = ids
+        .windows(3)
+        .find(|w| beside(&w[0], &w[1]) && beside(&w[1], &w[2]) && beside(&w[0], &w[2]))
+        .map(|w| (w[0], w[1], w[2]))
+        .unwrap();
+    const OVER: usize = 4_000;
+    let stack = |images: Vec<i64>| CatalogStack {
+        images,
+        collapsed: false,
+    };
+    let mut over = vec![one; OVER];
+    over.push(three);
+    c.stacks = vec![stack(over)];
+    // Fifty that share its frame and hold another, and fifty all of
+    // whose frames it holds.
+    c.stacks.extend((0..50).map(|_| stack(vec![one, two])));
+    c.stacks.extend((0..50).map(|_| stack(vec![one, three])));
+    let into = dir.join("library").join(collections::DIR);
+    for (made, there) in [(1, 50), (0, 51)] {
+        let mut written = Written::default();
+        let started = Instant::now();
+        write_stacks(
+            &c,
+            &at,
+            &HashMap::new(),
+            (&mut HashMap::new(), &mut crate::KeyPaths::default()),
+            (&into, 4),
+            &mut written,
+        )
+        .unwrap();
+        let took = started.elapsed();
+        assert_eq!((written.stacks, written.stacks_there), (made, there));
+        let shared = "a frame of it in another stack already";
+        assert_eq!(written.stacks_not_written.get(shared), Some(&50));
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    }
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// Files written side by side: every one of them, no more at once than
+/// asked for; and one that fails ends it with its own error, those not
+/// begun by then left alone.
+#[test]
+fn a_file_that_fails_ends_those_written_beside_it() {
+    use std::sync::atomic::AtomicUsize;
+    let files: Vec<usize> = (0..200).collect();
+    let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let done = Mutex::new(Vec::new());
+    let write = |n: &usize| {
+        most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        now.fetch_sub(1, Ordering::SeqCst);
+        done.lock().unwrap().push(*n);
+        Ok(())
+    };
+    side_by_side(&files, 4, write).unwrap();
+    let mut all = std::mem::take(&mut *done.lock().unwrap());
+    all.sort();
+    assert_eq!(all, files);
+    let most = most.load(Ordering::SeqCst);
+    assert!((2..=4).contains(&most), "{most} at once");
+
+    for at_once in [1, 4] {
+        let begun = AtomicUsize::new(0);
+        let said = side_by_side(&files, at_once, |n| {
+            begun.fetch_add(1, Ordering::SeqCst);
+            if *n == 10 {
+                return Err(std::io::Error::other("no room for the tenth"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            Ok(())
+        });
+        assert_eq!(said.unwrap_err().to_string(), "no room for the tenth");
+        let begun = begun.into_inner();
+        assert!(
+            (11..100).contains(&begun),
+            "{begun} begun, {at_once} at once"
+        );
+    }
+}
+
+/// The settings counted on a few threads are the counts of one image
+/// after another, and the report says them: over several parts' worth of
+/// images, some of their files gone, some of their settings unreadable,
+/// some with a crop or a Transform, and some with what is not carried.
+#[test]
+fn settings_counted_side_by_side_are_the_counts_one_by_one() {
+    let dir = scratch("lrcat-counts").keep();
+    let (catalog, here) = (dir.join("Archive.lrcat"), dir.join("photos"));
+    archive(
+        &catalog,
+        &here,
+        &dngs(&dir),
+        COUNTED_AT_ONCE * 3 + 7,
+        Fill::Real,
+    );
+    // Texts of our own over the first images': one that does not read,
+    // and one with a Transform that is carried.
+    let db = Connection::open(&catalog).unwrap();
+    for (from, text) in [
+        (0, "s = { Exposure2012 = "),
+        (90, "s = { Exposure2012 = 0.5, PerspectiveRotate = 5 }"),
+    ] {
+        let set = db
+            .execute(
+                "UPDATE Adobe_imageDevelopSettings SET text = ?1 WHERE image IN \
+                 (SELECT id_local FROM Adobe_images ORDER BY id_local LIMIT 90 OFFSET ?2)",
+                rusqlite::params![text, from],
+            )
+            .unwrap();
+        assert!(set > 0);
+    }
+    drop(db);
+    let options = Options {
+        roots: vec![("D:/Archive".into(), here.clone())],
+        library: dir.join("library").join("library.sqlite"),
+        ..Options::default()
+    };
+    let never = AtomicBool::new(false);
+    let (report, look) = import_from(&catalog, &options, None, &mut |_| {}, &never).unwrap();
+    let images = read(&catalog).unwrap().images;
+    assert!(images.len() > COUNTED_AT_ONCE * 3);
+    let mut one_by_one = Develops::default();
+    for image in &images {
+        one_by_one.count(image, look.at.contains_key(&image.id));
+    }
+    assert_eq!(Develops::of(&images, &look.at), one_by_one);
+    let said = Develops {
+        transforms: report.transforms,
+        transforms_found: report.transforms_found,
+        crops: report.crops,
+        crops_found: report.crops_found,
+        unreadable: report.unreadable_develop,
+        not_carried: report.not_carried.clone(),
+    };
+    assert_eq!(said, one_by_one, "{report}");
+    // Each of the counts has something to say.
+    let c = &one_by_one;
+    assert!(c.unreadable > 0 && !c.not_carried.is_empty(), "{c:?}");
+    assert!(c.crops > c.crops_found && c.crops_found > 0, "{c:?}");
+    assert!(c.transforms > 0 && c.transforms_found > 0, "{c:?}");
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// The rows an index of `here` gives, each a line of its columns, with
+/// what differs between two writes of one import taken out: the ids,
+/// the times of the files, and the sidecar's hash and length (its save's
+/// time is in it).
+fn rows_of(library: &Path, here: &Path) -> Vec<String> {
+    let mut lib = crate::Library::open(library).unwrap();
+    lib.index_tree(here, &mut |_| {}).unwrap();
+    let conn = lib.conn_mut();
+    let here = here.to_string_lossy().into_owned();
+    let mut rows = Vec::new();
+    for (sql, leave) in [
+        (
+            "SELECT * FROM files ORDER BY path",
+            &[
+                "id",
+                "mtime",
+                "sidecar_mtime",
+                "sidecar_hash",
+                "sidecar_size",
+            ][..],
+        ),
+        (
+            "SELECT f.path, k.word FROM keywords k JOIN files f ON f.id = k.file \
+             ORDER BY f.path, k.word",
+            &[],
+        ),
+        (
+            "SELECT f.path, v.name FROM versions v JOIN files f ON f.id = v.file \
+             ORDER BY f.path, v.rowid",
+            &[],
+        ),
+    ] {
+        let mut st = conn.prepare(sql).unwrap();
+        let names: Vec<String> = st.column_names().map(|n| n.to_string()).collect();
+        let mut got = st.query([]).unwrap();
+        while let Some(r) = got.next().unwrap() {
+            let mut line = String::new();
+            for (i, name) in names.iter().enumerate() {
+                if !leave.contains(&name.as_str()) {
+                    // A path's column holds the path's own bytes, UTF-16
+                    // on Windows, so it is read as a path.
+                    let value = match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Blob(b)
+                            if ["path", "folder", "sidecar"].contains(&name.as_str()) =>
+                        {
+                            crate::path_from_bytes(b).to_string_lossy().into_owned()
+                        }
+                        _ => text(r, i).unwrap(),
+                    };
+                    line += &format!("{name}={} ", value.replace(&here, "<here>"));
+                }
+            }
+            rows.push(line);
+        }
+    }
+    rows
+}
+
+thread_local! {
+    /// The folders a write asked the disks of.
+    static ASKED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Ours, but for what is below a folder named `NAS`; each folder asked
+/// of is noted.
+fn ours_but_the_nas(folder: &Path) -> bool {
+    ASKED.with(|a| a.borrow_mut().push(folder.to_path_buf()));
+    !folder.components().any(|c| c.as_os_str() == "NAS")
+}
+
+/// How many files a write has in flight is asked of the folders the
+/// catalog's roots were found at and of the library's: many only where
+/// every one is on our own disks. One on a share, none found, or nobody
+/// to ask makes it a share's.
+#[test]
+fn one_folder_on_a_share_makes_the_write_a_share_s() {
+    let library = PathBuf::from("/disk/library/library.sqlite");
+    let asked = |on: Option<fn(&Path) -> bool>, library: &Path, roots: &[&str]| {
+        let options = Options {
+            library: library.to_path_buf(),
+            on_own_disks: on,
+            ..Options::default()
+        };
+        let roots = (1..).zip(roots.iter().map(PathBuf::from)).collect();
+        let w = Writers::of(&options, &roots);
+        (w.sidecars, w.files)
+    };
+    let ours: Option<fn(&Path) -> bool> = Some(ours_but_the_nas);
+    let (few, many) = (WRITE_THREADS, LOCAL_THREADS);
+    assert_eq!(asked(ours, &library, &["/disk/a", "/disk/b"]), (many, many));
+    assert_eq!(asked(ours, &library, &["/disk/a", "/NAS/b"]), (few, many));
+    assert_eq!(asked(ours, &library, &[]), (few, many), "none found");
+    let away = Path::new("/NAS/library/library.sqlite");
+    assert_eq!(asked(ours, away, &["/disk/a"]), (many, few));
+    assert_eq!(asked(None, &library, &["/disk/a"]), (few, few));
+}
+
+/// A root found by the write's own look alone (its folder not there at
+/// the dry run, so not among those given) is asked of the disks as the
+/// others are.
+#[test]
+fn a_root_only_the_write_found_is_asked_of_the_disks() {
+    let dir = scratch("lrcat-late-root").keep();
+    let catalog = dir.join("Archive.lrcat");
+    let (here, away) = (dir.join("NAS"), dir.join("not mounted"));
+    archive(&catalog, &here, &dngs(&dir), 40, Fill::Small);
+    // The catalog's own path for it, where the look goes first.
+    Connection::open(&catalog)
+        .unwrap()
+        .execute(
+            "UPDATE AgLibraryRootFolder SET absolutePath = ?1",
+            [format!("{}/", here.to_string_lossy().replace('\\', "/"))],
+        )
+        .unwrap();
+    std::fs::rename(&here, &away).unwrap();
+    let mut options = Options {
+        library: dir.join("library").join("library.sqlite"),
+        on_own_disks: Some(ours_but_the_nas),
+        ..Options::default()
+    };
+    let never = AtomicBool::new(false);
+    let (dry, look) = import_from(&catalog, &options, None, &mut |_| {}, &never).unwrap();
+    assert!(!dry.roots[0].confirmed && !look.whole(), "{dry}");
+    std::fs::rename(&away, &here).unwrap();
+    options.write = true;
+    ASKED.with(|a| a.borrow_mut().clear());
+    let (report, _) = import_from(&catalog, &options, None, &mut |_| {}, &never).unwrap();
+    assert!(
+        report.roots[0].confirmed && report.written.is_some(),
+        "{report}"
+    );
+    let asked = ASKED.with(|a| a.borrow().clone());
+    assert!(asked.contains(&crate::key_folder(&here)), "{asked:?}");
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// An import on this machine's own disks, its sidecars, collections,
+/// and stacks written many at once, writes what one written a frame at
+/// a time does: every file, and every row of the index after it. A real
+/// catalog's shapes: long settings, packets, a tree of keywords, large
+/// collections, copies, and stacks.
+#[test]
+fn an_import_on_our_own_disks_writes_what_one_at_a_time_does() {
+    let runs = [1, LOCAL_THREADS].map(|threads| {
+        let dir = scratch(&format!("lrcat-local-{threads}")).keep();
+        let (catalog, here) = (dir.join("Archive.lrcat"), dir.join("photos"));
+        archive(&catalog, &here, &dngs(&dir), 300, Fill::Real);
+        let options = Options {
+            roots: vec![("D:/Archive".into(), here.clone())],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let never = AtomicBool::new(false);
+        let report = import_on(&catalog, &options, &mut |_| {}, &never, threads).unwrap();
+        let written = written_under(&dir);
+        let rows = rows_of(&options.library, &here);
+        greycard_core::testing::remove_dir_retry(&dir);
+        (report, written, rows)
+    });
+    let [(one, files, rows), (many, theirs, their_rows)] = &runs;
+    let (o, m) = (
+        one.written.as_ref().unwrap(),
+        many.written.as_ref().unwrap(),
+    );
+    assert!(
+        o.sidecars > 250 && o.stacks > 1 && o.collections == 300,
+        "{one}"
+    );
+    assert_eq!(
+        (m.sidecars, m.collections, m.smart, m.stacks, m.crops),
+        (o.sidecars, o.collections, o.smart, o.stacks, o.crops)
+    );
+    assert_eq!(m.stacks_not_written, o.stacks_not_written);
+    assert_eq!(many.not_carried, one.not_carried);
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        theirs.keys().collect::<Vec<_>>()
+    );
+    for (path, text) in files {
+        assert_eq!(Some(text), theirs.get(path), "{path}");
+    }
+    assert!(rows.len() > 300);
+    assert_eq!(rows, their_rows);
+}
+
+/// Which of a catalog's stacks are made, found there already, and
+/// passed over is as a scan of every stack before each one says, for
+/// stacks that share frames, stacks within a stack, and a second import.
+#[test]
+fn stacks_are_made_as_a_scan_of_each_would_make_them() {
+    let dir = scratch("lrcat-stacks").keep();
+    let (catalog, here) = (dir.join("Archive.lrcat"), dir.join("photos"));
+    archive(&catalog, &here, &dngs(&dir), 120, Fill::Small);
+    let read_now = || {
+        let mut c = read(&catalog).unwrap();
+        c.images.retain(|i| i.master.is_none());
+        c
+    };
+    let first = read_now();
+    let at: HashMap<i64, PathBuf> = first
+        .images
+        .iter()
+        .filter_map(|i| Some((i.id, under(&here, &i.relative)?)))
+        .filter(|(_, p)| p.is_file())
+        .collect();
+    // Runs of two to four frames, many over one another.
+    let mut c = first;
+    let mut r = Rng(0x51ac);
+    let ids: Vec<i64> = c.images.iter().map(|i| i.id).collect();
+    c.stacks = (0..90)
+        .map(|_| {
+            let from = r.below(ids.len() as u64 - 4) as usize;
+            CatalogStack {
+                images: ids[from..from + 2 + r.below(3) as usize].to_vec(),
+                collapsed: r.chance(50),
+            }
+        })
+        .collect();
+    let into = dir.join("library").join(collections::DIR);
+    let mut scanned: Vec<Vec<String>> = Vec::new();
+    for run in ["first", "again"] {
+        let (mut there, mut elsewhere, mut made) = (0, 0, 0);
+        for st in &c.stacks {
+            let found: Vec<&PathBuf> = st.images.iter().filter_map(|i| at.get(i)).collect();
+            let one_folder = found.windows(2).all(|w| w[0].parent() == w[1].parent());
+            if found.len() < 2 || !one_folder {
+                continue;
+            }
+            let hints: Vec<String> = found
+                .iter()
+                .map(|p| collections::hint_of(&crate::key_path(p)))
+                .collect();
+            if scanned.iter().any(|t| hints.iter().all(|h| t.contains(h))) {
+                there += 1;
+            } else if scanned.iter().any(|t| hints.iter().any(|h| t.contains(h))) {
+                elsewhere += 1;
+            } else {
+                scanned.push(hints);
+                made += 1;
+            }
+        }
+        let mut written = Written::default();
+        write_stacks(
+            &c,
+            &at,
+            &HashMap::new(),
+            (&mut HashMap::new(), &mut crate::KeyPaths::default()),
+            (&into, 4),
+            &mut written,
+        )
+        .unwrap();
+        assert_eq!(
+            (written.stacks, written.stacks_there),
+            (made, there),
+            "{run}"
+        );
+        let said = written
+            .stacks_not_written
+            .get("a frame of it in another stack already");
+        assert_eq!(said.copied().unwrap_or(0), elsewhere, "{run}");
+        assert!(there > 0 && elsewhere > 0, "{run}: {there}, {elsewhere}");
+        let mut on_disk: Vec<Vec<String>> =
+            stacks::read_folder(&stacks::dir_in(&into), stacks::VERSION)
+                .list
+                .iter()
+                .map(|s| s.refs.iter().map(|r| r.hint.clone()).collect())
+                .collect();
+        on_disk.sort();
+        let mut expected = scanned.clone();
+        expected.sort();
+        assert_eq!(on_disk, expected, "{run}");
+    }
+    greycard_core::testing::remove_dir_retry(&dir);
 }
 
 /// The hash a frame's read gives is the library's own of the file, for
@@ -398,7 +843,7 @@ fn sources(dir: &Path) -> Vec<(PathBuf, Option<(u32, u32)>)> {
 }
 
 /// Develop settings as Lightroom writes them, varied by `r`.
-fn develop(r: &mut Rng) -> String {
+fn develop(r: &mut Rng, fill: Fill) -> String {
     let mut s = format!(
         "s = {{ AutoLateralCA = 1,\nCameraProfile = \"Adobe Standard\",\n\
          Exposure2012 = {:.2},\nContrast2012 = {},\nHighlights2012 = {},\n\
@@ -434,14 +879,156 @@ fn develop(r: &mut Rng) -> String {
               CorrectionName = \"Sky\",\nLocalExposure2012 = -0.5,\n\
               What = \"Correction\" } },\n";
     }
+    if fill == Fill::Real {
+        s += untouched();
+    }
     s += "}\n";
     s
 }
 
-/// The catalog of `n` frames under `here`, its files linked to
+/// What a real catalog holds that the small one of the tests does
+/// without, for the measurement at an archive's size ([`lrcat_build`]):
+/// develop settings of the length Lightroom writes, an XMP packet and
+/// some history steps an image, cameras and lenses, 2,000 keywords four
+/// levels deep, 300 collections of all sizes, and the indexes on them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fill {
+    Small,
+    Real,
+}
+
+/// The rest of a develop table as Lightroom writes it, every slider of
+/// an untouched panel named: about six kilobytes of text.
+fn untouched() -> &'static str {
+    static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut s = String::new();
+        let colors = [
+            "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta",
+        ];
+        for of in [
+            "HueAdjustment",
+            "SaturationAdjustment",
+            "LuminanceAdjustment",
+            "GrayMixer",
+        ] {
+            for c in colors {
+                s += &format!("{of}{c} = 0,\n");
+            }
+        }
+        for of in ["Shadow", "Midtone", "Highlight", "Global"] {
+            for what in ["Hue", "Sat", "Lum"] {
+                s += &format!("ColorGrade{of}{what} = 0,\n");
+            }
+        }
+        for key in [
+            "ParametricShadows",
+            "ParametricDarks",
+            "ParametricLights",
+            "ParametricHighlights",
+            "PostCropVignetteAmount",
+            "GrainAmount",
+            "LensManualDistortionAmount",
+            "VignetteAmount",
+            "DefringePurpleAmount",
+            "DefringeGreenAmount",
+            "Dehaze",
+            "Texture",
+            "ShadowTint",
+            "RedHue",
+            "RedSaturation",
+            "GreenHue",
+            "GreenSaturation",
+            "BlueHue",
+            "BlueSaturation",
+            "PerspectiveVertical",
+            "PerspectiveHorizontal",
+            "PerspectiveRotate",
+            "PerspectiveAspect",
+            "PerspectiveUpright",
+            "SplitToningBalance",
+        ] {
+            s += &format!("{key} = 0,\n");
+        }
+        for curve in [
+            "ToneCurvePV2012Red",
+            "ToneCurvePV2012Green",
+            "ToneCurvePV2012Blue",
+        ] {
+            s += &format!("{curve} = {{ 0,\n0,\n255,\n255 }},\n");
+        }
+        let mut k = 0;
+        while s.len() < 5500 {
+            s += &format!("LensProfileSetup{k} = \"LensDefaults\",\n");
+            k += 1;
+        }
+        s
+    });
+    &TEXT
+}
+
+/// An image's XMP packet as the catalog keeps it, four bytes of length
+/// and the text deflated, of a real one's length.
+fn packet(r: &mut Rng, title: Option<String>) -> Vec<u8> {
+    use std::io::Write;
+    let mut text = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description \
+         rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+         xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" \
+         xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\" \
+         xmlns:stEvt=\"http://ns.adobe.com/xap/1.0/sType/ResourceEvent#\" \
+         exif:FocalLength=\"{}/1\" exif:FocalLengthIn35mmFilm=\"{}\">",
+        24 + r.below(80),
+        24 + r.below(80),
+    );
+    if let Some(t) = title {
+        text += &format!(
+            "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{t}</rdf:li></rdf:Alt></dc:title>"
+        );
+    }
+    text += "<xmpMM:History><rdf:Seq>";
+    for _ in 0..8 {
+        text += &format!(
+            "<rdf:li stEvt:action=\"saved\" stEvt:instanceID=\"xmp.iid:{:016x}{:016x}\" \
+             stEvt:softwareAgent=\"Adobe Photoshop Lightroom Classic\" \
+             stEvt:changed=\"/metadata\"/>",
+            r.next(),
+            r.next()
+        );
+    }
+    text += "</rdf:Seq></xmpMM:History></rdf:Description></rdf:RDF></x:xmpmeta>";
+    let mut out = (text.len() as u32).to_be_bytes().to_vec();
+    let mut z = flate2::write::ZlibEncoder::new(&mut out, flate2::Compression::default());
+    z.write_all(text.as_bytes()).unwrap();
+    z.finish().unwrap();
+    out
+}
+
+/// A copy of `src` at `to` that is a file of its own to the library:
+/// a few bytes no reader looks at after its end, the `i`th's, so its
+/// hash, which is of its first 64 KB and its length, is not the next
+/// one's. By reference where the volume can.
+fn laid(src: &Path, to: &Path, i: usize) {
+    use std::io::Write;
+    let len = std::fs::copy(src, to).unwrap();
+    // A box of nothing, so a CR3 (a row of boxes) still reads: `i` in
+    // it where the hash reads that far, `i` its length where not.
+    let mut held = (i as u64).to_be_bytes().to_vec();
+    if len + 16 > crate::hash::HEAD as u64 {
+        held.resize(4 * (i + 1), 0);
+    }
+    let mut tail = (8 + held.len() as u32).to_be_bytes().to_vec();
+    tail.extend(b"free");
+    tail.extend(held);
+    let mut f = std::fs::OpenOptions::new().append(true).open(to).unwrap();
+    f.write_all(&tail).unwrap();
+}
+
+/// The catalog of `n` frames under `here`, its files copies of
 /// `raws`, at `catalog`. Its root on the machine it came from is
 /// `D:/Archive/`.
-pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
+pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize, fill: Fill) {
+    let real = fill == Fill::Real;
     let sources = sources(raws);
     assert!(!sources.is_empty(), "no raws in {}", raws.display());
     let mut r = Rng(0x9e37_79b9_7f4a_7c15);
@@ -458,10 +1045,44 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
          INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/Archive/', 'Archive', NULL);",
     )
     .unwrap();
-    let keywords = 400;
+    if real {
+        // As Lightroom indexes them; the rest are read whole.
+        db.execute_batch(
+            "ALTER TABLE Adobe_libraryImageDevelopHistoryStep ADD COLUMN text;
+             CREATE INDEX steps_image ON Adobe_libraryImageDevelopHistoryStep (image);
+             CREATE INDEX develop_image ON Adobe_imageDevelopSettings (image);
+             CREATE INDEX meta_image ON Adobe_AdditionalMetadata (image);
+             CREATE INDEX tag_image ON AgLibraryKeywordImage (image);
+             CREATE INDEX held_image ON AgLibraryCollectionImage (image);
+             CREATE TABLE AgInternedExifCameraModel (id_local INTEGER PRIMARY KEY, value);
+             CREATE TABLE AgInternedExifLens (id_local INTEGER PRIMARY KEY, value);
+             CREATE TABLE AgHarvestedExifMetadata (id_local INTEGER PRIMARY KEY, image,
+                 cameraModelRef, lensRef);",
+        )
+        .unwrap();
+        for i in 0..5 {
+            db.execute(
+                "INSERT INTO AgInternedExifCameraModel VALUES (?1, ?2)",
+                rusqlite::params![i, format!("Canon EOS R{}", i + 3)],
+            )
+            .unwrap();
+        }
+        for i in 0..10 {
+            db.execute(
+                "INSERT INTO AgInternedExifLens VALUES (?1, ?2)",
+                rusqlite::params![i, format!("RF{}mm F1.8 STM", 20 + 5 * i)],
+            )
+            .unwrap();
+        }
+    }
+    let keywords: i64 = if real { 2000 } else { 400 };
     for k in 0..keywords {
-        // A tree: ten tops, the rest under them.
-        let parent = if k < 10 { None } else { Some(1000 + k % 10) };
+        // A tree: ten tops, the rest under them; four deep in a real one.
+        let parent = match k {
+            0..10 => None,
+            _ if real => Some(1000 + k / 7),
+            _ => Some(1000 + k % 10),
+        };
         db.execute(
             "INSERT INTO AgLibraryKeyword VALUES (?1, 'k', ?2, ?3)",
             rusqlite::params![1000 + k, format!("word {k}"), parent],
@@ -502,7 +1123,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
             image_id += 1;
             // A few files gone from the disk.
             if !r.chance(2) {
-                std::fs::hard_link(src, dir.join(format!("{base}.{ext}"))).unwrap();
+                laid(src, &dir.join(format!("{base}.{ext}")), done);
             }
             let bytes = std::fs::metadata(src).unwrap().len();
             db.execute(
@@ -547,7 +1168,7 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                     db.execute(
                         "INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion, \
                          hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', 1.0)",
-                        rusqlite::params![id, develop(&mut r)],
+                        rusqlite::params![id, develop(&mut r, fill)],
                     )
                     .unwrap();
                 }
@@ -564,6 +1185,31 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
                     db.execute(
                         "INSERT INTO AgLibraryIPTC (image, caption) VALUES (?1, ?2)",
                         rusqlite::params![id, format!("caption {id}")],
+                    )
+                    .unwrap();
+                }
+                if real {
+                    let title = r.chance(10).then(|| format!("title {id}"));
+                    db.execute(
+                        "INSERT INTO Adobe_AdditionalMetadata (image, xmp) VALUES (?1, ?2)",
+                        rusqlite::params![id, packet(&mut r, title)],
+                    )
+                    .unwrap();
+                    for step in 0..1 + r.below(8) {
+                        // Deflated text to Lightroom; of no use to us but
+                        // for the room it takes.
+                        let text: Vec<u8> = (0..80).flat_map(|_| r.next().to_be_bytes()).collect();
+                        db.execute(
+                            "INSERT INTO Adobe_libraryImageDevelopHistoryStep \
+                             (image, name, text) VALUES (?1, ?2, ?3)",
+                            rusqlite::params![id, format!("Step {step}"), text],
+                        )
+                        .unwrap();
+                    }
+                    db.execute(
+                        "INSERT INTO AgHarvestedExifMetadata (image, cameraModelRef, lensRef) \
+                         VALUES (?1, ?2, ?3)",
+                        rusqlite::params![id, r.below(5) as i64, r.below(10) as i64],
                     )
                     .unwrap();
                 }
@@ -597,9 +1243,9 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
         }
         shoot += 1;
     }
-    // A collection for every fifty frames (a few hundred at 20,000),
+    // A collection for every fifty frames, 300 in a real catalog,
     // under a set for every ten, and a few smart ones.
-    let collections = (n / 50).max(4);
+    let collections = if real { 300 } else { (n / 50).max(4) };
     let mut cid = 1i64;
     for s in 0..collections / 10 + 1 {
         db.execute(
@@ -621,7 +1267,15 @@ pub(crate) fn archive(catalog: &Path, here: &Path, raws: &Path, n: usize) {
             rusqlite::params![id, format!("Collection {c}"), 1 + (c as i64) % sets],
         )
         .unwrap();
-        for _ in 0..10 + r.below(40) {
+        // Most a shoot's picks; in a real one, a few of a fiftieth of the
+        // frames and one of a tenth.
+        let held = match c {
+            0 if real => n as u64 / 10,
+            1..6 if real => n as u64 / 50,
+            _ if real => 10 + r.below(300),
+            _ => 10 + r.below(40),
+        };
+        for _ in 0..held {
             position += 1;
             db.execute(
                 "INSERT INTO AgLibraryCollectionImage (collection, image, \
@@ -751,7 +1405,7 @@ fn lrcat_bench() {
         );
     }
     let built = Instant::now();
-    archive(&catalog, &here, &raws, n);
+    archive(&catalog, &here, &raws, n, Fill::Small);
     eprintln!("built {n} frames in {:.1} s", built.elapsed().as_secs_f64());
     let options = Options {
         roots: vec![("D:/Archive".into(), here.clone())],
@@ -805,4 +1459,204 @@ fn lrcat_bench() {
             );
         }
     }
+}
+
+/// What the process has used so far: seconds of its threads' own time
+/// and of the system's for them, bytes written to the disk, and its
+/// peak memory since the last [`peak_from_now`].
+#[derive(Clone, Copy, Default)]
+struct Used {
+    cpu: f64,
+    written: u64,
+    peak: u64,
+}
+
+fn used() -> Used {
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+    let of = |text: &str, key: &str| -> u64 {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap_or(0)
+    };
+    let stat = read("/proc/self/stat");
+    let ticks: u64 = stat
+        .rsplit(')')
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .skip(11)
+        .take(2)
+        .filter_map(|v| v.parse::<u64>().ok())
+        .sum();
+    Used {
+        // A hundred ticks a second on every Linux we run on.
+        cpu: ticks as f64 / 100.0,
+        written: of(&read("/proc/self/io"), "write_bytes:"),
+        peak: of(&read("/proc/self/status"), "VmHWM:") * 1024,
+    }
+}
+
+fn peak_from_now() {
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+}
+
+/// `job` timed: its wall and processor time, bytes written, and the
+/// peak memory during it, on a line named `what`.
+fn timed<T>(what: &str, job: impl FnOnce() -> T) -> T {
+    peak_from_now();
+    let (before, at) = (used(), Instant::now());
+    let out = job();
+    let (wall, after) = (at.elapsed().as_secs_f64(), used());
+    eprintln!(
+        "{what:>16}: {wall:9.3} s, cpu {:9.2} s, {:9.1} MB written, peak {:7.0} MB",
+        after.cpu - before.cpu,
+        (after.written - before.written) as f64 / 1e6,
+        after.peak as f64 / 1e6
+    );
+    out
+}
+
+/// Where the archive of `LRCAT_BENCH_N` frames is, under
+/// `LRCAT_BENCH_DIR`.
+fn bench_dir() -> (PathBuf, usize) {
+    let n: usize = std::env::var("LRCAT_BENCH_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1000);
+    let dir = PathBuf::from(std::env::var("LRCAT_BENCH_DIR").expect("LRCAT_BENCH_DIR"));
+    (dir.join(format!("scale{n}")), n)
+}
+
+/// An archive of `LRCAT_BENCH_N` frames as [`Fill::Real`] has it, built
+/// at `LRCAT_BENCH_DIR` for [`lrcat_scale`] to import in a process of
+/// its own. Its frames are copies of `LRCAT_BENCH_RAWS`, or with none
+/// tiny DNGs, so the import's own cost shows and not the raws'.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn lrcat_build() {
+    let (work, n) = bench_dir();
+    if work.exists() {
+        greycard_core::testing::remove_dir_retry(&work);
+    }
+    std::fs::create_dir_all(&work).unwrap();
+    let raws = std::env::var_os("LRCAT_BENCH_RAWS").map_or_else(
+        || {
+            let raws = work.join("raws");
+            std::fs::create_dir_all(&raws).unwrap();
+            for (i, model) in ["Canon EOS R5", "Canon EOS R6"].into_iter().enumerate() {
+                let to = raws.join(format!("s{i}.dng"));
+                crate::fixture::write_mosaic_dng_for(&to, "RGGB", "Canon", model);
+            }
+            raws
+        },
+        PathBuf::from,
+    );
+    archive(
+        &work.join("Archive.lrcat"),
+        &work.join("photos"),
+        &raws,
+        n,
+        Fill::Real,
+    );
+    let len = std::fs::metadata(work.join("Archive.lrcat")).unwrap().len();
+    eprintln!("{n} frames, a catalog of {:.1} MB", len as f64 / 1e6);
+}
+
+/// The archive [`lrcat_build`] made, imported as the window does it:
+/// the dry run, the write on its look, the index pass over the root
+/// after it, and the folders of collections and stacks read again; each
+/// timed, and the write by its steps. Then the floor: the catalog read
+/// and its frames written to one table in one transaction.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn lrcat_scale() {
+    let (work, n) = bench_dir();
+    let catalog = work.join("Archive.lrcat");
+    let here = work.join("photos");
+    let library = work.join("library").join("library.sqlite");
+    let options = |write| Options {
+        roots: vec![("D:/Archive".into(), here.clone())],
+        library: library.clone(),
+        write,
+        on_own_disks: Some(|_| true),
+        ..Options::default()
+    };
+    let never = AtomicBool::new(false);
+    let steps = |look: Option<Look>, write: bool| {
+        let mut at: Vec<(&'static str, Instant)> = vec![("read", Instant::now())];
+        let out = import_from(
+            &catalog,
+            &options(write),
+            look,
+            &mut |p| {
+                let name = match p {
+                    Progress::Mapping { .. } => "map",
+                    Progress::Looking { .. } => "look",
+                    Progress::Writing { .. } => "sidecars",
+                    Progress::Finishing => "finish",
+                };
+                if at.last().map(|(n, _)| *n) != Some(name) {
+                    at.push((name, Instant::now()));
+                }
+            },
+            &never,
+        )
+        .unwrap();
+        at.push(("", Instant::now()));
+        for two in at.windows(2) {
+            eprintln!(
+                "{:>28}: {:9.3} s",
+                two[0].0,
+                (two[1].1 - two[0].1).as_secs_f64()
+            );
+        }
+        out
+    };
+    eprintln!("{n} frames");
+    let (_, look) = timed("check", || steps(None, false));
+    let (report, _) = timed("write", || steps(Some(look), true));
+    let w = report.written.as_ref().unwrap();
+    eprintln!(
+        "{} sidecars, {} failed, {} collections, {} stacks",
+        w.sidecars,
+        w.failed.len(),
+        w.collections,
+        w.stacks
+    );
+    assert!(w.failed.is_empty() && w.sidecars > n * 9 / 10);
+    let dir = collections::dir_beside(&library);
+    timed("window reads", || {
+        let c = collections::read_folder(&dir, collections::VERSION);
+        let s = stacks::read_folder(&stacks::dir_in(&dir), stacks::VERSION);
+        (c.list.len(), s.list.len())
+    });
+    let mut lib = crate::Library::open(&library).unwrap();
+    let first = timed("index pass", || lib.index_tree(&here, &mut |_| {}).unwrap());
+    assert!(first.added > n * 9 / 10, "{first:?}");
+    timed("index again", || {
+        lib.index_tree(&here, &mut |_| {}).unwrap()
+    });
+    drop(lib);
+    timed("floor", || {
+        let catalog = read(&catalog).unwrap();
+        let mut db = Connection::open(work.join("floor.sqlite")).unwrap();
+        db.execute_batch(
+            "DROP TABLE IF EXISTS f; CREATE TABLE f (id INTEGER PRIMARY KEY, a, b, c)",
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        for i in &catalog.images {
+            tx.prepare_cached("INSERT INTO f VALUES (?1, ?2, ?3, ?4)")
+                .unwrap()
+                .execute(rusqlite::params![
+                    i.id,
+                    i.relative,
+                    serde_json::to_string(&i.meta).unwrap(),
+                    i.develop
+                ])
+                .unwrap();
+        }
+        tx.commit().unwrap();
+    });
 }

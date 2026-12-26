@@ -10,7 +10,8 @@
 //! kept by the file's size and time so a folder asked about again is not
 //! read again ([`made_from_on_disk`]). And the raw's sidecar, which
 //! records each export by its path, size, and hash
-//! ([`recorded_beside`]): the one word for an export with no packet,
+//! ([`recorded_beside`]): the one word for an export with no packet, or
+//! one another program has written over since and taken the packet from,
 //! asked where a raw's companions are about to move or go.
 //!
 //! A listing asks neither of a picture written within a minute of its
@@ -218,10 +219,17 @@ pub fn marked_beside_seen(
 }
 
 /// Whether `raw`'s sidecar records an export written under `picture`'s
-/// file name, in any folder (the shoot's folder renamed or copied since),
-/// of the size and the BLAKE3 the file has now: an export of ours
-/// whatever its packet says, one under Metadata None among them. The
-/// sidecar is read only when there is one, and the picture is hashed
+/// file name, by either of two rules:
+///
+/// - In the picture's folder ([`written_in`]), whatever the file holds
+///   now. An export retouched in a program that drops our packet is
+///   neither marked nor the bytes we wrote, and cannot be made again.
+///   A camera's JPEG put back under that name is left too.
+/// - In any folder (the shoot's folder renamed or copied since), of the
+///   size and the BLAKE3 the file has now, one under Metadata None among
+///   them.
+///
+/// The sidecar is read only when there is one, and the picture is hashed
 /// only when a record of its name is of its size. False for a raw with
 /// no sidecar or no such record. True, the picture left as one that may
 /// be ours, for a sidecar that will not read, one a newer build wrote
@@ -251,6 +259,18 @@ pub fn recorded_beside(raw: &Path, picture: &Path) -> bool {
     let (Some((len, _)), Some(name)) = (stat(picture), picture.file_name()) else {
         return false;
     };
+    if sidecar
+        .lines()
+        .flat_map(|line| line.exports_named(name))
+        .any(|r| written_in(&r.file, picture))
+    {
+        log::info!(
+            "{}: recorded as an export of {}, so not taken with it",
+            picture.display(),
+            raw.display()
+        );
+        return true;
+    }
     let hash = std::cell::OnceCell::new();
     let hash = || {
         hash.get_or_init(|| {
@@ -277,6 +297,39 @@ pub fn recorded_beside(raw: &Path, picture: &Path) -> bool {
         .flat_map(|line| line.exports_named(name))
         .filter(|r| r.bytes == Some(len) && r.hash.is_some())
         .any(|r| hash().is_none_or(|h| r.hash.as_deref() == Some(h.as_str())))
+}
+
+/// Whether an export recorded as written to `recorded` may have gone
+/// into the folder `picture` is in: the two folders have one name, in
+/// any case. The name alone, as one folder has many paths (a drive
+/// mounted elsewhere, a link, another machine's), and the recorded one
+/// is never looked up, as it may be on a drive that is asleep or gone.
+/// So an export into another folder of the same name counts, which
+/// leaves a camera's JPEG behind at worst. A record that names no folder
+/// counts too, and so does a picture in a folder with no name, a drive's
+/// root: a card is a named folder on one system and a letter on another.
+fn written_in(recorded: &str, picture: &Path) -> bool {
+    let file = greycard_edit::file_name_of(recorded);
+    let folder = recorded[..recorded.len() - file.len()].trim_end_matches(['/', '\\']);
+    let folder = greycard_edit::file_name_of(folder).to_lowercase();
+    if matches!(folder.as_str(), "" | "." | "..") || folder.ends_with(':') {
+        return true;
+    }
+    let name = |dir: &Path| {
+        let name = dir.file_name()?.to_string_lossy().into_owned();
+        Some(greycard_edit::file_name_of(&name).to_lowercase())
+    };
+    let dir = match picture.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    // Its name as given, and its own where that is a link's or a `.`.
+    let given = name(dir);
+    if given.as_ref() == Some(&folder) {
+        return true;
+    }
+    let own = std::fs::canonicalize(dir).map_or(given, |dir| name(&dir));
+    own.is_none_or(|own| own == folder)
 }
 
 /// Whether `raw`'s `.gcd`, as its bytes stand, names an export anywhere
@@ -352,11 +405,58 @@ mod tests {
         sidecar.save(&raw).unwrap();
         assert!(recorded_beside(&raw, &out));
         assert!(export_of(&raw, &out));
-        // The camera's JPEG at the path since: another file.
+        // Other bytes at the path since, a retouch that dropped the
+        // packet or the camera's JPEG put back: we cannot tell, so ours.
         let mut other = bytes.clone();
         other[bytes.len() / 2] ^= 1;
         exports::write_later(&out, &other);
-        assert!(!export_of(&raw, &out));
+        assert!(export_of(&raw, &out));
+        // Another name is not the record's.
+        let numbered = dir.join("IMG_1-1.jpg");
+        exports::write_later(&numbered, &other);
+        assert!(!export_of(&raw, &numbered));
+    }
+
+    /// A record is of the picture's folder by the folder's name, in any
+    /// case, the path before it written on any system, or when it names
+    /// no folder.
+    #[test]
+    fn a_record_is_of_a_folder_by_the_folders_name() {
+        let dir = Scratch::new("ours-folder");
+        let shoot = dir.join("Shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let picture = shoot.join("IMG_1.jpg");
+        for recorded in [
+            picture.to_str().unwrap(),
+            "/mnt/elsewhere/Shoot/IMG_1.jpg",
+            r"E:\photos\shoot\IMG_1.jpg",
+            r"\\nas\photos/SHOOT\IMG_1.jpg",
+            "Shoot//IMG_1.jpg",
+            "IMG_1.jpg",
+            "./IMG_1.jpg",
+            r"E:\IMG_1.jpg",
+        ] {
+            assert!(written_in(recorded, &picture), "{recorded}");
+        }
+        for recorded in [
+            "/home/me/Exports/IMG_1.jpg",
+            r"E:\Shoot\web\IMG_1.jpg",
+            "web/IMG_1.jpg",
+        ] {
+            assert!(!written_in(recorded, &picture), "{recorded}");
+        }
+        // In a drive's root, which has no name to tell by.
+        let root = shoot.ancestors().last().unwrap().join("IMG_1.jpg");
+        assert!(written_in("/run/media/me/CARD/IMG_1.jpg", &root));
+        // The folder opened by a link, and the export recorded by its own
+        // name.
+        #[cfg(unix)]
+        {
+            let link = dir.join("today");
+            std::os::unix::fs::symlink(&shoot, &link).unwrap();
+            assert!(written_in("/p/Shoot/IMG_1.jpg", &link.join("IMG_1.jpg")));
+            assert!(written_in("/p/today/IMG_1.jpg", &link.join("IMG_1.jpg")));
+        }
     }
 
     /// Issue 469: the raw's record of an export is matched by the
@@ -465,14 +565,15 @@ mod tests {
         assert!(!export_of(&raw, &jpeg), "a newer build's, of none");
         std::fs::write(&gcd, r#"{"floors":{"read":999999,"write":999999}}"#).unwrap();
         assert!(export_of(&raw, &jpeg), "one this build may not read");
-        // A record of the picture's size, the picture not to be hashed.
+        // A record of the picture's size from another folder, the
+        // picture not to be hashed.
         std::fs::remove_file(&gcd).unwrap();
         let mut sidecar = greycard_edit::Sidecar::default();
         let edit = sidecar.current().clone();
         assert!(sidecar.record_export(
             &edit,
             greycard_edit::Exported {
-                file: jpeg.to_string_lossy().into_owned(),
+                file: "/another/folder/IMG_1.JPG".into(),
                 preset: None,
                 at: 1,
                 fingerprint: None,

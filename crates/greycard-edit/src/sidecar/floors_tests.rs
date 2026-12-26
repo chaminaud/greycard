@@ -165,7 +165,7 @@ fn a_roughness_raises_the_write_floor_alone() {
 /// start of a frame nobody developed (a Lightroom XMP's or a default
 /// preset's), with a rating beside it, is written at 10, and holds no
 /// Roughness; its first recorded state that keeps the Roughness raises
-/// the floor.
+/// the floor, to the noted start's level, which is past a Roughness's.
 #[test]
 fn a_roughness_only_in_the_start_raises_nothing() {
     let mut start = Edit::default();
@@ -181,7 +181,7 @@ fn a_roughness_only_in_the_start_raises_nothing() {
     let mut e = start.clone();
     e.light.exposure = 0.5;
     s.record(e);
-    assert_eq!(s.floors().write, 11);
+    assert_eq!(s.floors().write, crate::levels::START_LEVEL);
 }
 
 /// A file whose read floor is past this build's schema is refused: it

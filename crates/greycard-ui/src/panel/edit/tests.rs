@@ -2987,6 +2987,32 @@ fn only_the_detail_sliders_at_fit_are_developed_reduced() {
     assert_eq!(reduced_by(&state), None, "nothing told of the view");
 }
 
+/// On a device not trusted with the reduced picture the four are
+/// developed in full at fit too, as the slider moves, and the release
+/// owes nothing.
+#[test]
+fn a_device_not_trusted_with_the_reduce_is_sent_none() {
+    for id in [
+        CLARITY,
+        "DetailSection::texture-slider",
+        "DetailSection::structure-slider",
+        "DetailSection::dehaze-slider",
+    ] {
+        let (app, state, _worker, _) = held_setup(1);
+        state.borrow_mut().develop.held_in_full = true;
+        let drag = Held::press(app, &state, id);
+        drag.press_answered();
+        showing(&state, 0.196, true);
+        let before = drag.generation();
+        drag.to(40.0);
+        assert_eq!(drag.generation(), before + 1, "{id}: developed");
+        assert_eq!(reduced_by(&state), None, "{id}: in full");
+        answer(&drag.app, drag.generation(), false);
+        drag.release(40.0);
+        assert_eq!(drag.generation(), before + 1, "{id}: nothing owed");
+    }
+}
+
 /// The release of a drag drawn reduced sends the develop in full: with
 /// a move waiting, with none, with its last develop still in flight, and
 /// after one that failed. And one landing after it was sent changes
@@ -3224,6 +3250,295 @@ fn a_reduced_picture_is_drawn_over_the_whole_one_s_frame() {
     assert_eq!(reduced, (full, Some(full), 2));
     let whole = land(crate::worker::Developed::Texture(texture(61, 41)));
     assert_eq!(whole, (full, Some(full), 1));
+}
+
+/// [`held_setup`]'s window with a film on and its develop asked for.
+fn film_setup() -> (App, Rc<Shared>, Rc<crate::worker::Worker>, impl Fn()) {
+    let (app, state, worker, rest) = held_setup(1);
+    let pack = greycard_engine::film::use_made_pack();
+    let negative = greycard_engine::film::default_negative(&pack).unwrap();
+    let paper = greycard_engine::film::default_paper(&pack, &negative).unwrap();
+    app.set_film_negative(negative.into());
+    app.set_film_paper(paper.into());
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    rest();
+    assert!(state.borrow().develop.edit.film.acts());
+    (app, state, worker, rest)
+}
+
+const EXPOSURE: &str = "LightSection::exposure";
+
+/// Under a film the Exposure, which it spends, and a Bloom are drawn
+/// reduced while held at fit, and in full at 1:1 and on a view too large
+/// for it; the Highlights, which the finish draws over the print, ask for
+/// no develop.
+#[test]
+fn under_a_film_a_held_exposure_is_developed_reduced_at_fit() {
+    for (zoom, fit, by) in [
+        (0.378, true, Some(2)),
+        (0.256, true, Some(3)),
+        (0.6, true, None),
+        (0.378, false, None),
+        (1.0, false, None),
+    ] {
+        let (app, state, _worker, _) = film_setup();
+        let drag = Held::press(app, &state, EXPOSURE);
+        drag.press_answered();
+        showing(&state, zoom, fit);
+        let before = drag.generation();
+        drag.to(40.0);
+        assert_eq!(drag.generation(), before + 1, "developed at {zoom}");
+        assert_eq!(reduced_by(&state), by, "at {zoom}, fit {fit}");
+        if by.is_some() {
+            drag.release(40.0);
+            assert_eq!(drag.generation(), before + 1, "its print lands first");
+            if !answer_reduced(&drag.app, before + 1) {
+                return;
+            }
+            assert_eq!(drag.generation(), before + 2, "the whole print");
+            assert!(!full_owed(&state.borrow()));
+            let st = state.borrow();
+            assert_eq!(st.develop.edit.light.exposure, drag.app.get_exposure());
+        }
+    }
+    let (app, state, _worker, _) = film_setup();
+    let drag = Held::press(app, &state, "LightSection::highlights-slider");
+    showing(&state, 0.378, true);
+    let before = drag.generation();
+    drag.to(40.0);
+    assert_eq!(drag.generation(), before, "the finish's");
+}
+
+/// Held still under a film, the whole print is made without a release:
+/// once, a rest after the last move, the reduced one landed or in
+/// flight. The next move is drawn reduced again at once, the whole print
+/// giving way to it, and the release owes what it always did. A Detail
+/// slider with no film held still is left reduced, as it was.
+#[test]
+fn a_pause_under_a_film_makes_the_whole_print() {
+    for landed in [true, false] {
+        let (app, state, _worker, _) = film_setup();
+        let drag = Held::press(app, &state, EXPOSURE);
+        drag.press_answered();
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let held = drag.generation();
+        wait(DEBOUNCE_MS / 2);
+        assert_eq!(reduced_by(&state), Some(2));
+        if landed && !answer_reduced(&drag.app, held) {
+            return;
+        }
+        drag.to(20.0);
+        let mut sent = drag.generation();
+        if landed {
+            assert_eq!(sent, held + 1);
+            assert!(answer_reduced(&drag.app, sent));
+        }
+        wait(DEBOUNCE_MS / 2 + 50);
+        assert_eq!(drag.generation(), sent, "the rest starts over at a move");
+        wait(DEBOUNCE_MS);
+        if !landed {
+            assert_eq!(drag.generation(), sent, "one in flight");
+            assert!(answer_reduced(&drag.app, sent));
+            // The move that waited, reduced, before the whole print.
+            sent += 1;
+            assert_eq!(drag.generation(), sent);
+            assert!(answer_reduced(&drag.app, sent));
+        }
+        sent += 1;
+        assert_eq!(drag.generation(), sent, "landed {landed}: the whole print");
+        assert!(!full_owed(&state.borrow()));
+        wait(3 * DEBOUNCE_MS);
+        assert_eq!(drag.generation(), sent, "once");
+
+        // It has not landed: the next move does not wait for it.
+        drag.to(30.0);
+        assert_eq!(drag.generation(), sent + 1, "at once");
+        assert_eq!(reduced_by(&state), Some(2));
+        drag.to(40.0);
+        assert_eq!(drag.generation(), sent + 1, "reduced ones one at a time");
+        assert!(answer_reduced(&drag.app, sent + 1));
+        assert_eq!(drag.generation(), sent + 2);
+        assert_eq!(reduced_by(&state), Some(2), "moving again");
+        wait(DEBOUNCE_MS / 2);
+        drag.release(40.0);
+        assert!(answer_reduced(&drag.app, sent + 2));
+        assert_eq!(drag.generation(), sent + 3);
+        assert!(!full_owed(&state.borrow()));
+        answer(&drag.app, sent + 3, false);
+        wait(3 * DEBOUNCE_MS);
+        assert_eq!(drag.generation(), sent + 3, "and nothing after the release");
+    }
+
+    // Let go after the whole print of a pause: nothing is owed.
+    let (app, state, _worker, _) = film_setup();
+    let drag = Held::press(app, &state, EXPOSURE);
+    drag.press_answered();
+    showing(&state, 0.378, true);
+    drag.to(10.0);
+    assert!(answer_reduced(&drag.app, drag.generation()));
+    wait(DEBOUNCE_MS + 50);
+    let whole = drag.generation();
+    answer(&drag.app, whole, true);
+    drag.release(10.0);
+    assert_eq!(drag.generation(), whole);
+
+    let (app, state, _worker, _) = held_setup(1);
+    let drag = Held::press(app, &state, CLARITY);
+    showing(&state, 0.378, true);
+    drag.to(10.0);
+    let held = drag.generation();
+    assert!(answer_reduced(&drag.app, held));
+    wait(3 * DEBOUNCE_MS);
+    assert_eq!(drag.generation(), held, "no film: as it was");
+}
+
+/// Under a film the whole print is asked for only once the reduced one
+/// of the drag's last move has landed, which stays up while it is made:
+/// at a release, with a move waiting or none, and at a pause with one
+/// waiting. A view zoomed in has it at once, and so has a drag whose last
+/// reduced develop failed.
+#[test]
+fn a_film_s_last_reduced_print_lands_before_the_whole_one() {
+    for (waits, pauses) in [(false, false), (true, false), (true, true)] {
+        let (app, state, worker, _) = film_setup();
+        let drag = Held::press(app, &state, EXPOSURE);
+        drag.press_answered();
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let mut last = drag.generation();
+        if waits {
+            drag.to(20.0);
+            assert_eq!(drag.generation(), last, "one in flight");
+        }
+        if pauses {
+            wait(DEBOUNCE_MS + 50);
+            assert_eq!(drag.generation(), last, "still in flight");
+            if !answer_reduced(&drag.app, last) {
+                return;
+            }
+            last += 1;
+        } else {
+            drag.release(if waits { 20.0 } else { 10.0 });
+            last += u64::from(waits);
+        }
+        let what = format!("waits {waits}, pauses {pauses}");
+        assert_eq!(drag.generation(), last, "{what}");
+        assert!(full_owed(&state.borrow()), "{what}: the last move's");
+        {
+            let st = state.borrow();
+            assert_eq!(st.develop.edit.light.exposure, drag.app.get_exposure());
+        }
+        // A frame drawn meanwhile asks for nothing more.
+        full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+        assert_eq!(drag.generation(), last, "{what}");
+        if !answer_reduced(&drag.app, last) {
+            return;
+        }
+        assert_eq!(drag.generation(), last + 1, "{what}: the whole one");
+        assert!(!full_owed(&state.borrow()));
+        answer(&drag.app, last + 1, false);
+        wait(3 * DEBOUNCE_MS);
+        assert_eq!(drag.generation(), last + 1, "{what}: and nothing after");
+    }
+
+    for zoomed in [true, false] {
+        let (app, state, worker, _) = film_setup();
+        let drag = Held::press(app, &state, EXPOSURE);
+        drag.press_answered();
+        showing(&state, 0.378, true);
+        drag.to(10.0);
+        let last = drag.generation();
+        drag.release(10.0);
+        assert_eq!(drag.generation(), last);
+        if zoomed {
+            showing(&state, 1.0, false);
+            full_when_due(&mut state.borrow_mut(), &drag.app, &worker);
+        } else {
+            crate::panel::deliver::deliver(
+                &drag.app,
+                crate::worker::Outcome::Failed {
+                    generation: last,
+                    message: "a test's".into(),
+                },
+            );
+        }
+        assert_eq!(drag.generation(), last + 1, "zoomed {zoomed}");
+        assert!(!full_owed(&state.borrow()));
+    }
+}
+
+/// The window's check of a film's sliders by itself: what the print is
+/// made by is developed reduced, one or several; with no film on, or
+/// with anything else moved beside them, in full.
+#[test]
+fn what_a_film_prints_by_is_developed_reduced() {
+    let (_app, state, _worker, _) = film_setup();
+    showing(&state, 0.378, true);
+    let was = {
+        let mut st = state.borrow_mut();
+        st.develop.edit.adjustments.push(Default::default());
+        st.develop.edit.clone()
+    };
+    let by = |on: bool, moved: fn(&mut Edit)| {
+        let mut st = state.borrow_mut();
+        let mut was = was.clone();
+        was.film.enabled = on;
+        st.develop.edit = was.clone();
+        moved(&mut st.develop.edit);
+        assert_ne!(was, st.develop.edit, "moved");
+        held_by(&mut st, &was)
+    };
+    let print: [fn(&mut Edit); 5] = [
+        |e| e.light.exposure += 0.2,
+        |e| {
+            e.effects.bloom.enabled = true;
+            e.effects.bloom.amount = 0.3;
+        },
+        |e| e.film.exposure += 0.2,
+        |e| e.film.grain_amount += 0.2,
+        |e| e.film.halation_amount += 0.2,
+    ];
+    for (i, moved) in print.into_iter().enumerate() {
+        assert_eq!(by(true, moved), Some(2), "{i}");
+        assert_eq!(by(false, moved), None, "{i} with no film");
+    }
+    assert_eq!(by(true, |e| e.detail.clarity = 0.2), Some(2), "a Detail's");
+    assert_eq!(by(true, |e| e.film.enabled = false), None, "switched off");
+    assert_eq!(by(true, |e| e.sharpen.radius += 0.1), None, "Sharpen");
+    assert_eq!(by(true, |e| e.light.tone.contrast += 0.1), None);
+    let beside = by(true, |e| {
+        e.light.exposure += 0.2;
+        e.noise.strength += 0.1;
+    });
+    assert_eq!(beside, None, "with another beside it");
+
+    // A mask that reads the picture, there before the move, reads the
+    // whole one, with every Detail slider at zero too; a drawn one reads
+    // none.
+    use greycard_edit::mask::{Component, Shape};
+    let under = |shape: Shape, moved: fn(&mut Edit)| {
+        let mut was = was.clone();
+        was.adjustments[0].mask.components.push(Component {
+            shape,
+            ..Default::default()
+        });
+        assert!(was.detail.options().is_none() && was.detail.dehaze_options().is_none());
+        let mut st = state.borrow_mut();
+        st.develop.edit = was.clone();
+        moved(&mut st.develop.edit);
+        held_by(&mut st, &was)
+    };
+    let drawn = Shape::Linear {
+        from: [0.5, 0.1],
+        to: [0.5, 0.4],
+        curvature: 0.0,
+    };
+    for (i, moved) in print.into_iter().enumerate() {
+        assert_eq!(under(Shape::color_at(20.0), moved), None, "{i}, color");
+        assert_eq!(under(drawn.clone(), moved), Some(2), "{i}, drawn");
+    }
 }
 
 /// The window's check by itself: an edit with nothing moved but the

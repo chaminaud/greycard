@@ -29,7 +29,10 @@
 //! disk reads the packet of a JPEG that has a raw of its stem beside it,
 //! and nothing else (`greycard_edit_io::ours`). What a move or a delete
 //! takes asks the raw's sidecar too ([`companions_carried`]), which
-//! records an export with no packet.
+//! records an export with no packet, and one another program has written
+//! over since; and the sidecar of every other raw of the stem beside it,
+//! since the picture may be an export of the `.dng` and yet pair with the
+//! `.cr3`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -51,7 +54,12 @@ pub fn stem_key(path: &Path) -> Option<String> {
     let raw =
         greycard_core::decode::is_raw_path(path) && !greycard_core::decode::always_yields(path);
     let pairs = raw || is_jpeg(path);
-    pairs.then(|| path.file_stem().map(|s| s.to_string_lossy().to_lowercase()))?
+    pairs.then(|| folded_stem(path))?
+}
+
+/// The name of `path` up to its last dot, case folded.
+fn folded_stem(path: &Path) -> Option<String> {
+    Some(path.file_stem()?.to_string_lossy().to_lowercase())
 }
 
 /// Where a raw stands among the raws of one stem for the JPEG beside
@@ -173,18 +181,42 @@ pub fn companions_on_disk(raw: &Path) -> Vec<PathBuf> {
 /// once: each raw among `files` that has companions, with them, in the
 /// order given. Files that are not raws are passed over.
 pub fn companions_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
-    companions_where(files, greycard_edit_io::ours::marked_beside)
+    companions_where(files, |raws, jpeg| {
+        greycard_edit_io::ours::marked_beside(raws[0], jpeg)
+    })
 }
 
 /// [`companions_of`] for what a move or a delete of the raws takes with
 /// them: an export of ours is left where it is by its packet or by the
-/// raw's record of it ([`greycard_edit_io::ours::export_of`]), one under
+/// record of it that the raw, or another raw of its stem beside it, has
+/// ([`greycard_edit_io::ours::export_of`]), one under
 /// Metadata None among them, whatever the files' times say: each
-/// JPEG of a raw's stem has its head read, once and kept, and the raw's
-/// sidecar is read for one with no packet of ours
+/// JPEG of a raw's stem has its head read, once and kept, and the raws'
+/// sidecars are read for one with no packet of ours
 /// ([`companions_carried_known`] spares both where the index knows).
 pub fn companions_carried(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
-    companions_where(files, greycard_edit_io::ours::export_of)
+    companions_where(files, export_of_any)
+}
+
+/// Whether `picture` is an export of ours made from one of `raws`, the
+/// raws of its stem beside it, or may be
+/// ([`greycard_edit_io::ours::export_of`]).
+fn export_of_any(raws: &[&Path], picture: &Path) -> bool {
+    raws.iter()
+        .any(|raw| greycard_edit_io::ours::export_of(raw, picture))
+}
+
+/// Whether `picture`, found to be `raw`'s companion before, stays now
+/// when the raw moves or goes, as [`companions_carried`] has it.
+pub fn stays(raw: &Path, picture: &Path) -> bool {
+    let dir = raw.parent().unwrap_or(Path::new(""));
+    let near = near(dir, &folded_stem(raw).into_iter().collect());
+    let others = near
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|p| greycard_core::decode::is_raw_path(p) && *p != raw);
+    let raws: Vec<&Path> = std::iter::once(raw).chain(others).collect();
+    export_of_any(&raws, picture)
 }
 
 /// [`companions_carried`] with what the index last knew of the files
@@ -197,13 +229,14 @@ pub fn companions_carried(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
 ///   the pass, the same time but another size, just written, or not in
 ///   the index), and one whose head will not read is left as one that
 ///   may be ours ([`greycard_edit_io::ours::may_be_marked`]).
-/// - A raw's sidecar is asked when its row says it records an export
-///   (on the frame or a version) or that its `.gcd` would not read whole
-///   or was a newer build's (where the read fails safe), when its `.gcd` is not the one the
-///   index read (one now where none was, none where one was, or another
-///   size or time), when that `.gcd` was written in the last
-///   [`SETTLING`] (an export recorded a moment ago, the index not caught
-///   up), or when the raw is not in the index.
+/// - The sidecar of each raw of the JPEG's stem is asked when its row
+///   says it records an export (on the frame or a version) or that its
+///   `.gcd` would not read whole or was a newer build's (where the read
+///   fails safe), when its `.gcd` is not the one the index read (one now
+///   where none was, none where one was, or another size or time), when
+///   that `.gcd` was written in the last [`SETTLING`] (an export recorded
+///   a moment ago, the index not caught up), or when the raw is not in
+///   the index.
 ///
 /// What is left to the rows is a file rewritten to the same size within
 /// the same tick of a coarse clock before the pass that read it, as any
@@ -225,7 +258,7 @@ pub fn companions_carried_known(
             .clone();
         marks.get(&folder.join(name))
     };
-    let ours = |raw: &Path, picture: &Path| {
+    let ours = |raws: &[&Path], picture: &Path| {
         let now = std::fs::metadata(picture).ok();
         let vouched = |m: &crate::Mark| {
             now.as_ref().is_some_and(|now| {
@@ -239,9 +272,11 @@ pub fn companions_carried_known(
         if marked {
             return true;
         }
-        let ask =
-            known(raw).is_none_or(|m| m.exported || m.sidecar_unsure || !sidecar_as_read(raw, m));
-        ask && greycard_edit_io::ours::recorded_beside(raw, picture)
+        raws.iter().any(|raw| {
+            let ask = known(raw)
+                .is_none_or(|m| m.exported || m.sidecar_unsure || !sidecar_as_read(raw, m));
+            ask && greycard_edit_io::ours::recorded_beside(raw, picture)
+        })
     };
     companions_where(files, ours)
 }
@@ -280,10 +315,12 @@ fn sidecar_as_read(raw: &Path, mark: &crate::Mark) -> bool {
     }
 }
 
-/// [`companions_of`] with `ours` as [`pairs_where`] takes it.
+/// [`companions_of`] with `ours` saying which JPEG is an export of ours,
+/// told the raw it would pair with and then every other raw of its stem
+/// beside it, an `.ORI` among them.
 fn companions_where(
     files: &[PathBuf],
-    ours: impl Fn(&Path, &Path) -> bool + Copy,
+    ours: impl Fn(&[&Path], &Path) -> bool,
 ) -> Vec<(PathBuf, Vec<PathBuf>)> {
     let mut by_folder: Vec<(&Path, Vec<&PathBuf>)> = Vec::new();
     for f in files
@@ -300,6 +337,23 @@ fn companions_where(
     for (dir, raws) in by_folder {
         let stems: HashSet<String> = raws.iter().filter_map(|r| stem_key(r)).collect();
         let near = near(dir, &stems);
+        let mut of_stem: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for p in near
+            .iter()
+            .filter(|p| greycard_core::decode::is_raw_path(p))
+        {
+            if let Some(stem) = folded_stem(p) {
+                of_stem.entry(stem).or_default().push(p.clone());
+            }
+        }
+        let ours = |raw: &Path, jpeg: &Path| {
+            let others = folded_stem(jpeg).and_then(|s| of_stem.get(&s));
+            let others = others.into_iter().flatten().map(PathBuf::as_path);
+            let raws: Vec<&Path> = std::iter::once(raw)
+                .chain(others.filter(|p| *p != raw))
+                .collect();
+            ours(&raws, jpeg)
+        };
         for (raw, with) in pair_where(near, false, ours).companions {
             found.insert(raw, with);
         }
@@ -341,9 +395,9 @@ thread_local! {
     static LISTINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The files in `dir` (spelled as given, "" for the working folder)
-/// whose pairing stem is one of `stems`, by name: a link to a file
-/// counts, a folder does not.
+/// The raws and JPEGs in `dir` (spelled as given, "" for the working
+/// folder) whose stem is one of `stems`, by name, an `.ORI` among them:
+/// a link to a file counts, a folder does not.
 fn near(dir: &Path, stems: &HashSet<String>) -> Vec<PathBuf> {
     let read = if dir.as_os_str().is_empty() {
         Path::new(".")
@@ -360,7 +414,8 @@ fn near(dir: &Path, stems: &HashSet<String>) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
         .map(|e| dir.join(e.file_name()))
         .filter(|p| crate::is_indexed_path(p))
-        .filter(|p| stem_key(p).is_some_and(|s| stems.contains(&s)) && !p.is_dir())
+        .filter(|p| greycard_core::decode::is_raw_path(p) || is_jpeg(p))
+        .filter(|p| folded_stem(p).is_some_and(|s| stems.contains(&s)) && !p.is_dir())
         .collect();
     near.sort();
     near
@@ -791,6 +846,46 @@ mod tests {
             companions_of(std::slice::from_ref(&raw)),
             [(raw, vec![out])]
         );
+    }
+
+    /// A JPEG pairs with one raw of its stem, but may be an export of
+    /// another: the `.dng` beside the `.cr3`, or the `.ORI` beside the
+    /// `.ORF`. Recorded by any of them it stays, whichever raws go; with
+    /// no record it goes with the raw it pairs with.
+    #[test]
+    fn an_export_of_another_raw_of_the_stem_is_no_companion() {
+        use greycard_core::testing::exports;
+        let dir = crate::index::tests::scratch("pairs-two-raws");
+        for name in ["A.CR3", "A.DNG", "B.ORF", "B.ORI", "C.CR3", "C.DNG"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        for (raw, out) in [("A.DNG", "A.jpg"), ("B.ORI", "B.jpg")] {
+            let mut sidecar = greycard_edit::Sidecar::default();
+            let edit = sidecar.current().clone();
+            let record = greycard_edit::Exported {
+                file: dir.join(out).to_string_lossy().into_owned(),
+                at: 1,
+                ..Default::default()
+            };
+            assert!(sidecar.record_export(&edit, record));
+            sidecar.save(&dir.join(raw)).unwrap();
+        }
+        for name in ["A.jpg", "B.jpg", "C.JPG"] {
+            std::fs::write(dir.join(name), exports::plain_jpeg()).unwrap();
+        }
+        let raws = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(|n| dir.join(n)).collect() };
+        let all = raws(&["A.CR3", "A.DNG", "B.ORF", "B.ORI", "C.CR3", "C.DNG"]);
+        let camera = [(dir.join("C.CR3"), vec![dir.join("C.JPG")])];
+        let none = HashMap::new();
+        for files in [all.clone(), raws(&["A.CR3", "B.ORF", "C.CR3"])] {
+            assert_eq!(companions_carried(&files), camera);
+            assert_eq!(companions_carried_known(&files, &none), camera);
+        }
+        assert!(stays(&dir.join("A.CR3"), &dir.join("A.jpg")));
+        assert!(stays(&dir.join("B.ORF"), &dir.join("B.jpg")));
+        assert!(!stays(&dir.join("C.CR3"), &dir.join("C.JPG")));
+        // The pairs a listing shows are by the names, as before.
+        assert_eq!(companions_of(&all).len(), 3);
     }
 
     /// The one-folder listings over a synthetic library of 100,000

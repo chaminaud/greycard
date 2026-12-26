@@ -595,6 +595,15 @@ pub struct Line {
     /// a state is one placed by hand. Written as `sources`, left out
     /// when there are none, and read loosely.
     pub(crate) sources: Sources,
+    /// The id of the state that is the frame's start, where that start
+    /// is not one a frame has with no setting behind it (a default
+    /// preset): what a frame's edited mark and its Reset go by
+    /// ([`Self::noted_start`]). Made with the root ([`Self::record_root`]),
+    /// or at a state brought back to the start ([`Self::note_start`]).
+    /// Written as `start`, left out when none, and read loosely. An id
+    /// and not a switch, so a join that puts another copy's first state
+    /// in its place does not take that one for the start.
+    pub(crate) start_id: Option<String>,
     /// How many of the file's states could not be read (§724): a
     /// later build's difference this reader does not wholly understand,
     /// or one whose base is gone. Not written; while there are any, the
@@ -848,6 +857,8 @@ struct LineIn {
     cleared: BTreeMap<String, u64>,
     #[serde(deserialize_with = "meta::loose")]
     sources: Sources,
+    #[serde(rename = "start", deserialize_with = "meta::loose")]
+    start_id: Option<String>,
     #[serde(rename = "#unread")]
     unread: usize,
 }
@@ -876,6 +887,7 @@ impl From<LineIn> for Line {
             snapshots_removed,
             cleared,
             mut sources,
+            start_id,
             unread,
         } = read;
         // An offset too large for an f32 reads as infinite, which writes
@@ -924,6 +936,7 @@ impl From<LineIn> for Line {
             recorded,
             seeded: false,
             sources,
+            start_id: start_id.filter(|_| recorded),
             unread,
         };
         line.parents_read_at_nine();
@@ -975,6 +988,8 @@ pub(crate) struct LineOut<'a> {
     pub(crate) cleared: Option<&'a BTreeMap<String, u64>>,
     #[serde(skip_serializing_if = "Sources::is_empty")]
     pub(crate) sources: &'a Sources,
+    #[serde(rename = "start", skip_serializing_if = "Option::is_none")]
+    pub(crate) start_id: Option<&'a str>,
 }
 
 impl Serialize for Line {
@@ -1006,6 +1021,7 @@ impl Serialize for Line {
             snapshots_removed: &self.snapshots_removed,
             cleared: Some(&self.cleared).filter(|c| recorded && !c.is_empty()),
             sources: &self.sources,
+            start_id: self.start_id.as_deref().filter(|_| recorded),
         }
         .serialize(serializer)
     }
@@ -1039,10 +1055,12 @@ impl PartialEq for Line {
             recorded,
             seeded: _,
             sources,
+            start_id,
             unread: _,
         } = self;
         *recorded == other.recorded
             && *sources == other.sources
+            && *start_id == other.start_id
             && current_written.same(current, &other.current_written, &other.current)
             && *current_order == other.current_order
             && *current_label == other.current_label
@@ -1809,6 +1827,15 @@ impl Line {
         Some(line)
     }
 
+    /// [`Self::of`] with `edit` the frame's start, noted as such where
+    /// no frame has it of itself: a file made from a frame that was at
+    /// its own start, a default preset in it.
+    pub fn of_start(edit: Edit, turn: u8) -> Option<Self> {
+        let mut line = Self::start(edit, turn)?;
+        line.record_root();
+        Some(line)
+    }
+
     /// A line nobody developed (§724), starting at `edit`, as shown
     /// under the frame's turn `turn`: no state recorded, nothing of it
     /// written, until something needs one. None for a copy marked as
@@ -1883,19 +1910,22 @@ impl Line {
     /// The start of a line nobody developed (§724), as its reader makes
     /// it from the settings and the frame; one with a recorded state is
     /// left as it is, unless a build before version 10 wrote it untouched
-    /// at this very start ([`Self::untouched_at`]): then it holds no
-    /// state from here on, its learned blend kept, so the picture is
-    /// the one it was.
-    pub(crate) fn set_start(&mut self, start: &Edit) {
+    /// at the start it has with no default preset, `plain`
+    /// ([`Self::untouched_at`]): then it holds no state from here on, its
+    /// learned blend kept, and is at `start` as any frame nobody
+    /// developed is. Never judged by a default preset's start: a state
+    /// that comes to it was made, whatever the setting says since.
+    pub(crate) fn set_start(&mut self, start: &Edit, plain: &Edit) {
         let mut start = start.clone();
         start.placed_under = 0;
         start.unturned = false;
         if self.recorded {
-            if !self.untouched_at(&start) {
+            if !self.untouched_at(plain) {
                 return;
             }
             start.noise.learned_strength = self.current.noise.learned_strength;
             self.recorded = false;
+            self.start_id = None;
             self.current_id = None;
             self.current_parent = None;
             // Nor its id, when it moved, or what it undid, which such a
@@ -1980,7 +2010,9 @@ impl Line {
     /// The start recorded whole as the line's root, when there is no
     /// state yet (§724): what a step, an export record, or a snapshot
     /// does first. Its id is made from it as written,
-    /// after no state.
+    /// after no state. A start no frame has of itself (one with a
+    /// default preset in it) is noted as the start beside it, so the
+    /// line still knows it once the setting has moved on.
     pub(crate) fn record_root(&mut self) {
         if self.recorded {
             return;
@@ -1992,6 +2024,68 @@ impl Line {
             &self.current_written.edit(&self.current),
             self.current_label.as_deref(),
         ));
+        self.start_id = self
+            .current_id
+            .clone()
+            .filter(|_| !self.current.is_plain_start());
+    }
+
+    /// The current state noted as the frame's start, for a line that
+    /// knows none ([`Self::noted_start`]): a reset to a start made
+    /// afresh, or a copy of a state at its own line's start. Nothing for
+    /// a start a frame has with no default preset, which needs no note.
+    pub fn note_start(&mut self) {
+        if self.recorded && self.noted_start().is_none() && !self.current.is_plain_start() {
+            self.fill_ids();
+            self.start_id.clone_from(&self.current_id);
+        }
+    }
+
+    /// The frame's start, where this line knows it: the start itself of
+    /// a line nobody developed, or the state noted as such, the root of
+    /// one recorded over it ([`Self::start_id`]). None for a line begun
+    /// at what a frame starts from with no default preset
+    /// ([`Edit::raw_defaults`], [`Edit::picture_defaults`]), and for one
+    /// whose first state is no start (a version's copy, a join's). A raw
+    /// begun at exactly a picture's start is told by that state itself:
+    /// a picture's line, which has it too, is never asked
+    /// (`greycard_library::is_untouched`).
+    pub fn noted_start(&self) -> Option<&Edit> {
+        if !self.recorded {
+            return Some(&self.current);
+        }
+        if let Some(id) = self.start_id.as_deref()
+            && let Some((start, _)) = self.states_by_id().find(|(_, i)| *i == Some(id))
+        {
+            return Some(start);
+        }
+        let first = self.state(0)?;
+        first
+            .develops_but_blend(&Edit::for_picture())
+            .then_some(first)
+    }
+
+    /// Each state with its id, as [`Self::states`] orders them but for
+    /// the redo's.
+    fn states_by_id(&self) -> impl Iterator<Item = (&Edit, Option<&str>)> {
+        fn one(s: &Step) -> (&Edit, Option<&str>) {
+            (&s.edit, s.id.as_deref())
+        }
+        self.history
+            .iter()
+            .map(one)
+            .chain(std::iter::once((&self.current, self.current_id.as_deref())))
+            .chain(self.redo.iter().map(one))
+    }
+
+    /// `start_id` as a join of `a` and `b` leaves it: the one either
+    /// noted, when this line, the join, has that state.
+    pub(crate) fn join_start(&mut self, a: &Line, b: &Line) {
+        self.start_id = [a, b]
+            .into_iter()
+            .filter_map(|l| l.start_id.as_deref())
+            .find(|id| self.states_by_id().any(|(_, i)| i == Some(*id)))
+            .map(str::to_string);
     }
 
     /// Whether a build before version 10 wrote this line's one state as
@@ -2702,6 +2796,22 @@ impl Line {
             }
             None => false,
         }
+    }
+
+    /// Note that `exported` was written from the start of a line nobody
+    /// developed, with no root recorded for it: beside the last export,
+    /// the line keeps the last to each file, so a run that writes a JPEG
+    /// and then a PNG still knows the JPEG for its own. One a file, not
+    /// one an export, so a script run every night adds nothing.
+    pub fn record_export_of_start(&mut self, exported: Exported) {
+        if let Some(last) = &self.last_export
+            && !self.current_exports.iter().any(|e| e.is(last))
+        {
+            self.current_exports.push(last.clone());
+        }
+        self.current_exports.retain(|e| e.file != exported.file);
+        self.current_exports.push(exported.clone());
+        self.keep_last_export(exported);
     }
 
     /// Note that the raw was handed to an app with `edit`, on the state
@@ -3497,6 +3607,10 @@ impl Line {
                 &mut s.id,
                 &mut s.parent,
             );
+        }
+        // A start that named the look is the start still.
+        if let Some(new) = self.start_id.as_ref().and_then(|id| moved.get(id)) {
+            self.start_id = Some(new.clone());
         }
         renamed
     }

@@ -414,13 +414,86 @@ pub(crate) fn actual_pixels_changed(st: &State, app: &App) {
 }
 
 /// A raw's new edit with the lens section on or off: kept as flipped,
-/// and taken at once by every frame held that nobody has developed
-/// (issue 327), the one on screen included, which the panel then shows
-/// and develops; a frame with a recorded edit keeps its own.
+/// and taken at once ([`starts_changed`]).
 pub(crate) fn lens_on_new_changed(st: &mut State, app: &App) {
     let on = app.get_lens_on_new();
     st.window.lens_on_new = on;
     keep(st, |s| s.shared.lens_on_new = on);
+    tracing::info!(
+        "lens corrections on new edits: {}",
+        if on { "on" } else { "off" }
+    );
+    starts_changed(st, app);
+}
+
+/// The default preset chosen at `index` of the Settings sheet's row
+/// ([`show_default_preset`]), none's the first: kept as chosen, and
+/// taken at once ([`starts_changed`]).
+pub(crate) fn default_preset_chosen(st: &mut State, app: &App, index: usize) {
+    let keys = default_preset_keys(st);
+    let Some((key, _)) = keys.get(index) else {
+        return;
+    };
+    set_default_preset(st, key.clone());
+    starts_changed(st, app);
+}
+
+/// The default preset is the one the store keys `key` from now on, empty
+/// for none: kept in the settings, and nothing else done yet.
+pub(crate) fn set_default_preset(st: &mut State, key: String) {
+    tracing::info!(
+        "the default preset: {}",
+        if key.is_empty() { "none" } else { &key }
+    );
+    keep(st, |s| s.shared.default_preset.clone_from(&key));
+    st.window.default_preset = key;
+}
+
+/// The default preset's row: each preset of the store by its key and
+/// the name it shows, none's empty and first. One chosen whose file is
+/// not there or will not read is last, by its file's name, so the row
+/// says what the settings hold.
+fn default_preset_keys(st: &State) -> Vec<(String, String)> {
+    let store = st.develop.preset_store.as_ref();
+    let none = (String::new(), crate::panel::import::no_preset());
+    let mut keys: Vec<(String, String)> = std::iter::once(none)
+        .chain(st.develop.presets.iter().filter_map(|e| {
+            let key = store?.key_of(&e.path)?;
+            Some((key, e.preset.name.clone()))
+        }))
+        .collect();
+    let chosen = &st.window.default_preset;
+    if !keys.iter().any(|(k, _)| k == chosen) {
+        let name = greycard_edit::preset::stem_name(std::path::Path::new(chosen));
+        keys.push((chosen.clone(), name));
+    }
+    keys
+}
+
+/// The Settings sheet's default preset row, as the store and the
+/// settings stand.
+pub(crate) fn show_default_preset(st: &State, app: &App) {
+    let keys = default_preset_keys(st);
+    let at = keys
+        .iter()
+        .position(|(k, _)| *k == st.window.default_preset)
+        .unwrap_or(0);
+    let names: Vec<slint::SharedString> = keys.into_iter().map(|(_, name)| name.into()).collect();
+    app.set_default_preset_names(slint::ModelRc::new(slint::VecModel::from(names)));
+    app.set_default_preset_index(at as i32);
+}
+
+/// What a raw's new edit starts from may be another now (the lens
+/// switch flipped, the default preset chosen, saved over, moved, or
+/// gone): read again, and taken at once by every frame held that nobody
+/// has developed (issue 327), the one on screen included, which the
+/// panel then shows and develops; a frame with a recorded edit keeps its
+/// own.
+pub(crate) fn starts_changed(st: &mut State, app: &App) {
+    let store = st.develop.preset_store.clone();
+    if !st.window.read_starts(store.as_ref()) {
+        return;
+    }
     // A change on the panel not yet at rest is the frame's develop: kept
     // first, as leaving the frame keeps it, so the frame keeps its own;
     // its save, waiting on the panel to rest, is done with, or it would
@@ -439,20 +512,33 @@ pub(crate) fn lens_on_new_changed(st: &mut State, app: &App) {
         crate::panel::history::show_history(st, app);
     }
     let followed = crate::rows::follow_fresh(st);
-    // A neighbor read first, or made, under the switch as it was is
+    // A neighbor read first, or made, under the start as it was is
     // sent again as its open would now send it.
     crate::panel::browser::neighbors_moved(st);
+    // And Compare's tiles on Developed, with what their opens would.
+    if st.culling.cull.is_some()
+        && let Some(worker) = crate::WORKER.with(|w| w.borrow().clone())
+    {
+        crate::panel::browser::send_near(st, &worker);
+        crate::panel::cull::cull_refresh(st);
+    }
     tracing::info!(
-        "lens corrections on new edits: {}; {} frame(s) held follow",
-        if on { "on" } else { "off" },
+        "what new edits start from changed; {} frame(s) held follow",
         followed.len()
     );
+    // An edited frame's Original may be made by the settings too
+    // (`reset::original_of`).
+    if crate::panel::original::start_moved(st) {
+        crate::panel::original::drop_picture(st);
+    }
     if let Some(c) = st.current
         && st.file_at(c).is_some_and(|f| followed.contains(&f))
-        && crate::rows::panel_is_frames(st, c)
-        && st.line(c).is_some_and(|l| !l.recorded())
     {
-        crate::panel::history::show_settled_later(app);
+        // Its Original is another picture.
+        crate::panel::original::drop_picture(st);
+        if crate::rows::panel_is_frames(st, c) && st.line(c).is_some_and(|l| !l.recorded()) {
+            crate::panel::history::show_settled_later(app);
+        }
     }
 }
 
@@ -666,6 +752,15 @@ fn on_the_cache(
     }
 }
 
+/// Re-request Compare tile develops after the thumbnail cache is re-enabled.
+pub(crate) fn cache_on_again() {
+    let state = crate::STATE.with(|s| s.borrow().clone());
+    let worker = crate::WORKER.with(|w| w.borrow().clone());
+    if let (Some(state), Some(worker)) = (state, worker) {
+        crate::panel::cull::tiles_ask_again(&mut state.borrow_mut(), &worker);
+    }
+}
+
 /// The cap field's text as megabytes: a whole number, spaces allowed
 /// around it, or `None`.
 pub(crate) fn cap_typed(text: &str) -> Option<u64> {
@@ -815,6 +910,7 @@ fn show_about(app: &App) {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
+    crate::panel::missing::install(app, state);
     show_about(app);
     // An About folder clicked opens in the file manager; one not made
     // yet (no log written, no cache kept) is made first, so the click
@@ -1002,8 +1098,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // applies the newest cap, so the last one typed wins.
             let caps = worker.thumb_caps_shared();
             on_the_cache(&app, &worker, move |c| {
-                if let Some((cap, _)) = *caps.lock().expect("thumbnail caps") {
+                // Let go of the caps before trimming: Compare reads them on
+                // every draw.
+                let cap = caps.lock().expect("thumbnail caps").map(|(cap, _)| cap);
+                if let Some(cap) = cap {
                     c.set_cap(cap);
+                }
+                // Cache was off, so Compare tiles need their develops requested again.
+                if kept == 0 {
+                    let _ = slint::invoke_from_event_loop(cache_on_again);
                 }
             });
         });
@@ -1045,7 +1148,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             apply_thumb_cache(&app, CacheShown::Counting);
             let caps = worker.thumb_caps_shared();
             on_the_cache(&app, &worker, move |c| {
-                if let Some((_, cap)) = *caps.lock().expect("thumbnail caps") {
+                // Let go of the caps before trimming: Compare reads them on
+                // every draw.
+                let cap = caps.lock().expect("thumbnail caps").map(|(_, cap)| cap);
+                if let Some(cap) = cap {
                     c.set_preview_cap(cap);
                 }
             });
@@ -1115,6 +1221,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_jpegs_apart(st.views.jpegs_apart);
             app.set_crop_start(st.develop.crop_start.name().into());
             app.set_lens_on_new(st.window.lens_on_new);
+            show_default_preset(&st, &app);
             app.set_settings_author(st.window.author.as_str().into());
             app.set_settings_copyright(st.window.copyright.as_str().into());
             crate::panel::retouch::show_patches(&st, &st.develop.edit, &app);
@@ -1126,6 +1233,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_update_note("".into());
             }
             show_elsewhere(&st, &app);
+            crate::panel::missing::show(&st, &app, String::new());
             crate::panel::assets::show_presets_missing(&st, &app);
             drop(st);
             crate::panel::models::show(&mut state.borrow_mut(), &app);
@@ -1286,6 +1394,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_lens_on_new_changed(move || {
             if let Some(app) = app_weak.upgrade() {
                 lens_on_new_changed(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
+    // The default preset: kept as chosen, for the same raws.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_default_preset_chosen(move |index| {
+            if let (Some(app), Ok(index)) = (app_weak.upgrade(), usize::try_from(index)) {
+                default_preset_chosen(&mut state.borrow_mut(), &app, index);
             }
         });
     }

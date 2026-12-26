@@ -1465,6 +1465,8 @@ fn a_texture_read_through_a_turn_is_the_turned_texture() {
             height: h / scale,
             scale,
             range: greycard_render::finish::plane_range(&data),
+            cells: data.iter().map(|v| 1.3 * v).collect(),
+            hold: data.iter().map(|v| 0.1 + 0.5 * v.abs()).collect(),
             data,
             picture: None,
         }
@@ -1854,7 +1856,12 @@ fn midtones_parity(source: Source) {
             .collect(),
     };
     let mut guide = guide_plane(&seen);
-    for v in &mut guide.data {
+    for v in guide
+        .data
+        .iter_mut()
+        .chain(&mut guide.cells)
+        .chain(&mut guide.hold)
+    {
         *v = half::f16::from_f32(*v).to_f32();
     }
     let mut renderer = Renderer::new(&device, &queue);
@@ -4102,7 +4109,12 @@ fn a_merges_pull_on_the_gpu_is_the_cpus() {
             .collect(),
     };
     let mut guide = guide_plane(&seen);
-    for v in &mut guide.data {
+    for v in guide
+        .data
+        .iter_mut()
+        .chain(&mut guide.cells)
+        .chain(&mut guide.hold)
+    {
         *v = half::f16::from_f32(*v).to_f32();
     }
     let source = Source::Scene(Baseline::DEFAULT.with_headroom(2.5));
@@ -8357,24 +8369,30 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
     let coarse = {
         let s = 4;
         let (gw, gh) = (w / s, h / s);
-        let data: Vec<f32> = (0..gh)
-            .flat_map(|y| (0..gw).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let block = (0..s * s).map(|k| native.data[(y * s + k / s) * w + x * s + k % s]);
-                block.sum::<f32>() / (s * s) as f32
-            })
-            .collect();
+        let over = |plane: &[f32]| -> Vec<f32> {
+            (0..gh)
+                .flat_map(|y| (0..gw).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let block = (0..s * s).map(|k| plane[(y * s + k / s) * w + x * s + k % s]);
+                    block.sum::<f32>() / (s * s) as f32
+                })
+                .collect()
+        };
+        let (data, cells) = (over(&native.data), over(&native.cells));
+        let hold = over(&native.hold);
         greycard_render::finish::Guide {
             width: gw,
             height: gh,
             scale: s,
             range: greycard_render::finish::plane_range(&data),
             data,
+            cells,
+            hold,
             picture: None,
         }
     };
     let guides = [native, coarse].map(|mut g| {
-        for v in &mut g.data {
+        for v in g.data.iter_mut().chain(&mut g.cells).chain(&mut g.hold) {
             *v = half::f16::from_f32(*v).to_f32();
         }
         g
@@ -9799,6 +9817,74 @@ fn the_shadows_paint_is_for_black_and_not_a_color_out_of_gamut() {
             black && nearly && past && bright,
             "{curve:?}: black {black}, nearly {nearly}, just past {past}, bright {bright}"
         );
+    }
+}
+
+/// Verify that `View::clipping` matches the CPU reference (`Clipping::view`)
+/// across all 27 channel combinations, overrides warnings and focus peaking,
+/// and treats out-of-bounds frame pixels as unclipped.
+#[test]
+fn an_ends_clipping_shows_in_the_pictures_place() {
+    let Some((device, queue)) = device("an_ends_clipping_shows_in_the_pictures_place") else {
+        return;
+    };
+    // 27 patches of 16 px covering every combination of {0, mid, clipped} per channel.
+    let (w, h) = (27 * 16usize, 32usize);
+    let step = |n: usize| [0.0, 0.2, 40.0][n % 3];
+    let mut data = Vec::with_capacity(w * h * 3);
+    for _ in 0..h {
+        for x in 0..w {
+            let i = x / 16;
+            data.extend_from_slice(&[step(i), step(i / 3), step(i / 9)]);
+        }
+    }
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(
+        &WorkingImage::from_data(w, h, data).unwrap(),
+        None,
+    ));
+    let mut shot = |v: &View| {
+        let t = renderer.render(w as u32, h as u32, v).0;
+        renderer.read_back(&t).unwrap()
+    };
+    let mut view = View::blank();
+    view.center = (w as f32 / 2.0, h as f32 / 2.0);
+    view.plane = (w as f32, h as f32);
+    view.frame_size = (w as f32, h as f32);
+    let bare = shot(&view);
+    for end in [ClipEnd::Highlights, ClipEnd::Shadows] {
+        let mut seen = std::collections::HashSet::new();
+        view.clipping = Some(end);
+        for busy in [false, true] {
+            view.warn = Warn {
+                shadows: busy,
+                highlights: busy,
+            };
+            view.peaking = busy.then_some([1.0, 0.0, 1.0]);
+            let shown = shot(&view);
+            for (at, (p, b)) in shown.pixels().zip(bare.pixels()).enumerate() {
+                let c = [b[0], b[1], b[2]].map(|v| f32::from(v) / 255.0);
+                let want = scope::Clipping::view(c, end);
+                assert_eq!([p[0], p[1], p[2]], want, "{end:?} at {at} of {:?}", b.0);
+                seen.insert(want);
+            }
+        }
+        assert!(
+            seen.contains(&[0; 3]) && seen.contains(&[0xff; 3]),
+            "{end:?}"
+        );
+        assert!(
+            seen.len() > 2,
+            "{end:?}: expected single-channel colors too, got {seen:?}"
+        );
+        // Out-of-bounds pixels past the picture's left edge must read as unclipped.
+        let mut past = view.clone();
+        past.empty_black = true;
+        past.frame_origin = (-64.0, 0.0);
+        let shown = shot(&past);
+        let nothing = scope::Clipping::view([0.5; 3], end);
+        let p = shown.get_pixel(8, 8);
+        assert_eq!([p[0], p[1], p[2]], nothing, "{end:?} past the edge");
     }
 }
 

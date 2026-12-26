@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::VERSION;
 use crate::migration::{migrate_line, refused};
 use crate::{
-    Edit, Exported, HandedOver, Line, Measured, Meta, Result, Version, mask, meta, retouch, sync,
-    versions, xmp,
+    Edit, Exported, HandedOver, Line, Measured, Meta, Result, Start, Starting, Version, mask, meta,
+    retouch, sync, versions, xmp,
 };
 
 /// What sits beside a file: the current edit, the ones before it,
@@ -76,6 +76,14 @@ pub struct Sidecar {
     /// should set it.
     #[serde(skip)]
     pub baseline: Option<meta::Facts>,
+    /// The meta and the turn as they were when the XMP beside the frame was last looked
+    /// at ([`Self::xmp_met`]), or as the sidecar was read where nobody
+    /// has looked, whatever has been saved here since: what a
+    /// save tells its own changes by where the XMP's mark does not say
+    /// what the file said ([`Self::xmp_base`]). Not written, not part of
+    /// equality, public as [`Self::baseline`] is.
+    #[serde(skip)]
+    pub xmp_read: Option<Box<xmp::Base>>,
     /// When the file this was read from was last written, seconds
     /// since the Unix epoch, as [`Self::read`] found it: the time a
     /// copy from before revisions is taken to have been saved at
@@ -111,7 +119,7 @@ pub struct Sidecar {
     /// seed on its own ([`Self::keep_starts_of`]). Not written, not part
     /// of equality, public as [`Self::baseline`] is.
     #[serde(skip)]
-    pub start: Edit,
+    pub start: Start,
     /// Quarter turns clockwise on top of the camera's orientation
     /// tag, 0 to 3: the frames a camera got wrong (shot straight
     /// down, a body with no sensor for it, a scan).
@@ -329,6 +337,7 @@ impl PartialEq for Sidecar {
             meta,
             meta_at,
             baseline: _,
+            xmp_read: _,
             modified: _,
             on_disk: _,
             as_revised: _,
@@ -875,7 +884,7 @@ impl Sidecar {
     /// The sidecar `raw` has, if there is one, wherever it is, a line
     /// nobody developed started at `start` (§724): the reader's, which
     /// holds the frame and the settings ([`Self::set_start`]).
-    pub fn load(raw: &Path, start: &Edit) -> Result<Option<Self>> {
+    pub fn load(raw: &Path, start: &dyn Starting) -> Result<Option<Self>> {
         let Some(path) = Self::find(raw) else {
             return Ok(None);
         };
@@ -922,7 +931,7 @@ impl Sidecar {
     /// turn as read are kept to stamp their times against at the next
     /// save. A line nobody developed is started at `start` (§724).
     /// Read as [`Self::bytes_at`] reads it.
-    pub fn read(path: &Path, start: &Edit) -> Result<Self> {
+    pub fn read(path: &Path, start: &dyn Starting) -> Result<Self> {
         // Before the read: a write landing between the two leaves a stat
         // older than the bytes, which the next checked save takes for a
         // change and compares, at the cost of a read.
@@ -939,6 +948,7 @@ impl Sidecar {
         sidecar.fill_ids();
         sidecar.pin_times();
         sidecar.baseline = Some(sidecar.facts());
+        sidecar.xmp_met();
         let stat = meta.map(|m| FileStat::from_meta(path, &m));
         sidecar.remember_bytes(stat, Some(Bytes::of(json.as_bytes())), false);
         Ok(sidecar)
@@ -961,7 +971,7 @@ impl Sidecar {
     /// A line nobody developed holds no state (§724): it is started at
     /// `start`, the reader's ([`Self::set_start`]). Every reader says it,
     /// so none hands on a start it made up.
-    pub fn from_json(json: &str, start: &Edit) -> Result<Self> {
+    pub fn from_json(json: &str, start: &dyn Starting) -> Result<Self> {
         Self::from_value(serde_json::from_str(json)?, start)
     }
 
@@ -976,7 +986,7 @@ impl Sidecar {
     /// build does not know as its default ([`crate::meta::newer_loose`]),
     /// and is never written ([`Self::read_only`]). A file with no floors
     /// is refused when any state is past this schema, as before them.
-    pub fn from_value(mut value: serde_json::Value, start: &Edit) -> Result<Self> {
+    pub fn from_value(mut value: serde_json::Value, start: &dyn Starting) -> Result<Self> {
         let floors = value.get("floors").map(Floors::read).unwrap_or_default();
         if floors.read > Floors::KNOWN {
             return Err(crate::Error::Newer(floors.read));
@@ -1179,17 +1189,17 @@ impl Sidecar {
     /// left as it is. What a reader does as it reads, and only then: a
     /// line read holds no start yet, and one started may have been
     /// seeded since, which a start given again would undo.
-    pub(crate) fn set_start(&mut self, start: &Edit) {
-        self.start = start.clone();
+    pub(crate) fn set_start(&mut self, start: &dyn Starting) {
+        self.start = Start::over(start.plain().clone(), start.start().clone());
         for line in self.each_line_mut() {
-            line.set_start(start);
+            line.set_start(start.start(), start.plain());
         }
     }
 
     /// A sidecar nothing has been written for, started at `start`
     /// (§724): no state recorded, and nothing of the line written until
     /// something records one.
-    pub fn starting_at(start: &Edit) -> Self {
+    pub fn starting_at(start: &dyn Starting) -> Self {
         let mut sidecar = Self::default();
         sidecar.set_start(start);
         sidecar
@@ -1251,6 +1261,46 @@ impl Sidecar {
     pub fn written_shape(&self) -> Option<Measured> {
         self.shape
             .filter(|_| self.needs_shape() || self.turn_owed.is_some())
+    }
+
+    /// The XMP beside the frame was written, and is marked by `mark`:
+    /// `took` what is written there when that took anything of another
+    /// program's, which is the frame's too. A turn of its is owed, as one
+    /// read that nothing could measure the frame for
+    /// ([`Self::turn_owed`]).
+    pub fn xmp_written(&mut self, mark: xmp::Adopted, took: Option<xmp::Taken>) {
+        self.xmp = Some(mark);
+        if let Some(xmp::Taken { meta, quarters }) = took {
+            self.meta = meta;
+            self.turn_owed = quarters.or(self.turn_owed);
+        }
+    }
+
+    /// The XMP beside the frame was just looked at, and the meta holds
+    /// what it had to say ([`Self::xmp_read`]).
+    pub fn xmp_met(&mut self) {
+        self.xmp_read = Some(Box::new(xmp::Base {
+            meta: self.meta.clone(),
+            stood: self.xmp.as_ref().and_then(|m| m.stood),
+            quarters: self.xmp_turn(),
+        }));
+    }
+
+    /// What the XMP and the frame last agreed on: what the mark says the
+    /// file said, or the frame's as the file was last looked at.
+    pub fn xmp_base(&self) -> Option<xmp::Base> {
+        xmp::Base::of(self.xmp.as_ref(), self.xmp_read.as_deref())
+    }
+
+    /// The XMP beside the frame last looked at when `held` looked, the
+    /// sidecar this one takes the place of: one come from another
+    /// machine's copy (or joined with it) was read beside the XMP there.
+    /// Its mark stays, though it is of that XMP: the mark is part of
+    /// equality, and one of our own here would make this another sidecar
+    /// than the copy it was taken from, joined and written back for
+    /// nothing.
+    pub fn xmp_met_as(&mut self, held: &Sidecar) {
+        self.xmp_read = held.xmp_base().map(Box::new);
     }
 
     /// The turn an XMP written beside the frame says: an owed one
@@ -2103,12 +2153,19 @@ impl Staged {
     /// a moment's hold on it ([`greycard_core::fs::rename_into_place`]).
     /// On a failure the old file is as it was and the temporary one
     /// goes.
-    pub fn commit(mut self) -> std::io::Result<()> {
-        greycard_core::fs::rename_into_place(&self.temp, &self.path).inspect_err(|e| {
-            log::warn!("{}", failed_words(Step::Rename, &self.temp, &self.path, e))
-        })?;
-        self.done = true;
-        Ok(())
+    pub fn commit(self) -> std::io::Result<()> {
+        self.commit_while(|| true).map(drop)
+    }
+
+    /// [`Self::commit`] while `still` holds, asked before each try
+    /// ([`greycard_core::fs::rename_into_place_while`]). False once it
+    /// does not: the file there stays, and the temporary one goes.
+    pub fn commit_while(mut self, still: impl FnMut() -> bool) -> std::io::Result<bool> {
+        self.done = greycard_core::fs::rename_into_place_while(&self.temp, &self.path, still)
+            .inspect_err(|e| {
+                log::warn!("{}", failed_words(Step::Rename, &self.temp, &self.path, e))
+            })?;
+        Ok(self.done)
     }
 
     /// [`Self::commit`] onto a name nothing is at: an error of kind
@@ -3529,6 +3586,9 @@ mod before_versions {
             // A mark from before the location was read.
             place: false,
             paths: false,
+            unturned: None,
+            said: None,
+            stood: None,
         });
         s.absorbed = vec!["00112233445566778899aabbccddeeff".into()];
         s.advance(&sync::Stamp {

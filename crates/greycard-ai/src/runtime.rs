@@ -1490,6 +1490,7 @@ pub fn open_fixed(
         providers,
         remember,
         fixed,
+        &[],
         |s, _| warm(s),
         |_| 1.0,
     )
@@ -1501,6 +1502,10 @@ pub fn open_fixed(
 /// one warm run on a provider does in the caller's units: the faster a
 /// unit is kept ([`quicker`]), and its time a unit is what the record
 /// keeps of each side ([`race_to_record`]).
+///
+/// Those of `providers` in `skip` are left unopened this once. The
+/// record is read and written as if they were not, so one side of a race
+/// opened alone is not timed, settles nothing, and loses nothing settled.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_raced(
     path: &Path,
@@ -1509,6 +1514,7 @@ pub(crate) fn open_raced(
     providers: &[Provider],
     remember: Option<Remembered<'_>>,
     fixed: &[(&str, i64)],
+    skip: &[Provider],
     mut warm: impl FnMut(&mut Session, Provider) -> ort::Result<()>,
     work: impl Fn(Provider) -> f64,
 ) -> Result<Loaded> {
@@ -1545,7 +1551,7 @@ pub(crate) fn open_raced(
         }
         _ => None,
     };
-    let order = match settled {
+    let mut order = match settled {
         Some(winner) => {
             log::info!(
                 "{name}: {} won the race at its last load; opened without one",
@@ -1555,6 +1561,7 @@ pub(crate) fn open_raced(
         }
         None => providers.to_vec(),
     };
+    order.retain(|p| !skip.contains(p));
     // The raced provider's session, its timed run and the run's work,
     // held while the provider after it is timed against it.
     let mut held: Option<(Loaded, f64, f64)> = None;
@@ -1758,6 +1765,126 @@ pub fn remembered_failure(
         plan(&entries, hash, provider, &adapter, &build),
         Some(record::Outcome::Failed { .. })
     )
+}
+
+/// What a load does on WebGPU ([`on_webgpu`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnWebGpu {
+    /// No session is opened there.
+    Nothing,
+    /// One is. `spare`: the provider it is to be raced against has not
+    /// failed the file, and could be opened in its place.
+    Opened { spare: bool },
+}
+
+/// What a load ([`open_raced`]) of the file named by `hash` on
+/// `providers`, its free dimensions `fixed`, does on WebGPU, by the
+/// record of earlier loads in `store_root`: for a caller that asks the
+/// card for its memory first. Nothing where the provider raced against
+/// it is on record as the winner, or WebGPU as failing the file. A
+/// winner that then fails to open has WebGPU opened after it all the
+/// same.
+pub(crate) fn on_webgpu(
+    store_root: &Path,
+    hash: &str,
+    providers: &[Provider],
+    fixed: &[(&str, i64)],
+) -> OnWebGpu {
+    if !providers.contains(&Provider::WebGpu) {
+        return OnWebGpu::Nothing;
+    }
+    let entries = record::read(store_root);
+    let shape = record::shape(fixed);
+    #[cfg(any(test, feature = "testing"))]
+    if crate::npu::by_test().is_some() {
+        let build = build_by_test(providers);
+        return on_webgpu_by(&entries, hash, providers, &build, &shape, adapter_by_test);
+    }
+    // The build's fingerprint is read off the loaded runtime; without
+    // one the load itself says why it fails.
+    if init().is_err() {
+        return OnWebGpu::Opened { spare: false };
+    }
+    let build = record::build_fingerprint(providers);
+    on_webgpu_by(&entries, hash, providers, &build, &shape, |p| {
+        p.adapter_identity()
+    })
+}
+
+/// [`on_webgpu`] of the entries on record, `adapter` naming each
+/// provider's.
+fn on_webgpu_by(
+    entries: &[record::Entry],
+    hash: &str,
+    providers: &[Provider],
+    build: &str,
+    shape: &str,
+    adapter: impl Fn(Provider) -> Option<String>,
+) -> OnWebGpu {
+    let failed = |p: Provider| {
+        adapter(p).is_some_and(|a| {
+            matches!(
+                plan(entries, hash, p, &a, build),
+                Some(record::Outcome::Failed { .. })
+            )
+        })
+    };
+    if failed(Provider::WebGpu) {
+        return OnWebGpu::Nothing;
+    }
+    match settled_race(entries, hash, providers, build, shape, &adapter) {
+        Some(Provider::WebGpu) => OnWebGpu::Opened { spare: false },
+        Some(_) => OnWebGpu::Nothing,
+        None => OnWebGpu::Opened {
+            spare: racer(providers).is_some_and(|(raced, _)| !failed(raced)),
+        },
+    }
+}
+
+/// The adapter and the build of a test's machine
+/// ([`crate::npu::set_by_test`]).
+#[cfg(any(test, feature = "testing"))]
+fn adapter_by_test(p: Provider) -> Option<String> {
+    (p != Provider::Cpu).then(|| format!("{} by test", p.name()))
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn build_by_test(providers: &[Provider]) -> String {
+    let names: Vec<_> = providers.iter().map(|p| p.name()).collect();
+    names.join(",")
+}
+
+/// A test's machine's record of `provider` in `store_root`: it ran the
+/// file named by `hash` in `run_us` at `fixed`, or failed it.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn record_by_test(
+    store_root: &Path,
+    hash: &str,
+    providers: &[Provider],
+    fixed: &[(&str, i64)],
+    provider: Provider,
+    run_us: Option<u64>,
+) {
+    let mut entries = record::read(store_root);
+    let entry = record::Entry {
+        model: "a test's".into(),
+        hash: hash.into(),
+        provider: provider.name().into(),
+        adapter: adapter_by_test(provider).expect("not the CPU"),
+        build: build_by_test(providers),
+        outcome: match run_us {
+            Some(_) => record::Outcome::Worked,
+            None => record::Outcome::Failed {
+                reason: "a test's".into(),
+            },
+        },
+        race: run_us.map(|run_us| record::Race {
+            shape: record::shape(fixed),
+            run_us,
+        }),
+    };
+    record::upsert(&mut entries, entry);
+    record::write(store_root, &entries);
 }
 
 /// Whether to skip the warm-up run: only for CPU, and only when it is
@@ -2716,6 +2843,53 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// WebGPU is opened unless the NPU is on record as the winner of
+    /// their race at this shape, or WebGPU as failing the file; and the
+    /// NPU could be opened in its place while the race is still to run
+    /// and it has not failed the file.
+    #[test]
+    fn webgpu_is_opened_unless_the_npu_won_or_it_failed() {
+        let at = "h=608,w=608";
+        let worked = || record::Outcome::Worked;
+        let on = |entries: &[record::Entry], providers: &[Provider]| {
+            on_webgpu_by(
+                entries,
+                "file-hash",
+                providers,
+                "CoreML,WebGPU,CPU greycard 0.9.1",
+                at,
+                |p| Some(format!("{} adapter", p.name())),
+            )
+        };
+        let npu = [Provider::Npu, Provider::WebGpu, Provider::Cpu];
+        let without = [Provider::WebGpu, Provider::Cpu];
+        let race = |npu_us, gpu| {
+            [
+                raced(Provider::Npu, at, npu_us, worked()),
+                raced(Provider::WebGpu, at, 500_000, gpu),
+            ]
+        };
+        let (spare, alone) = (
+            OnWebGpu::Opened { spare: true },
+            OnWebGpu::Opened { spare: false },
+        );
+        assert_eq!(on(&[], &npu), spare, "the race is still to run");
+        assert_eq!(on(&race(200_000, worked()), &npu), OnWebGpu::Nothing);
+        assert_eq!(on(&race(900_000, worked()), &npu), alone, "WebGPU won");
+        assert_eq!(on(&race(200_000, worked()), &without), alone, "no NPU");
+        let mut other = race(200_000, worked());
+        other[0].race.as_mut().unwrap().shape = "h=704,w=704".into();
+        assert_eq!(on(&other, &npu), spare, "timed at another shape");
+        let lost = || record::Outcome::Failed {
+            reason: "lost".into(),
+        };
+        assert_eq!(on(&race(900_000, lost()), &npu), OnWebGpu::Nothing);
+        assert_eq!(on(&race(900_000, lost()), &without), OnWebGpu::Nothing);
+        let mut npu_failed = race(200_000, worked());
+        npu_failed[0].outcome = lost();
+        assert_eq!(on(&npu_failed, &npu), alone, "the NPU failed the file");
     }
 
     /// What a load writes for its race: a timed run its own, an

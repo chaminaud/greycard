@@ -78,7 +78,7 @@ impl Ai {
     /// slot, told apart by the print kept in each of its files, which
     /// hold [`BASES_A_SLOT`] bases. A virtual copy with the same base
     /// is the same fill.
-    fn fill_path(
+    pub(super) fn fill_path(
         &self,
         patch: &Patch,
         region: &Region,
@@ -131,7 +131,7 @@ impl Ai {
         let print = window_print(image, region, window);
         if let Some(path) = self.fill_path(patch, region, size, window) {
             self.let_go_of_earlier(patch, region, size, window);
-            write_slot(
+            let wrote = write_slot(
                 &path,
                 made,
                 size,
@@ -140,6 +140,9 @@ impl Ai {
                 &print,
                 &data,
             );
+            if wrote {
+                self.mark_made(patch, region, size, window, &print);
+            }
         }
         let hidden = self.hidden_key(window, size);
         // LaMa's kept from before the remove took the window has served
@@ -177,6 +180,11 @@ impl Ai {
 /// in one smooth surface made that surface, whatever the model drew
 /// there ([`greycard_ai::remove::surfaced`]); 9, that surface made only
 /// where the surround decides it and the model departs from it.
+///
+/// Not raised for the fills at a frame's edge, past white, and in
+/// texture mended on 2026-12-24: most fills come out as they were, and
+/// one kept from before keeps its look until its patch or the picture
+/// under it changes, or it is remade.
 pub(super) const FILL_VERSION: u8 = 9;
 
 /// The version before the print was kept in the file, whose file holds

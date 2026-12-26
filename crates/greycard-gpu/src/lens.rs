@@ -9,17 +9,24 @@
 //! the CPU, which the guide, the retouch and the export read, so there
 //! are no halves on this path. The output is made a band of rows at a
 //! time into a texture of about 64 MB, each band read back while the
-//! next is drawn, so the run holds the input (720 MB at 45 MP) and
+//! next is drawn, so the run holds the input (540 MB at 45 MP) and
 //! two bands rather than a second whole frame.
+//!
+//! Corrections one after another ([`Context::correct_lenses`]) go up
+//! once and come back once: each but the last is drawn into a second
+//! picture on the device, which the next reads. So a run of them holds
+//! one picture more than a single one does, 12 bytes a pixel, however
+//! many they are.
 
 use greycard_core::develop::lens::{Distortion, LensCorrection, LensStats};
 use greycard_core::image::WorkingImage;
 use rayon::prelude::*;
 
 use crate::plumbing::{
-    PICTURE, Uniforms, groups, layout, picture_view, pipeline, storage_texture, uniform,
+    PICTURE, PICTURE_OUT, Uniforms, groups, layout, layout_at, picture_texture, picture_view,
+    pipeline, storage_texture, uniform,
 };
-use crate::{Context, Error, Result};
+use crate::{Context, Error, Result, build_once};
 
 /// The shader's uniform, laid out as WGSL lays it out.
 #[repr(C)]
@@ -125,6 +132,36 @@ impl Pipelines {
     }
 }
 
+/// The pipeline of a correction with another after it, built the first
+/// time two are run at once.
+pub(crate) struct Whole {
+    layout: wgpu::BindGroupLayout,
+    correct: wgpu::ComputePipeline,
+}
+
+impl Whole {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lens whole"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("lens.wgsl").into()),
+        });
+        let layout = layout_at(
+            device,
+            "lens whole",
+            &[(0, uniform(true)), (1, PICTURE), (3, PICTURE_OUT)],
+        );
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lens whole"),
+            bind_group_layouts: &[Some(&layout)],
+            ..Default::default()
+        });
+        Self {
+            correct: pipeline(device, &module, &pl, "correct_whole"),
+            layout,
+        }
+    }
+}
+
 /// The bytes a band of output is drawn in, about.
 const BAND_BYTES: u32 = 64 << 20;
 
@@ -151,38 +188,166 @@ impl Context {
         correction: &LensCorrection,
         band_rows: Option<u32>,
     ) -> Result<(WorkingImage, LensStats)> {
+        let (out, stats) = self.correct_lenses_at_once(image, &[*correction], band_rows)?;
+        Ok((out, stats[0]))
+    }
+
+    /// `corrections` one after another, as [`Context::correct_lens`]
+    /// makes each of what the one before it made, to the bit: the
+    /// picture uploaded once and read back once. A card without the
+    /// memory for the second picture that takes makes them one trip
+    /// each. No corrections give the picture back.
+    pub fn correct_lenses(
+        &self,
+        image: &WorkingImage,
+        corrections: &[LensCorrection],
+    ) -> Result<(WorkingImage, Vec<LensStats>)> {
+        match self.correct_lenses_at_once(image, corrections, None) {
+            Err(Error::OutOfMemory { error, .. }) if corrections.len() > 1 => {
+                log::debug!(
+                    "{} lens corrections at once: {error}; a trip each",
+                    corrections.len()
+                );
+            }
+            made => return made,
+        }
+        let mut stats = Vec::with_capacity(corrections.len());
+        let mut out: Option<WorkingImage> = None;
+        for c in corrections {
+            let (made, s) = self.correct_lens(out.as_ref().unwrap_or(image), c)?;
+            out = Some(made);
+            stats.push(s);
+        }
+        Ok((out.expect("more than one correction"), stats))
+    }
+
+    fn correct_lenses_at_once(
+        &self,
+        image: &WorkingImage,
+        corrections: &[LensCorrection],
+        band_rows: Option<u32>,
+    ) -> Result<(WorkingImage, Vec<LensStats>)> {
+        if corrections.is_empty() {
+            return Ok((image.clone(), Vec::new()));
+        }
         let (w, h) = self.fits(image.width, image.height)?;
         // The reference's own decisions, on the CPU.
         let (wf, hf) = (image.width as f32, image.height as f32);
-        let scale = correction.scale_for(wf, hf);
-        let stats = LensStats {
-            scale,
-            resampled: correction.moves(),
-            corner_gain: correction
-                .vignetting
-                .map(|_| correction.gain_at(0.0, 0.0, wf, hf)),
-        };
-        let params = Params::new(correction, w, h, scale);
+        let (params, stats): (Vec<Params>, Vec<LensStats>) = corrections
+            .iter()
+            .map(|c| {
+                let scale = c.scale_for(wf, hf);
+                let stats = LensStats {
+                    scale,
+                    resampled: c.moves(),
+                    corner_gain: c.vignetting.map(|_| c.gain_at(0.0, 0.0, wf, hf)),
+                };
+                (Params::new(c, w, h, scale), stats)
+            })
+            .unzip();
+        let whole = (params.len() > 1)
+            .then(|| {
+                build_once(
+                    &self.lens_whole,
+                    &self.device,
+                    "building the pipeline of two lens corrections",
+                    || Whole::new(&self.device),
+                )
+            })
+            .transpose()?;
         let data = self.scoped("correcting the lens", || {
-            self.correct_lens_unscoped(image, params, w, h, band_rows)
+            self.correct_lens_unscoped(image, &params, whole, (w, h), band_rows)
         })?;
         let out = WorkingImage::from_data(image.width, image.height, data)
             .map_err(|e| Error::ReadBack(e.to_string()))?;
         Ok((out, stats))
     }
 
+    /// Each of `params` but the last drawn from `input` into a second
+    /// picture and back again in turn: the picture the last reads.
+    fn correct_whole(
+        &self,
+        whole: &Whole,
+        input: wgpu::Texture,
+        params: &[Params],
+        (w, h): (u32, u32),
+        band: u32,
+    ) -> Result<wgpu::Texture> {
+        // Whole workgroups, so no two bands write a row.
+        let band = band.next_multiple_of(16);
+        let uniforms = Uniforms::new(
+            &self.device,
+            "lens whole params",
+            params.len() as u64 * u64::from(h.div_ceil(band)),
+        );
+        let mut from = input;
+        let mut to = picture_texture(
+            &self.device,
+            "lens corrected, full floats",
+            (w, h),
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        );
+        let mut before = None;
+        for params in params {
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("lens whole"),
+                layout: &whole.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniforms.binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&picture_view(&from)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&picture_view(&to)),
+                    },
+                ],
+            });
+            for y0 in (0..h).step_by(band as usize) {
+                let slot = uniforms.push(&self.queue, &Params { y0, ..*params });
+                let mut encoder = self.encoder("lens whole");
+                {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&whole.correct);
+                    pass.set_bind_group(0, &bind, &[slot]);
+                    pass.dispatch_workgroups(groups(w, 16), groups(band.min(h - y0), 16), 1);
+                }
+                let drawn = self.queue.submit(Some(encoder.finish()));
+                // Two bands in hand at most, as the last correction's.
+                if let Some(before) = before.replace(drawn) {
+                    self.wait_for(before)?;
+                }
+            }
+            std::mem::swap(&mut from, &mut to);
+        }
+        Ok(from)
+    }
+
     fn correct_lens_unscoped(
         &self,
         image: &WorkingImage,
-        params: Params,
-        w: u32,
-        h: u32,
+        params: &[Params],
+        whole: Option<&Whole>,
+        (w, h): (u32, u32),
         band_rows: Option<u32>,
     ) -> Result<Vec<f32>> {
-        let input = self.upload_unscoped(image, w, h)?;
+        let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        // A third correction is drawn over the upload.
+        if params.len() > 2 {
+            usage |= wgpu::TextureUsages::STORAGE_BINDING;
+        }
+        let mut input = self.upload_data(&image.data, w, h, usage)?.texture;
         let row = (w * 16).div_ceil(256) * 256;
         let band = band_rows.unwrap_or(BAND_BYTES / row).clamp(1, h);
         let bands = h.div_ceil(band);
+        let (params, first) = params.split_last().expect("a correction to make");
+        if let Some(whole) = whole {
+            input = self.correct_whole(whole, input, first, (w, h), band)?;
+        }
         let target = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("lens band"),
             size: wgpu::Extent3d {
@@ -198,7 +363,7 @@ impl Context {
             view_formats: &[],
         });
         let uniforms = Uniforms::new(&self.device, "lens params", u64::from(bands));
-        let src_view = picture_view(&input.texture);
+        let src_view = picture_view(&input);
         let dst_view = target.create_view(&Default::default());
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("lens"),
@@ -233,7 +398,7 @@ impl Context {
         let submit = |i: u32| {
             let y0 = i * band;
             let rows = band.min(h - y0);
-            let slot = uniforms.push(&self.queue, &Params { y0, ..params });
+            let slot = uniforms.push(&self.queue, &Params { y0, ..*params });
             let mut encoder = self.encoder("lens");
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());

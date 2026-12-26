@@ -134,18 +134,23 @@ fn model(entries: &[Entry]) -> ModelRc<SidebarEntry> {
 /// Effects checks its sections' fields (every raw and picture default has
 /// them at theirs), Film whether the film is on or the Negative section
 /// moved from its default, and Edit checks the remaining fields via
-/// [`greycard_library::is_default_edit`].
+/// [`greycard_library::is_untouched`]. All against `start`, the one the
+/// frame's line noted (a default preset's, `Sidecar::noted_start`), so a
+/// frame nobody edited has no dot; with none, the defaults.
 pub(crate) fn tool_dots(
     edit: &greycard_edit::Edit,
+    start: Option<&greycard_edit::Edit>,
     path: &std::path::Path,
     iso: Option<Option<u32>>,
 ) -> Vec<bool> {
-    let plain = greycard_edit::Edit::default();
+    let plain = start.cloned().unwrap_or_default();
     let effects = edit.vignette != plain.vignette
         || edit.grain != plain.grain
         || edit.effects != plain.effects
         || edit.lens_blur != plain.lens_blur;
-    let film = edit.film.enabled || edit.negative != plain.negative;
+    let film = edit.film.enabled != plain.film.enabled
+        || (edit.film.enabled && edit.film != plain.film)
+        || edit.negative != plain.negative;
     let rest = || {
         let mut rest = edit.clone();
         rest.geometry = Default::default();
@@ -157,7 +162,7 @@ pub(crate) fn tool_dots(
         rest.lens_blur = plain.lens_blur;
         rest.film = plain.film.clone();
         rest.negative = plain.negative.clone();
-        !greycard_library::is_default_edit(&rest, path, iso)
+        !greycard_library::is_untouched(&rest, start, path, iso)
     };
     DEVELOP_TOOLS
         .iter()
@@ -180,7 +185,10 @@ pub(crate) fn show_tool_dots(st: &crate::State, app: &App, edit: &greycard_edit:
                 .file_at(c)
                 .and_then(|f| st.from_row.get(f))
                 .and_then(|r| r.iso);
-            tool_dots(edit, path, iso)
+            let start = st
+                .sidecar_at(c)
+                .and_then(|s| s.noted_start(st.version_of(c)));
+            tool_dots(edit, start, path, iso)
         }
         None => Vec::new(),
     };
@@ -848,7 +856,7 @@ mod tests {
     fn a_tools_dot_follows_its_part() {
         use greycard_edit::{Adjustment, Edit, retouch::Patch};
         let raw = std::path::Path::new("a.nef");
-        let dots = |e: &Edit| tool_dots(e, raw, None);
+        let dots = |e: &Edit| tool_dots(e, None, raw, None);
         let ids: Vec<_> = DEVELOP_TOOLS.iter().map(|t| t.id).collect();
         assert_eq!(ids, ["edit", "crop", "masks", "remove", "effects", "film"]);
         let base = Edit::default();
@@ -898,8 +906,28 @@ mod tests {
             set(&mut e);
             assert_eq!(dots(&e), [false, false, false, false, true, false], "{e:?}");
         }
+        // Against a default preset's start, what the preset set lights
+        // nothing, and going back to the default does.
+        let mut start = base.clone();
+        start.grain.amount = 0.3;
+        start.film.enabled = true;
+        start.light.exposure = 0.5;
+        let mut e = start.clone();
+        assert_eq!(tool_dots(&e, Some(&start), raw, None), [false; 6]);
+        e.grain.amount = 0.0;
+        assert_eq!(
+            tool_dots(&e, Some(&start), raw, None),
+            [false, false, false, false, true, false]
+        );
+        assert_eq!(
+            tool_dots(&base, Some(&start), raw, None),
+            [true, false, false, false, true, true]
+        );
         // A picture's default is the effects' default too.
         let jpeg = std::path::Path::new("a.jpg");
-        assert_eq!(tool_dots(&Edit::for_picture(), jpeg, None), [false; 6]);
+        assert_eq!(
+            tool_dots(&Edit::for_picture(), None, jpeg, None),
+            [false; 6]
+        );
     }
 }

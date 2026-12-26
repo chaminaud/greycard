@@ -964,8 +964,9 @@ fn period_walks_the_effects_tab_in_its_order() {
 
 /// On the Film tab, with greycard-film's made pack handed to the
 /// window so its section draws: the film's Exposure takes the keys,
-/// the arrows move it, and Period and comma find no other slider, the
-/// Develop tab's least of all.
+/// the arrows move it, and Period and comma walk from it through the
+/// film's Halation and Grain and back, and past either end leave no
+/// tab.
 #[test]
 fn the_keys_walk_the_film_tab() {
     use crate::testing::press;
@@ -991,9 +992,18 @@ fn the_keys_walk_the_film_tab() {
     press(&app, Key::UpArrow);
     assert!(app.get_film_exposure() > before, "the arrow moved it");
     press(&app, Key::DownArrow);
-    for key in [".", ","] {
+    let halation = "FilmSection::film-halation-slider";
+    let grain = "FilmSection::film-grain-slider";
+    for (key, want) in [
+        (",", exposure),
+        (".", halation),
+        (".", grain),
+        (".", grain),
+        (",", halation),
+        (",", exposure),
+    ] {
         press(&app, key);
-        assert_eq!(focused_slider(&app).0, exposure, "{key} left the tab");
+        assert_eq!(focused_slider(&app).0, want, "{key}");
     }
 }
 

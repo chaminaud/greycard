@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+use greycard_edit::preset::{Preset, Store};
+use greycard_edit_io::on_disk::Fresh;
 use greycard_render::export::{self, OnExists};
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +60,17 @@ pub struct Shared {
     /// is flipped.
     #[serde(default = "on", deserialize_with = "bool_on_leniently")]
     pub lens_on_new: bool,
+    /// The default preset, as the preset store keys it (`Store::key_of`):
+    /// what a raw with no edit starts from, over the lens switch above.
+    /// Empty for none, and then left out of the file. One whose file is
+    /// not there stays named, and the start is without it until it is
+    /// back. The command line's `--export` reads it too. Written as it
+    /// is chosen.
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "text_leniently"
+    )]
+    pub default_preset: String,
     /// The absolute path of the last file open, developed and all, so
     /// the next run with no path can jump back to it. Written as soon
     /// as it develops, not waited for the window to close; empty
@@ -100,6 +113,7 @@ impl Default for Shared {
             sidecars_in_folder: false,
             jpegs_apart: false,
             lens_on_new: true,
+            default_preset: String::new(),
             last_file: String::new(),
             author: String::new(),
             copyright: String::new(),
@@ -133,6 +147,40 @@ where
     }
 }
 
+/// A raw's start with the lens switch at `lens` and the preset `store`
+/// keys `default_preset` over it, empty for none. One that is not there
+/// or will not read is said in the log and left out, the setting as it
+/// was.
+pub fn fresh(lens: bool, default_preset: &str, store: Option<&Store>) -> Fresh {
+    if default_preset.is_empty() {
+        return Fresh::lens(lens);
+    }
+    let Some(path) = store.and_then(|s| s.path_of(default_preset)) else {
+        tracing::warn!(
+            "the default preset {default_preset:?} is no preset of the store's; \
+             new edits start without it"
+        );
+        return Fresh::lens(lens);
+    };
+    match Preset::load(&path) {
+        Ok(preset) => {
+            tracing::info!(
+                "new edits start from the default preset {:?}, {default_preset}",
+                preset.name
+            );
+            Fresh::with_preset(lens, &preset)
+        }
+        Err(e) => {
+            tracing::warn!(
+                "the default preset {}: {}; new edits start without it",
+                path.display(),
+                greycard_edit::preset::plain(&e)
+            );
+            Fresh::lens(lens)
+        }
+    }
+}
+
 fn on() -> bool {
     true
 }
@@ -153,11 +201,11 @@ where
 }
 
 impl Shared {
-    /// What a raw with no sidecar starts with, by these settings.
-    pub fn fresh(&self) -> greycard_edit_io::on_disk::Fresh {
-        greycard_edit_io::on_disk::Fresh {
-            lens: self.lens_on_new,
-        }
+    /// What a raw with no sidecar starts with, by these settings, the
+    /// default preset looked up in `presets`. Reads its file: asked once
+    /// a run, not once a frame.
+    pub fn fresh(&self, presets: Option<&Store>) -> Fresh {
+        fresh(self.lens_on_new, &self.default_preset, presets)
     }
 
     /// The author and copyright every export carries, as the file
@@ -252,6 +300,57 @@ mod tests {
     use super::*;
     use crate::testing::{remove_dir_retry, scratch_dir};
 
+    /// The default preset is the store's by its key, laid over the lens
+    /// switch; one gone, unreadable, or named outside the store is left
+    /// out, the switch still followed, and the setting kept. None is not
+    /// written.
+    #[test]
+    fn the_default_preset_is_read_from_the_store_or_left_out() {
+        use greycard_edit::{DisplayCurve, Edit, Section};
+        let dir = scratch_dir("default-preset");
+        let store = Store::at(dir.join("presets"));
+        let edit = Edit {
+            display_curve: DisplayCurve::Agx,
+            ..Edit::default()
+        };
+        let preset = Preset::from_edit("Soft", &edit, &[Section::DisplayCurve]);
+        let path = store.save(&preset).unwrap();
+        let entry = store.find("Soft").unwrap();
+        let path = store.move_to(&entry, Some("Mine")).unwrap_or(path);
+        let raw = Path::new("a.CR3");
+        let shared = Shared {
+            lens_on_new: false,
+            default_preset: store.key_of(&path).unwrap(),
+            ..Shared::default()
+        };
+        assert_eq!(shared.default_preset, "Mine/soft.gcp");
+        let said = serde_json::to_string(&shared).unwrap();
+        assert_eq!(serde_json::from_str::<Shared>(&said).unwrap(), shared);
+        let none = serde_json::to_string(&Shared::default()).unwrap();
+        assert!(!none.contains("default_preset"), "{none}");
+
+        let fresh = shared.fresh(Some(&store));
+        assert_eq!(fresh.start(raw).display_curve, DisplayCurve::Agx);
+        assert!(!fresh.start(raw).lens.enabled);
+        let without = Fresh::lens(false);
+        std::fs::write(&path, b"{ not a preset").unwrap();
+        assert_eq!(shared.fresh(Some(&store)), without, "unreadable");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(shared.fresh(Some(&store)), without, "gone");
+        assert_eq!(shared.fresh(None), without, "no store");
+        preset.save_to(&dir.join("soft.gcp")).unwrap();
+        for key in ["../soft.gcp", "Mine/../../soft.gcp", "soft.json"] {
+            let named = Shared {
+                default_preset: key.into(),
+                ..shared.clone()
+            };
+            assert_eq!(named.fresh(Some(&store)), without, "{key}");
+        }
+        preset.save_to(&path).unwrap();
+        assert_eq!(shared.fresh(Some(&store)), fresh, "back again");
+        remove_dir_retry(&dir);
+    }
+
     /// The switches are read from the editor's file: on only where it
     /// says so, off for a file without the key, one that will not
     /// read, or none; the window's own keys beside them cost nothing,
@@ -285,9 +384,9 @@ mod tests {
     fn the_lens_switch_for_new_edits_is_read_leniently() {
         assert!(Shared::default().lens_on_new);
         let read: Shared = serde_json::from_str("{}").unwrap();
-        assert!(read.lens_on_new && read.fresh().lens);
+        assert!(read.lens_on_new && read.fresh(None).lens_on());
         let read: Shared = serde_json::from_str(r#"{"lens_on_new": false}"#).unwrap();
-        assert!(!read.lens_on_new && !read.fresh().lens);
+        assert!(!read.lens_on_new && !read.fresh(None).lens_on());
         let again: Shared = serde_json::from_str(&serde_json::to_string(&read).unwrap()).unwrap();
         assert_eq!(again, read, "round trip");
         for text in [

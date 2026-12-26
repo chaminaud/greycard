@@ -38,6 +38,8 @@ unicode-script = "0.5"
 # crate's encoder takes no XMP; its `webp` feature, the decoder too,
 # stays off, so no WebP is read as a picture.
 image-webp = "0.2"
+# The JPEG XL export, lossy and lossless.
+jixel.workspace = true
 
 [features]
 # The test helpers the editor's own tests share with these (a camera

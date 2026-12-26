@@ -1,9 +1,9 @@
 # Settings
 
 **Settings** holds the choices that belong to your computer
-rather than to a picture, in seven categories down its left side:
-Interface, Library, Editing, Export, Models, Keys, and About. Click
-one, or press the up and down arrows or Ctrl+Tab, to show it; Tab goes
+rather than to a picture, in eight categories down its left side:
+Interface, Library, Filmstrip, Editing, Export, Models, Keys, and
+About. Click one, or press the up and down arrows or Ctrl+Tab, to show it; Tab goes
 on into its rows. Each category is a few groups, each under a heading
 in capitals. It opens at the category you left it at. It also
 lists the lasting choices you make elsewhere: the canvas, the monitor and
@@ -276,6 +276,21 @@ line says so instead.
 A folder you open again fills in at once from the cache, even after you
 move or rename it.
 
+### Missing frames
+
+When a frame's file is deleted or moved away outside greycard, the
+library keeps a record of it for when it turns up again. This says how
+many such frames there are and since when the oldest has been missing.
+**Forget missing frames** lets their records go; it asks once first, and
+touches no file.
+
+greycard looks at the disk again before it forgets anything. A frame
+that may be on a drive that is offline, or that is on a network folder,
+is not in the count and is kept; a line under the count says how many
+there are. Nothing is offered while the library is being indexed. A
+forgotten frame whose file comes back is read as a new one, its edit
+and rating with it if its sidecar is there.
+
 ### Network folders
 
 #### Rescan network folders
@@ -286,11 +301,57 @@ over this often instead. Turn the switch off, or type 0 minutes, and a
 share is looked over only when greycard starts. Folders on your own
 drives are watched and need no rescan.
 
+## Filmstrip
+
+Controls how the filmstrip lays out thumbnails and which overlays it shows. The same options appear on right-click of the filmstrip bar, empty strip space, or a thumbnail (under **Filmstrip**), as well as under **View › Filmstrip** in the menu bar. See [The filmstrip's layout](library.md#the-filmstrips-layout).
+
+| Row | Default | What it does |
+|---|---|---|
+| **Layout** | Flexible-width tiles | **Flexible-width tiles** adapts each tile to its frame's aspect ratio. **Fixed-width tiles** gives every frame the same tile width. **Edge-to-edge** places frames side by side at their own aspect ratios with no text rows. |
+| **Divider lines** | On | Shows a 1 px divider between neighboring thumbnails. |
+| **File names** | On | Shows the filename and file kind above each tile. Off and greyed out under Edge-to-edge. |
+| **Ratings and flags** | Below the frame | Sets where stars and flags appear: **Below the frame** (tile bottom row), **On the frame** (compact bottom-left badge, shortening the filmstrip), or **Hidden**. Under Edge-to-edge, Below the frame is greyed out and ratings appear on the frame. Without a bottom row, stack buttons move onto the thumbnail. |
+| **Edit badges** | On | Shows top-right status icons for edits, crops, denoising, and collections. |
+
 ## Editing
 
 ### New edits
 
 What a frame starts with before you have touched it.
+
+#### Preset
+
+The default preset: what every raw you have not edited starts from.
+**None** by default. Pick any preset in your list, one with **Display
+curve** set to AgX or with your usual **Sharpen**, say, and every
+unedited raw follows at once, the open folder's too. Nothing is written
+for them, and they still count as unedited.
+
+A raw you exported from the window keeps the start it was exported
+with, though it counts as unedited too.
+
+Your first change to a frame records its whole start with it. From then
+on the frame keeps what it has: choosing another preset here, or
+changing this one, never moves an edited frame.
+**Reset to original** goes back to the start the frame had, the preset
+included.
+
+A few things a preset can carry are left out of the start: masks, a
+camera profile, a lens picked by hand, and a white balance saved from a
+JPEG or TIFF. JPEGs
+and TIFFs do not take the default preset. The grid keeps showing the
+camera's own picture of a frame until you edit it.
+
+Renaming the preset's group or moving it to another keeps it chosen.
+Removing it from the list sets this back to **None**. If its file is
+missing or cannot be read, raws start without it until it is back.
+
+`greycard export` starts unedited raws the same way. `greycard develop`
+does not. See
+[From the command line](export.md#from-the-command-line).
+
+A frame edited over a default preset opens read-only in a greycard
+older than 0.16.
 
 #### Lens corrections on new edits
 
@@ -541,6 +602,12 @@ for a picture that looks wrong only on the NPU.
 shader rather than the quicker ones built for each kind of edit. Set
 it to tell whether those are behind a freeze or a crash on your
 graphics driver.
+
+`GREYCARD_HELD_REDUCE=0` develops the whole picture while you hold
+Texture, Clarity, Structure, or Dehaze with the picture at fit, rather
+than the smaller one that keeps up with the drag. Set it if a pattern
+shows only while you drag. On a Qualcomm Adreno this is already so, and
+`GREYCARD_HELD_REDUCE=1` brings the smaller picture back.
 
 On Linux under Wayland, `WGPU_BACKEND=gl` in the environment is set
 aside for the run, since the window cannot start on it there, and the

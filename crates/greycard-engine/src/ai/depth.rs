@@ -24,14 +24,16 @@
 //! without the fills, [`fills_print`]).
 //!
 //! **The run.** Asked for the card's room first as every learned mask
-//! is ([`MaskModel::Depth`]), and only once the model and the runtime
-//! are known to be here, before the frame is decoded. The window's map
-//! loads the model, runs it once, and lets it go (1.3 GB on the card).
-//! An export set, and the thumbnails' masks made frame after frame,
-//! keep the session for their frames (a load a frame, and a Core ML
-//! compile a frame on a Mac, is too much) and let it go when they end
-//! ([`Ai::set_patience`], [`Ai::keep_depth`]); a frame of another input size loads it
-//! again where the session is fixed to one ([`greycard_ai::Depth::takes`]).
+//! is ([`Ai::mask_room`]), before the load, and only once the model and
+//! the runtime are known to be here and the frame is decoded; and before
+//! a run that adds to a session held ([`Ai::held_depth_short`]). The
+//! window's map loads the model, runs it once, and lets it go (1.9 GiB on
+//! the card). An export set, and the thumbnails' masks made frame after
+//! frame, keep the session for their frames (a load a frame, and a Core
+//! ML compile a frame on a Mac, is too much) and let it go when they end
+//! ([`Ai::set_patience`], [`Ai::keep_depth`]); a frame of another input
+//! size loads it again where the session is fixed to one
+//! ([`greycard_ai::Depth::takes`]).
 
 use greycard_ai::depth as da3;
 use greycard_edit::brush::Raster16;
@@ -325,6 +327,10 @@ impl Ai {
                 "the {} model is not downloaded",
                 greycard_ai::DEPTH.name
             ));
+        }
+        #[cfg(any(test, feature = "testing"))]
+        if da3::loads_are_by_test() {
+            return Ok(());
         }
         greycard_ai::runtime::status()
             .map(|_| ())
@@ -749,10 +755,17 @@ impl Ai {
             self.providers = Provider::available();
         }
         let size = da3::input_size(picture.width, picture.height);
-        if self.depth_session.as_ref().is_none_or(|s| !s.takes(size)) {
+        // The card is asked right before a run that takes more of it,
+        // and before a load.
+        let short = self.held_depth_short(size.0 * size.1);
+        if short || self.depth_session.as_ref().is_none_or(|s| !s.takes(size)) {
             self.depth_session = None;
-            self.mask_room(MaskModel::Depth)?;
-            let on = self.mask_providers();
+            let on = if short {
+                vec![Provider::Cpu]
+            } else {
+                self.mask_room(MaskModel::Depth)?;
+                self.mask_providers()
+            };
             // Asked before the load: a file that lands while it loads
             // is then still awaited, and loaded at the next run.
             let had = store.core_ml_path(&greycard_ai::DEPTH).is_some();
@@ -775,6 +788,39 @@ impl Ai {
             self.depth_runs += 1;
         }
         Ok((raw, provider))
+    }
+
+    /// Whether the card is short of what running an input of `input`
+    /// pixels adds to the session held there ([`depth_adds`]): the model
+    /// then runs on the CPU, where it stays until the session is let go,
+    /// at about a second a run to the card's tenth. So a run whose
+    /// session is held is never refused for the card's memory, nor
+    /// waits, whether or not a mask may fall to the CPU
+    /// ([`Ai::set_cpu_fallback`]): loaded again on the card it would ask
+    /// for more than it gave back. A run that adds nothing, a session
+    /// held elsewhere, and a card whose memory is not known are not short.
+    fn held_depth_short(&self, input: usize) -> bool {
+        let Some(session) = self
+            .depth_session
+            .as_ref()
+            .filter(|s| s.provider() == Provider::WebGpu)
+        else {
+            return false;
+        };
+        let adds = depth_adds(session.largest(), input);
+        if adds == 0 {
+            return false;
+        }
+        let Some((free, card)) = self.free_memory().filter(|(free, _)| *free < adds) else {
+            return false;
+        };
+        tracing::info!(
+            "{card} has {} GiB free, short of the {} GiB a larger picture takes of the Depth \
+             model held there; it runs on the CPU",
+            gib_said(free),
+            gib_said(adds)
+        );
+        true
     }
 
     /// How many times the depth model (or a test's stand-in) has run.

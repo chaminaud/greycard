@@ -132,7 +132,7 @@ pub(crate) use greycard_slint::*;
     about = "RAW editor: open a file or a folder, develop it, export it"
 )]
 struct Cli {
-    /// A RAW, JPEG, PNG or TIFF file to open, or a directory of them.
+    /// A RAW, JPEG, PNG, TIFF, or JPEG XL file to open, or a directory of them.
     /// Without one: the last file's folder if the settings remember
     /// one that still exists, else the desktop's folder chooser.
     path: Option<PathBuf>,
@@ -549,6 +549,12 @@ struct Cli {
     /// to its frame, then quit with the mean
     #[arg(long, value_name = "N", hide = true)]
     time_texture: Option<u32>,
+    /// Once the first develop is at rest, drag each of these sliders as
+    /// a hand does, logging the pictures the drag showed, the gap
+    /// between its frames, and the time from its release to the picture
+    /// at rest, then quit
+    #[arg(long, value_name = "SLIDERS", value_delimiter = ',', hide = true)]
+    time_drag: Vec<panel::time_drag::Slider>,
     /// Open with the before and after view on (Y), side by side, or
     /// split: for the timing runs, a slider timed with the view open
     /// against the same run without it
@@ -857,6 +863,8 @@ impl State {
                 xmp_sidecars: false,
                 placement: greycard_edit::Placement::Beside,
                 lens_on_new: true,
+                default_preset: String::new(),
+                starts: Default::default(),
                 author: String::new(),
                 copyright: String::new(),
                 deletes_allowed: false,
@@ -1062,14 +1070,17 @@ impl State {
                 drawn_generation: 0,
                 drawn_planes: None,
                 picture_asked: None,
+                corners: Default::default(),
                 as_shot_white: None,
                 before_as_shot: None,
                 white_cache: None,
                 shown_white: None,
                 debounce: slint::Timer::default(),
+                held_pause: slint::Timer::default(),
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
                 checked: Vec::new(),
@@ -1138,6 +1149,7 @@ impl State {
                 people_all: Default::default(),
                 picking: None,
                 wheel_rest: None,
+                curve_rest: RefCell::new(None),
                 mask_drag: None,
                 rasters: HashMap::new(),
                 refined: HashMap::new(),
@@ -1304,6 +1316,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
+    panel::strip_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

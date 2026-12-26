@@ -107,6 +107,18 @@ impl Halation {
         }
     }
 
+    /// The halation at `amount` of its strength, 1 as it is, to the
+    /// bit: the glow by the amount (upstream's knob to push it past its
+    /// physical default), the scatter by it up to 1, where all the light
+    /// that scatters does.
+    pub fn at(self, amount: f64) -> Self {
+        Self {
+            scatter_amount: self.scatter_amount * amount.min(1.0),
+            halation_amount: self.halation_amount * amount,
+            ..self
+        }
+    }
+
     fn color(p: &Profile) -> Self {
         let sigma = match p.use_ {
             Use::Still => 65.0,
@@ -186,6 +198,43 @@ impl SpatialParams {
         }
     }
 
+    /// The passes for a frame reduced by `factor`, `pixel_um` its own
+    /// pitch, that is to look as the whole frame's render does once
+    /// that is drawn as small. The halation, the couplers' spread, and
+    /// the crystals are sized on the film and follow the pitch by
+    /// themselves; the three blurs upstream has in pixels (the grain's
+    /// last, the glare's, and the unsharp mask's) cover the same film
+    /// as the whole frame's do. And the grain is drawn stronger, by what
+    /// a view between the two sizes takes off it: that reads the reduced
+    /// frame by bilinear taps between its pixels, which smooth a grain
+    /// as fine as they are, where the whole frame's is averaged over
+    /// many. One gain serves every view a factor stands for: with the
+    /// unsharp mask, which strengthens the whole frame's finest grain,
+    /// the reduced one's is about a seventh weaker at exactly half, and
+    /// about a twentieth at most at the smaller sizes measured.
+    pub fn reduced_by(mut self, factor: u32) -> Self {
+        let k = f64::from(factor.max(1));
+        let stronger = match factor {
+            0 | 1 => 1.0,
+            2 => 1.14,
+            3 => 1.31,
+            4 => 1.45,
+            5 => 1.55,
+            _ => 1.65,
+        };
+        self.grain = self.grain.map(|g| {
+            let blur = g.blur / k;
+            GrainParams { blur, ..g }.at(stronger)
+        });
+        if let Some(g) = &mut self.glare {
+            g.blur /= k;
+        }
+        if let Some((sigma, _)) = &mut self.unsharp {
+            *sigma /= k;
+        }
+        self
+    }
+
     /// Every pass off: the frame is the per-pixel model's.
     pub fn off(pixel_um: f64) -> Self {
         Self {
@@ -255,6 +304,9 @@ pub struct GrainPlan {
     pub density_min: [f64; 3],
     /// The last blur, in pixels.
     pub last: Blur,
+    /// The grained density's share of the film's, the rest the density
+    /// before the grain ([`GrainParams::at`]).
+    pub share: f32,
 }
 
 impl GrainPlan {
@@ -352,6 +404,9 @@ fn check(sp: &SpatialParams) -> Result<(), Error> {
                 .chain(&g.particle_scale_layers)
                 .all(|v| v.is_finite() && *v > 0.0)
             && fin(&g.density_min)
+            && (0.0..=1.0).contains(&g.share)
+            && g.swing.is_finite()
+            && g.swing >= 1.0
             && g.uniformity.iter().all(|u| (0.0..=1.0).contains(u));
         if !ok {
             return bad("grain's settings are not numbers it takes");
@@ -854,6 +909,7 @@ fn grain_plan(film: &Profile, g: &GrainParams, px: f64) -> Result<GrainPlan, Err
         micro: (ms > 0.0).then(|| (ms, Blur::new(mb))),
         density_min: g.density_min,
         last: Blur::new(g.blur),
+        share: g.share as f32,
     })
 }
 
@@ -958,7 +1014,18 @@ fn grainy(
         for s in crate::spatial::live(&mut sum.data).iter_mut() {
             *s -= dmin;
         }
-        g.last.apply(&sum, fw, fh, out, threads)
+        let mut grained = g.last.apply(&sum, fw, fh, out, threads);
+        if g.share < 1.0 {
+            let s = g.share;
+            let before = density[c].crop(out);
+            for (v, d) in crate::spatial::live(&mut grained.data)
+                .iter_mut()
+                .zip(&before.data)
+            {
+                *v = (1.0 - s) * d + s * *v;
+            }
+        }
+        grained
     })
 }
 
@@ -1292,7 +1359,18 @@ mod tests {
 
     #[test]
     fn tiles_and_threads_give_the_whole_frame_bit_for_bit() {
-        let f = film(&defaults(30.0));
+        for amount in [1.0, 0.5, 2.0] {
+            tiles_and_threads_at(amount);
+        }
+    }
+
+    fn tiles_and_threads_at(amount: f64) {
+        let sp = defaults(30.0);
+        let f = film(&SpatialParams {
+            halation: sp.halation.map(|h| h.at(amount)),
+            grain: sp.grain.map(|g| g.at(amount)),
+            ..sp
+        });
         let (w, h) = (61, 45);
         let img = scene(w, h);
         let whole = f.render(&img, Path::Table, 4);
@@ -1525,6 +1603,183 @@ mod tests {
         }
     }
 
+    /// The amounts at 1 are the film's own to the bit, the halation's
+    /// and the grain's, whatever their settings; and a grain blended to
+    /// nothing is the density it was laid on, to the bit, so the pass
+    /// left out at 0 is where the blend ends.
+    #[test]
+    fn an_amount_of_one_is_the_films_own_to_the_bit() {
+        let pack = pack();
+        let p = &pack.profiles["test_film"];
+        let h = Halation::for_film(p);
+        assert_eq!(h.at(1.0), h);
+        assert_eq!(GrainParams::default().at(1.0), GrainParams::default());
+        let sp = defaults(30.0);
+        let img = scene(61, 45);
+        let own = film(&sp).render(&img, Path::Folded, 3);
+        let at = |hal: f64, gr: f64| {
+            film(&SpatialParams {
+                halation: sp.halation.map(|h| h.at(hal)),
+                grain: sp.grain.map(|g| g.at(gr)),
+                ..sp.clone()
+            })
+            .render(&img, Path::Folded, 3)
+        };
+        assert_eq!(at(1.0, 1.0), own);
+        let without = |halation: bool| {
+            film(&SpatialParams {
+                halation: sp.halation.filter(|_| halation),
+                grain: None,
+                ..sp.clone()
+            })
+            .render(&img, Path::Folded, 3)
+        };
+        assert_eq!(at(1.0, 0.0), without(true));
+        assert_eq!(at(0.0, 0.0), without(false));
+        assert_ne!(at(0.5, 1.0), own);
+        assert_ne!(at(1.0, 2.0), own);
+    }
+
+    /// The glow in proportion to the halation's amount, before and past
+    /// the film's own; the scatter in proportion up to it, and no more
+    /// past it; a flat field held at every amount.
+    #[test]
+    fn the_halation_follows_its_amount() {
+        let base = Halation {
+            strength: [0.3, 0.1, 0.0],
+            ..Halation::for_film(&pack().profiles["test_film"])
+        };
+        let n = 201;
+        let frame = Rect::new(0, 0, n, n);
+        let mut raw: [Plane; 3] = std::array::from_fn(|_| Plane::zeros(frame));
+        for p in raw.iter_mut() {
+            p.data[100 * n + 100] = 1.0;
+        }
+        let on = |amount: f64, raw: &[Plane; 3]| {
+            let f = film(&SpatialParams {
+                halation: Some(base.at(amount)),
+                ..SpatialParams::off(5.0)
+            });
+            f.halation(raw, n, n, frame, 3)
+        };
+        let own = on(1.0, &raw);
+        for amount in [0.25, 0.5, 1.5, 2.0] {
+            let out = on(amount, &raw);
+            // Red's glow far from the scatter: `a / (1 + a)`.
+            let a = 0.3;
+            let want = amount * (1.0 + a) / (1.0 + amount * a);
+            let at = 100 * n + 130;
+            let got = f64::from(out[0].data[at] / own[0].data[at]);
+            assert!((got / want - 1.0).abs() < 0.02, "{amount}: {got} {want}");
+            // Blue has only the scatter: the light gone from the lamp.
+            let lost = |p: &Plane| 1.0 - f64::from(p.data[100 * n + 100]);
+            let got = lost(&out[2]) / lost(&own[2]);
+            assert!((got - amount.min(1.0)).abs() < 1e-3, "{amount}: {got}");
+            let level = on(amount, &flat(frame, [0.5; 3]));
+            for v in level.iter().flat_map(|p| &p.data) {
+                assert!((v - 0.5).abs() < 1e-4, "{amount}: {v}");
+            }
+        }
+    }
+
+    /// The grain's amount is its RMS against the film's own, at the
+    /// pitches of 12, 24, and 60 MP frames, and the mean density holds.
+    #[test]
+    fn the_grain_follows_its_amount() {
+        for pixel_um in [8.2, 5.8, 3.7] {
+            let own = flat_grain(&GrainParams::default(), pixel_um, 512);
+            for amount in [0.01, 0.25, 0.5, 1.5, 2.0] {
+                let out = flat_grain(&GrainParams::default().at(amount), pixel_um, 512);
+                for c in 0..3 {
+                    let (m, var) = stats(&out[c].data);
+                    let (m1, var1) = stats(&own[c].data);
+                    let rms = (var / var1).sqrt();
+                    println!("{pixel_um} at {amount}, {c}: {rms:.3} mean {:.4}", m / m1);
+                    assert!(
+                        (rms / amount - 1.0).abs() < 0.01,
+                        "{pixel_um} {amount} {c}: {rms}"
+                    );
+                    assert!(
+                        (m / m1 - 1.0).abs() < 0.005,
+                        "{pixel_um} {amount} {c}: {m} {m1}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The grain's pattern stays where it is at every amount, only its
+    /// strength moving, so a slider dragged does not make it crawl: its
+    /// correlation with the film's own.
+    #[test]
+    fn the_grains_pattern_stays_put() {
+        for pixel_um in [8.2, 5.8, 3.7] {
+            let own = flat_grain(&GrainParams::default(), pixel_um, 256);
+            for amount in [0.5, 1.01, 1.05, 1.5, 2.0] {
+                let out = flat_grain(&GrainParams::default().at(amount), pixel_um, 256);
+                for c in 0..3 {
+                    let ((ma, va), (mb, vb)) = (stats(&own[c].data), stats(&out[c].data));
+                    let n = own[c].data.len() as f64;
+                    let both = own[c].data.iter().zip(&out[c].data);
+                    let cov: f64 = both
+                        .map(|(a, b)| (f64::from(*a) - ma) * (f64::from(*b) - mb))
+                        .sum::<f64>()
+                        / (n - 1.0);
+                    let r = cov / (va * vb).sqrt();
+                    println!("{pixel_um} at {amount}, {c}: correlation {r:.5}");
+                    assert!(r > 0.999, "{pixel_um} {amount} {c}: {r}");
+                }
+            }
+        }
+    }
+
+    /// Fine detail under the grain softens as the amount rises to the
+    /// film's own and no further past it, and never turns over, where a
+    /// blend carried past 1 would: stripes two pixels apart, the
+    /// lightest detail a frame has, read back by their own pattern.
+    #[test]
+    fn the_grain_never_turns_fine_detail_over() {
+        let pack = pack();
+        let n = 512;
+        let r = Rect::new(0, 0, n, n);
+        let stripes = |x: usize| if x.is_multiple_of(2) { 0.1f32 } else { -0.1 };
+        let mut d = flat(r, [0.9; 3]);
+        for p in d.iter_mut() {
+            for (i, v) in p.data.iter_mut().enumerate() {
+                *v += stripes(i % n);
+            }
+        }
+        let kept = |amount: f64| {
+            let g = GrainParams::default().at(amount);
+            let plan = grain_plan(&pack.profiles["test_film"], &g, 5.8).unwrap();
+            let out = grainy(&plan, 3, &d, n, n, r, 4);
+            std::array::from_fn::<f64, 3, _>(|c| {
+                let sum: f64 = (0..n * n)
+                    .map(|i| f64::from(out[c].data[i] * stripes(i % n)))
+                    .sum();
+                sum / (n * n) as f64 / 0.01
+            })
+        };
+        let own = kept(1.0);
+        for c in 0..3 {
+            assert!(own[c] > 0.0 && own[c] < 0.9, "{c}: {own:?}");
+        }
+        for amount in [0.01, 0.25, 0.5, 0.75, 1.25, 1.5, 2.0] {
+            let got = kept(amount);
+            for c in 0..3 {
+                let s = amount.min(1.0);
+                let want = (1.0 - s) + s * own[c];
+                println!("{amount} {c}: {:.4} of {want:.4}", got[c]);
+                assert!(got[c] > 0.0, "{amount} {c}: {}", got[c]);
+                assert!(
+                    (got[c] - want).abs() < 0.02,
+                    "{amount} {c}: {} {want}",
+                    got[c]
+                );
+            }
+        }
+    }
+
     /// The variances of `b`-pixel block means of a plane `size` wide.
     fn block_variance(p: &Plane, size: usize, b: usize) -> f64 {
         let k = size / b;
@@ -1608,9 +1863,91 @@ mod tests {
         }
     }
 
+    /// A frame reduced by a factor for a view that shows it smaller still
+    /// has the whole frame's grain there, at the sizes a factor stands
+    /// for, the one it is shown a pixel for a pixel at among them: both
+    /// read as the viewport reads them, bilinear taps spread over a view
+    /// pixel, as many a side as it covers of the whole frame's pixels,
+    /// four at most (`minify::taps`), whichever is read. With the blurs
+    /// left in pixels the grain is three quarters as strong at best. The
+    /// sizes on the film stay as they are.
+    #[test]
+    fn a_reduced_frame_s_grain_is_the_whole_one_s_seen_as_small() {
+        /// The grain's rms in a view of the whole frame at `whole`, of
+        /// its picture reduced by `k`, `n` pixels a side.
+        fn seen(p: &Plane, n: usize, whole: f64, k: u32) -> f64 {
+            let taps = (1.0 / whole).ceil().clamp(1.0, 4.0) as usize;
+            let zoom = whole * f64::from(k);
+            let at = |x: usize, y: usize| f64::from(p.data[y.min(n - 1) * n + x.min(n - 1)]);
+            let read = |x: f64, y: f64| {
+                let (x, y) = ((x - 0.5).max(0.0), (y - 0.5).max(0.0));
+                let (i, j) = (x as usize, y as usize);
+                let (fx, fy) = (x.fract(), y.fract());
+                (at(i, j) * (1.0 - fx) + at(i + 1, j) * fx) * (1.0 - fy)
+                    + (at(i, j + 1) * (1.0 - fx) + at(i + 1, j + 1) * fx) * fy
+            };
+            let m = (n as f64 * zoom) as usize;
+            let place = |v: usize, t: usize| (v as f64 + (t as f64 + 0.5) / taps as f64) / zoom;
+            let mut view = Vec::with_capacity(m * m);
+            for y in 0..m {
+                for x in 0..m {
+                    let sum: f64 = (0..taps * taps)
+                        .map(|t| read(place(x, t % taps), place(y, t / taps)))
+                        .sum();
+                    view.push((sum / (taps * taps) as f64) as f32);
+                }
+            }
+            stats(&view).1.sqrt()
+        }
+        let whole = defaults(5.0);
+        assert_eq!(whole.clone().reduced_by(1), whole);
+        for k in [2u32, 3, 4, 5] {
+            let coarse = SpatialParams {
+                pixel_um: 5.0 * f64::from(k),
+                ..whole
+            };
+            let reduced = coarse.clone().reduced_by(k);
+            assert_eq!(reduced.halation, whole.halation);
+            assert_eq!(reduced.coupler_diffusion, whole.coupler_diffusion);
+            let sigmas = |sp: &SpatialParams| {
+                let (g, l) = (sp.grain.unwrap().blur, sp.glare.unwrap().blur);
+                [g, l, sp.unsharp.unwrap().0]
+            };
+            assert_eq!(sigmas(&reduced), sigmas(&whole).map(|s| s / f64::from(k)));
+
+            let m = 160;
+            let n = m * k as usize;
+            let full = flat_grain(&whole.grain.unwrap(), 5.0, n);
+            let of = |sp: &SpatialParams| flat_grain(&sp.grain.unwrap(), sp.pixel_um, m);
+            let (held, pixels) = (of(&reduced), of(&coarse));
+            for past in [0.0, 0.1, 0.45, 0.9] {
+                let zoom = 1.0 / (f64::from(k) + past);
+                for c in 0..3 {
+                    let want = seen(&full[c], n, zoom, 1);
+                    let share = |p: &[Plane; 3]| seen(&p[c], m, zoom, k) / want;
+                    let (held, pixels) = (share(&held), share(&pixels));
+                    let at = format!("by {k} at 1/{}, {c}", f64::from(k) + past);
+                    assert!((0.92..1.12).contains(&held), "{at}: {held}");
+                    assert!(pixels < 0.75, "{at}, in pixels: {pixels}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn any_input_renders_finite_and_never_panics() {
-        let f = film(&defaults(20.0));
+        for amount in [1.0, 0.5, 2.0] {
+            any_input_at(amount);
+        }
+    }
+
+    fn any_input_at(amount: f64) {
+        let sp = defaults(20.0);
+        let f = film(&SpatialParams {
+            halation: sp.halation.map(|h| h.at(amount)),
+            grain: sp.grain.map(|g| g.at(amount)),
+            ..sp
+        });
         for (w, h) in [(0, 0), (1, 1), (1, 7), (7, 1), (3, 3)] {
             let mut img = Image::new(w, h);
             let odd = [
@@ -1673,6 +2010,22 @@ mod tests {
             Film::new(&pack, "test_film", "test_paper", &Params::new(), &sp),
             Err(Error::Params(_))
         ));
+        for share in [-0.1, 1.1, f64::NAN] {
+            let mut sp = defaults(6.0);
+            sp.grain.as_mut().unwrap().share = share;
+            assert!(matches!(
+                Film::new(&pack, "test_film", "test_paper", &Params::new(), &sp),
+                Err(Error::Params(_))
+            ));
+        }
+        for swing in [0.5, f64::NAN, f64::INFINITY] {
+            let mut sp = defaults(6.0);
+            sp.grain.as_mut().unwrap().swing = swing;
+            assert!(matches!(
+                Film::new(&pack, "test_film", "test_paper", &Params::new(), &sp),
+                Err(Error::Params(_))
+            ));
+        }
         // No sublayer curves, no grain.
         let bare = synthetic_pack();
         let r = Film::new(

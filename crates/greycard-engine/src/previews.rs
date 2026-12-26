@@ -5,9 +5,9 @@
 //! read (on a network mount) without reading it.
 //!
 //! A preview is what the thumbnails are made from, larger: the camera's
-//! embedded JPEG, or the picture itself for a JPEG, PNG or TIFF, or the
-//! raw's quick develop when the file has no preview in it, turned by
-//! the camera's orientation tag and nothing of the edit. It is made
+//! embedded JPEG, or the picture itself for a JPEG, PNG, TIFF, or JPEG
+//! XL, or the raw's quick develop when the file has no preview in it,
+//! turned by the camera's orientation tag and nothing of the edit. It is made
 //! once a frame and made again only when the file's stamp moves, which
 //! is the key's to see; the eviction takes it with the rest.
 //!

@@ -233,9 +233,19 @@ pub(crate) fn global() -> &'static Buffers {
 }
 
 /// The budget from the machine's physical memory: the smaller of 2 GiB
-/// and a sixteenth of it. Until a caller says, 2 GiB.
+/// and a sixteenth of it. Until a caller says, 2 GiB. Kept, too, for
+/// [`physical_memory`].
 pub fn set_physical_memory(bytes: u64) {
+    PHYSICAL.store(bytes, Ordering::Relaxed);
     global().budget.store(budget_for(bytes), Ordering::Relaxed);
+}
+
+/// The machine's physical memory, as [`set_physical_memory`] was told.
+static PHYSICAL: AtomicU64 = AtomicU64::new(16 << 30);
+
+/// The machine's physical memory. Until a caller says, 16 GiB.
+pub(crate) fn physical_memory() -> u64 {
+    PHYSICAL.load(Ordering::Relaxed)
 }
 
 fn budget_for(physical: u64) -> u64 {

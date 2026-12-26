@@ -577,6 +577,148 @@ pub(crate) fn offered_on(store: &Store, given: &[Provider]) -> Vec<Provider> {
     crate::npu::first(given, npu_offered_from(store, given))
 }
 
+/// What a load has WebGPU warm up on ([`card_warm_up`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardWarmUp {
+    /// Nothing: no session is opened there.
+    Nothing,
+    /// A small input.
+    Small,
+    /// A tile whole: the load needs a run's room. `spare`: the provider
+    /// it is to be raced against, the NPU, could run the denoiser alone
+    /// ([`CardLoad::Without`]).
+    Whole { tile: usize, spare: bool },
+}
+
+/// How a load treats WebGPU ([`Denoiser::from_store_on`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CardLoad {
+    /// As [`card_warm_up`] has it.
+    #[default]
+    AsGiven,
+    /// Warmed up on a small input and raced against nothing, on a card
+    /// short of a whole tile.
+    Small,
+    /// Not opened, nor the CPU after it: the provider it is to be raced
+    /// against alone, the race left for a load the card has the room for.
+    Without,
+}
+
+impl CardLoad {
+    /// Those of `providers` the load leaves unopened.
+    fn skips(self, providers: &[Provider]) -> Vec<Provider> {
+        let skipped = |p: &Provider| match self {
+            Self::AsGiven => false,
+            Self::Small => p.takes_fixed(),
+            Self::Without => !p.takes_fixed(),
+        };
+        providers.iter().copied().filter(skipped).collect()
+    }
+}
+
+/// What loading `model` from `store` on `given`
+/// ([`Denoiser::from_store`]) has WebGPU warm up on, as the record of
+/// earlier loads has it: a tile whole where it is raced against the NPU
+/// or won that race, nothing where the NPU won it or WebGPU is on
+/// record as failing the model, and a small input elsewhere.
+pub fn card_warm_up(store: &Store, model: &Model, given: &[Provider]) -> CardWarmUp {
+    let providers = offered_and_registered(store, model, given);
+    let (_, hash) = core_ml_choice(store, model, &providers);
+    let tiling = session_tiling(&providers);
+    let fixed = fixed_sides(tiling, Takes::of(model));
+    let spare = match runtime::on_webgpu(store.root(), &hash, &providers, &fixed) {
+        runtime::OnWebGpu::Nothing => return CardWarmUp::Nothing,
+        runtime::OnWebGpu::Opened { spare } => spare,
+    };
+    if providers.contains(&Provider::Npu) {
+        let tile = webgpu_tile(model);
+        CardWarmUp::Whole { tile, spare }
+    } else if providers.iter().any(|&p| p.takes_fixed()) {
+        let tile = tiling.tile;
+        CardWarmUp::Whole { tile, spare }
+    } else {
+        CardWarmUp::Small
+    }
+}
+
+/// The free dimensions of a network taking `takes` and their sizes at
+/// `tiling`, which Core ML and the NPU are compiled for, and a race is
+/// on record under.
+fn fixed_sides(tiling: Tiling, takes: Takes) -> [(&'static str, i64); 2] {
+    let side = tiling.input_side(takes) as i64;
+    [("h", side), ("w", side)]
+}
+
+/// [`offered_on`], Intel's provider registered with ONNX Runtime where
+/// the NPU is offered, or the NPU left out where it would not register.
+fn offered_and_registered(store: &Store, model: &Model, given: &[Provider]) -> Vec<Provider> {
+    let providers = offered_on(store, given);
+    if providers.contains(&Provider::Npu)
+        && let Err(why) = crate::npu::offered(store)
+            .ok_or_else(|| "it is not in the model store".to_string())
+            .and_then(|library| crate::npu::register(&library))
+    {
+        log::warn!(
+            "{model}: Intel's provider would not register ({why}); loaded without the NPU",
+            model = model.name
+        );
+        return crate::npu::without(&providers);
+    }
+    providers
+}
+
+/// The tile `model` runs at on WebGPU here ([`choose_tile`]), told
+/// without loading it.
+pub fn webgpu_tile(model: &Model) -> usize {
+    #[cfg(any(test, feature = "testing"))]
+    if crate::npu::by_test().is_some() {
+        return DEFAULT_TILE;
+    }
+    tile_on(Provider::WebGpu, Tier::of(model)).0
+}
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    /// The loads from a store a test's thread has asked for, once it
+    /// loads no model ([`load_by_test`]).
+    static LOADS_BY_TEST: std::cell::RefCell<Option<Vec<CardLoad>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// From here on [`Denoiser::from_store_on`] on this thread loads no
+/// model and fails, written down, on a machine with an NPU or without
+/// (`npu`), whose record is what the store holds ([`record_by_test`]):
+/// for a test of which loads are reached.
+#[cfg(any(test, feature = "testing"))]
+pub fn load_by_test(npu: bool) {
+    LOADS_BY_TEST.with(|l| *l.borrow_mut() = Some(Vec::new()));
+    crate::npu::set_by_test(Some(npu));
+}
+
+/// The loads asked for since [`load_by_test`], or none where this
+/// thread loads models.
+#[cfg(any(test, feature = "testing"))]
+pub fn loads_by_test() -> Option<Vec<CardLoad>> {
+    LOADS_BY_TEST.with(|l| l.borrow().clone())
+}
+
+/// Put on record in `store`, for a test's machine ([`load_by_test`]),
+/// that `provider` ran `model` in `run_us` in its race on `given`, or
+/// failed it.
+#[cfg(any(test, feature = "testing"))]
+pub fn record_by_test(
+    store: &Store,
+    model: &Model,
+    given: &[Provider],
+    provider: Provider,
+    run_us: Option<u64>,
+) {
+    let providers = offered_on(store, given);
+    let (_, hash) = core_ml_choice(store, model, &providers);
+    let fixed = fixed_sides(session_tiling(&providers), Takes::of(model));
+    runtime::record_by_test(store.root(), &hash, &providers, &fixed, provider, run_us);
+}
+
 /// The tiling a load on `providers` opens its session at: [`NPU_TILE`]
 /// where the NPU is on offer, the one its session is compiled for, and
 /// the default, Core ML's, elsewhere.
@@ -636,8 +778,17 @@ impl Denoiser {
     /// [`Denoiser::from_store`] for that.
     pub fn load(path: &Path, providers: &[Provider]) -> Result<Self> {
         let tiling = session_tiling(providers);
-        Self::load_inner(path, None, providers, None, tiling, None, Tier::Best)
-            .map(|d| d.choose(Tier::Best))
+        Self::load_inner(
+            path,
+            None,
+            providers,
+            None,
+            tiling,
+            None,
+            Tier::Best,
+            CardLoad::AsGiven,
+        )
+        .map(|d| d.choose(Tier::Best))
     }
 
     /// [`Denoiser::load`] for a model file the user named by path (the
@@ -660,7 +811,16 @@ impl Denoiser {
     /// tiling's tile only. For a caller measuring one tiling against
     /// another.
     pub fn load_tiled(path: &Path, providers: &[Provider], tiling: Tiling) -> Result<Self> {
-        Self::load_inner(path, None, providers, None, tiling, None, Tier::Best)
+        Self::load_inner(
+            path,
+            None,
+            providers,
+            None,
+            tiling,
+            None,
+            Tier::Best,
+            CardLoad::AsGiven,
+        )
     }
 
     /// What the network in the file at `path` takes, read off a session
@@ -684,7 +844,9 @@ impl Denoiser {
     /// tier's; for a file named by path it is read off the session,
     /// before the session is opened where Core ML or the NPU is on
     /// offer ([`Denoiser::peek`]). `tier` is the model's, for the tile
-    /// a GPU raced against the NPU warms up on.
+    /// a GPU raced against the NPU warms up on, and `card` how WebGPU is
+    /// opened.
+    #[allow(clippy::too_many_arguments)]
     fn load_inner(
         path: &Path,
         core_ml: Option<&Path>,
@@ -693,6 +855,7 @@ impl Denoiser {
         tiling: Tiling,
         takes: Option<Takes>,
         tier: Tier,
+        card: CardLoad,
     ) -> Result<Self> {
         let fixed_on_offer = providers.iter().any(|&p| p.takes_fixed());
         let takes = match takes {
@@ -737,8 +900,12 @@ impl Denoiser {
             GraphOptimizationLevel::Level3,
             providers,
             remember,
-            &[("h", side as i64), ("w", side as i64)],
-            |s, p| warm(s, own(p).input_side(input), fixed_on_offer),
+            &fixed_sides(tiling, input),
+            &card.skips(providers),
+            |s, p| {
+                let whole = fixed_on_offer && card != CardLoad::Small;
+                warm(s, own(p).input_side(input), whole)
+            },
             |p| {
                 if npu {
                     area(own(p)) / area(Tiling::default())
@@ -953,7 +1120,19 @@ impl Denoiser {
     /// ends through [`runtime::end`], or a test lets it go first
     /// ([`crate::npu::unregister`]).
     pub fn from_store(store: &Store, model: &Model, providers: &[Provider]) -> Result<Self> {
-        Self::from_store_gated(store, model, providers, |root| {
+        Self::from_store_on(store, model, providers, CardLoad::AsGiven)
+    }
+
+    /// [`Denoiser::from_store`], WebGPU opened as `card` has it: for a
+    /// caller that has asked the card for the load's memory
+    /// ([`card_warm_up`]).
+    pub fn from_store_on(
+        store: &Store,
+        model: &Model,
+        providers: &[Provider],
+        card: CardLoad,
+    ) -> Result<Self> {
+        Self::from_store_gated(store, model, providers, card, |root| {
             runtime::denoisers_off_here(root, providers)
         })
     }
@@ -964,11 +1143,16 @@ impl Denoiser {
         store: &Store,
         model: &Model,
         providers: &[Provider],
+        card: CardLoad,
         off: impl FnOnce(&Path) -> bool,
     ) -> Result<Self> {
         refuse_off_card(store.root(), model.name, off)?;
         if !store.have(model) {
             return Err(Error::Missing(model.name));
+        }
+        #[cfg(any(test, feature = "testing"))]
+        if LOADS_BY_TEST.with(|l| l.borrow_mut().as_mut().map(|l| l.push(card)).is_some()) {
+            return Err(Error::Shape("a test loads no model".into()));
         }
         let fp32 = fp32_refused();
         if fp32 {
@@ -981,19 +1165,7 @@ impl Denoiser {
                  no NPU is used"
             );
         }
-        let mut providers = offered_on(store, providers);
-        if providers.contains(&Provider::Npu)
-            && let Err(why) = crate::npu::offered(store)
-                .ok_or_else(|| "it is not in the model store".to_string())
-                .and_then(|library| crate::npu::register(&library))
-        {
-            log::warn!(
-                "{model}: Intel's provider would not register ({why}); loaded without the NPU",
-                model = model.name
-            );
-            providers = crate::npu::without(&providers);
-        }
-        let providers = &providers;
+        let providers = &offered_and_registered(store, model, providers);
         let (core_ml, hash) = core_ml_choice(store, model, providers);
         let remember = runtime::Remembered {
             store_root: store.root(),
@@ -1008,6 +1180,7 @@ impl Denoiser {
             session_tiling(providers),
             Some(Takes::of(model)),
             Tier::of(model),
+            card,
         )
         .map(|d| d.choose(Tier::of(model)))
     }
@@ -2061,6 +2234,18 @@ impl Mirror {
 mod tests {
     use super::*;
     use greycard_core::raw::CfaColor;
+
+    /// Short of a whole tile, a load opens the NPU alone, the CPU not
+    /// after it, or WebGPU without the NPU, so neither runs the race;
+    /// with the room it leaves nothing unopened.
+    #[test]
+    fn a_load_short_of_the_card_opens_one_side_of_the_race() {
+        use Provider::{Cpu, Npu, WebGpu};
+        let given = [Npu, WebGpu, Cpu];
+        assert_eq!(CardLoad::AsGiven.skips(&given), []);
+        assert_eq!(CardLoad::Without.skips(&given), [WebGpu, Cpu]);
+        assert_eq!(CardLoad::Small.skips(&given), [Npu]);
+    }
 
     /// The nine pairs at `from_store`, the load every caller passes: any tier asked
     /// is refused while any tier is on the off-card record for this

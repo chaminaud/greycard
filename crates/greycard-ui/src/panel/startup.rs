@@ -15,12 +15,12 @@ use crate::panel::assets::show_presets;
 use crate::panel::browser::{
     grid_filled, open_folder, rebuild_browser, row_of, show_thumb, time_select,
 };
-use crate::panel::color::{preview_white, white_key};
 use crate::panel::cull::{cull_frame, develop_landed, show_filter};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, read_unfolded, save_edit, show_folds, time_moves};
-use crate::panel::mask::{ask_for, chosen_shape, show_shape};
+use crate::panel::mask::{chosen_shape, show_shape};
+use crate::panel::picture;
 use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines, source_outline};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
@@ -28,11 +28,11 @@ use crate::panel::viewport::{
     sync_display, zoom_label,
 };
 use crate::render::{Renderer, View};
-use crate::worker::{Job, WhiteBase, Worker};
+use crate::worker::Worker;
 use crate::{
-    App, Cli, FilterState, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull, display,
-    export, files, filter, finder, finish, grid, install_callbacks, instance, log, render, report,
-    scope, settings, sheet, tr, worker,
+    AltView, App, Cli, FilterState, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull,
+    display, export, files, filter, finder, finish, grid, install_callbacks, instance, log, render,
+    report, scope, settings, sheet, tr, worker,
 };
 // What the import also lays at its landing, off the window, in the
 // library.
@@ -166,6 +166,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             subfolder: cli.subfolder.clone().unwrap_or_default(),
             name: cli.name.clone().unwrap_or_else(|| "{name}".into()),
             preset: None,
+            // As the settings say, read by the import itself.
+            fresh: Default::default(),
             backup: cli.backup.clone(),
             library: cli
                 .library
@@ -656,6 +658,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_one_section(remembered.one_section);
     app.set_strip_centered(remembered.strip_centered);
     app.set_filter_bar(remembered.filter_bar);
+    crate::panel::strip_look::show(&app, remembered.strip_look);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
     app.set_keep_zoom(remembered.keep_zoom);
@@ -875,6 +878,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.window.xmp_sidecars = xmp_sidecars;
         st.window.placement = placement;
         st.window.lens_on_new = remembered.shared.lens_on_new;
+        st.window.default_preset = remembered.shared.default_preset.clone();
+        st.window.read_starts(preset_store.as_ref());
         st.window.author = remembered.shared.author.clone();
         st.window.copyright = remembered.shared.copyright.clone();
         // The fields as the file has them, so a close of the sheet
@@ -1267,6 +1272,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // over before the first file opens, so its
                         // develop runs there too.
                         if crate::adapter::lend_device(in_software, cpu_ops) {
+                            st.develop.held_in_full = held_in_full_said(&info);
                             WORKER.with(|w| {
                                 if let Some(w) = &*w.borrow() {
                                     w.set_gpu(device, queue);
@@ -1457,18 +1463,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     if app.get_original_on() != st.develop.original.on {
                         app.set_original_on(st.develop.original.on);
                     }
-                    let white_key =
-                        match crate::panel::original::shown(st).or(st.develop.peek.as_ref()) {
-                            Some(p) => white_key(&p.white_balance),
-                            None => (app.get_as_shot(), app.get_temperature(), app.get_tint()),
-                        };
-                    // A held picture was developed at its own white
-                    // balance; the open frame is already the next one.
-                    let white = if st.develop.held.is_some() {
-                        WhiteBase::IDENTITY.matrix
-                    } else {
-                        preview_white(st, white_key)
-                    };
+                    let (white_key, white) = picture::white_shown(st, &app);
                     let (vw, vh) = (
                         app.get_view_width().max(1) as u32,
                         app.get_view_height().max(1) as u32,
@@ -1580,37 +1575,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     let people = crate::panel::parts::boxes(st, &app);
                     sync_rows(&st.develop.person_boxes, people);
                     let st = &mut *st;
-                    let shift = crate::panel::color::local_white_shift(st, white_key);
-                    let (mut locals, wants) =
-                        crate::panel::mask::bake_drawn(st, &edit, sh / sw.max(1.0), shift.as_ref());
-                    // The refined masks, against the picture of the
-                    // open frame's own develop at its turn; asked of
-                    // the worker when that develop came without one.
-                    let own = crate::panel::viewport::own_develop(st) == Some(0);
-                    let guide = st.develop.drawn_guide.clone();
-                    crate::panel::mask::refine_locals(
-                        &edit,
-                        &mut locals,
-                        &mut st.develop.refined,
-                        guide.picture.as_ref().filter(|_| own),
-                        sh / sw.max(1.0),
-                        edit.light.exposure,
-                        st.develop.drawn_kind.lifted(&edit).baseline(&edit.light)
-                            + edit.light.exposure,
-                    );
-                    if crate::panel::mask::picture_wanted(st, &edit) {
-                        let generation = st.develop.drawn_generation;
-                        st.develop.picture_asked = Some(generation);
-                        WORKER.with(|w| {
-                            if let Some(w) = &*w.borrow() {
-                                w.send(Job::MaskPicture {
-                                    edit: Box::new(edit.clone()),
-                                    generation,
-                                });
-                            }
-                        });
-                    }
-                    ask_for(st, &app, wants);
+                    let mut locals =
+                        picture::masks_shown(st, &app, &edit, sh / sw.max(1.0), white_key);
+                    let past = crate::panel::corners::frame(st, &app, &edit, frame);
                     // Those asked for and not yet answered, in their
                     // rows and on the status line: after the asks, so a
                     // shape just added says so on this frame.
@@ -1619,16 +1586,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // A snapshot waits for the develop; one of the
                     // grid waits for the pictures the grid shows, or
                     // it would catch a sheet of empty cells.
-                    // A shape the worker answered by failing, for the
-                    // file open now, is answered.
-                    let quiet = st.develop.asked.iter().all(|(key, shape)| {
-                        st.develop
-                            .masks_failed
-                            .get(key)
-                            .is_some_and(|(s, f)| s == shape && *f == st.develop.learned_of)
-                    }) && st.develop.part_pending.is_none()
-                        && st.develop.landscape_pending.is_none()
-                        && grid_filled(st, &app);
+                    let quiet = nothing_to_come(st) && grid_filled(st, &app);
                     // A timed run waiting on the Original beside the edit
                     // starts on the frame after it went up.
                     if pending.is_none() && crate::panel::beside::take_landed(st) {
@@ -1691,28 +1649,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // marks the stretches of its edge that are.
                         show_crop_on_view(st, &app, &edit.geometry);
                     }
-                    // The look table, read once per choice; the export
-                    // resolves the same name through the same cache and
-                    // the same gate, so the two agree: a table fitted
-                    // under another display curve than the picture's is
-                    // no look in either. A look previewed from the list
-                    // is drawn in its place while it stands.
-                    let look_key = (edit.look_lut.clone(), edit.display_curve);
-                    if st.develop.look_for.as_ref() != Some(&look_key) {
-                        st.develop.look = edit
-                            .look_lut
-                            .look_under(&greycard_edit_io::Stores::user(), edit.display_curve);
-                        st.develop.look_for = Some(look_key);
-                    }
-                    let tone = profile_tone(st, &edit);
-                    // Under the profile's own curve a table of ours is
-                    // skipped (`look::over_profile_curve`), as the
-                    // export skips it; the choice stays.
-                    let look = look_shown(
-                        crate::panel::look_preview::drawn(st, &app, &edit),
-                        tone.as_ref(),
-                        kind,
-                    );
+                    let (tone, look) = picture::finish_shown(st, &app, &edit, kind);
                     // The picture on the GPU is the open frame's develop:
                     // until it is, the curve editor takes no histogram
                     // of it.
@@ -1749,6 +1686,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             kind,
                             tone,
                             lag,
+                            past,
                         },
                     );
                     if focus_shown.is_some() {
@@ -1778,6 +1716,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         }
                     }
                     let (texture, drew) = renderer.render(vw, vh, &view);
+                    crate::panel::time_drag::frame(pending.is_some());
                     if drew {
                         crate::panel::drag::drawn(st.develop.drawn_generation, |done| {
                             renderer.when_done(done)
@@ -2095,6 +2034,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // Never in a run the command line owns, which fails as it did, nor
     // in one chosen by hand.
     let owned = crate::open_note::scripted(&cli);
+    crate::panel::time_drag::start(&app, &cli.time_drag);
     crate::software_start::watch_surface();
     let ran = match crate::software_start::survive_setup(
         || crate::gpu_lost::survive(|| app.run(), Ok(())),
@@ -2830,6 +2770,7 @@ fn merged(
                 sidecars_in_folder,
                 jpegs_apart,
                 lens_on_new,
+                default_preset,
                 author,
                 copyright,
                 models_folder,
@@ -2931,6 +2872,7 @@ fn merged(
         right_width: _,
         strip_photo: _,
         mask_rows: _,
+        strip_look,
         filter: _,
         sync_shift: _,
     } = kept;
@@ -2945,6 +2887,7 @@ fn merged(
     settings.actual_pixels = actual_pixels;
     settings.keep_zoom = keep_zoom;
     settings.grid_wheel = grid_wheel;
+    settings.strip_look = strip_look;
     settings.info_expanded = info_expanded;
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.made_folders = made_folders;
@@ -2953,6 +2896,7 @@ fn merged(
     settings.shared.sidecars_in_folder = sidecars_in_folder;
     settings.shared.jpegs_apart = jpegs_apart;
     settings.shared.lens_on_new = lens_on_new;
+    settings.shared.default_preset = default_preset;
     settings.shared.author = author;
     settings.shared.copyright = copyright;
     settings.shared.models_folder = models_folder;
@@ -3117,11 +3061,26 @@ pub(crate) fn show_overlays(app: &App, clipping: bool, remembered: &settings::Se
     app.set_peaking(remembered.peaking);
 }
 
+/// Whether the picture on screen waits for nothing the worker was asked
+/// for besides its develop: a mask, a part, a landscape, or the corners
+/// past the edge. A shape the worker answered by failing, for the file
+/// open now, is answered.
+pub(crate) fn nothing_to_come(st: &State) -> bool {
+    st.develop.asked.iter().all(|(key, shape)| {
+        st.develop
+            .masks_failed
+            .get(key)
+            .is_some_and(|(s, f)| s == shape && *f == st.develop.learned_of)
+    }) && st.develop.part_pending.is_none()
+        && st.develop.landscape_pending.is_none()
+        && !crate::panel::corners::coming(st)
+}
+
 /// What the frame loop hands [`develop_view`] beside the window and
 /// the edit: the zoom drawn, the view's center, the adjustment
 /// chosen, the develop's size and the frame on show, the white, the
-/// baked masks, the picture's kind, the profile's tone, and the
-/// quarter turns the develop lags by.
+/// baked masks, the picture's kind, the profile's tone, the quarter
+/// turns the develop lags by, and what is past the picture's edge.
 pub(crate) struct Drawn {
     pub(crate) zoom: f32,
     pub(crate) center: (f32, f32),
@@ -3133,14 +3092,68 @@ pub(crate) struct Drawn {
     pub(crate) kind: crate::finish::Source,
     pub(crate) tone: Option<greycard_render::profile_tone::ProfileTone>,
     pub(crate) lag: u8,
+    pub(crate) past: crate::panel::corners::Past,
+}
+
+/// How a view of the picture is laid over and round: the overlays, the
+/// canvas, and the switches of the window it is drawn in.
+pub(crate) struct Shown {
+    /// Picture pixels as blocks past 1:1 (the actual pixels switch).
+    pub(crate) blocks: bool,
+    /// The whole source is on view with the crop over it.
+    pub(crate) cropping: bool,
+    pub(crate) warn: render::Warn,
+    pub(crate) clipping: Option<scope::ClipEnd>,
+    pub(crate) peaking: Option<[f32; 3]>,
+    pub(crate) show_mask: Option<usize>,
+    pub(crate) show_sharpen: bool,
+    pub(crate) show_output_sharpen: bool,
+    pub(crate) canvas: [f32; 3],
+}
+
+impl Shown {
+    /// As the main window has them, `target` the adjustment chosen.
+    pub(crate) fn of(app: &App, target: Option<usize>) -> Self {
+        // What Alt shows during a drag, beside what the panel's own switches do.
+        let (clipping, alt_sharpen, alt_output_sharpen) = match app.get_alt_view() {
+            AltView::None => (None, false, false),
+            AltView::Highlights => (Some(scope::ClipEnd::Highlights), false, false),
+            AltView::Shadows => (Some(scope::ClipEnd::Shadows), false, false),
+            AltView::SharpenMask => (None, true, false),
+            AltView::OutputSharpenMask => (None, false, true),
+        };
+        Self {
+            blocks: app.get_actual_pixels(),
+            cropping: app.get_crop_mode(),
+            warn: render::Warn {
+                shadows: app.get_warn_shadows(),
+                highlights: app.get_warn_highlights(),
+            },
+            clipping,
+            peaking: peaking_of(app),
+            show_mask: crate::panel::mask::shown_mask(app, target),
+            show_sharpen: (app.get_show_sharpen_mask() || alt_sharpen) && app.get_sharpen(),
+            show_output_sharpen: (app.get_show_output_sharpen_mask() || alt_output_sharpen)
+                && app.get_output_sharpen_enabled(),
+            canvas: canvas_of(app),
+        }
+    }
+}
+
+/// The main window's view of the develop ([`view_of`]), its overlays,
+/// canvas, and switches as the window has them.
+pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
+    let shown = Shown::of(app, d.target);
+    view_of(edit, d, shown)
 }
 
 /// The view the develop is drawn through: the look's fields from
 /// `with_look`, the one place they are read from an edit, named one
 /// by one with every other field, so that a field added to `View` is
-/// a compile error here rather than blank's value; the overlays and
-/// the canvas as the window has them; and the actual pixels switch.
-pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
+/// a compile error here rather than blank's value; and what is laid
+/// over it as `shown` says. Nothing of the main window's is read here,
+/// so any view of the picture is drawn through it.
+pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
     let View {
         light,
         mixer,
@@ -3160,7 +3173,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         zoom: d.zoom,
         // The view is in the develop's own pixels.
         pixel: 1.0,
-        blocks: app.get_actual_pixels(),
+        blocks: shown.blocks,
         center: d.center,
         on_grid: true,
         light,
@@ -3177,23 +3190,23 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         persp: edit.geometry.perspective(sw, sh),
         plane: edit.geometry.plane_size(sw, sh),
         cubic: edit.geometry.resamples(),
-        empty_black: edit.geometry.past_edge && !app.get_crop_mode(),
+        empty_black: edit.geometry.past_edge && !shown.cropping,
+        past: d.past.shows,
+        past_within: d.past.within,
         weigh_share: false,
         frame_origin: d.frame.origin,
         frame_size: d.frame.size,
         white: d.white,
         locals: d.locals,
-        warn: render::Warn {
-            shadows: app.get_warn_shadows(),
-            highlights: app.get_warn_highlights(),
-        },
-        peaking: peaking_of(app),
-        show_mask: crate::panel::mask::shown_mask(app, d.target),
-        show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
-        show_output_sharpen: app.get_show_output_sharpen_mask() && app.get_output_sharpen_enabled(),
+        warn: shown.warn,
+        clipping: shown.clipping,
+        peaking: shown.peaking,
+        show_mask: shown.show_mask,
+        show_sharpen: shown.show_sharpen,
+        show_output_sharpen: shown.show_output_sharpen,
         mask_alone: false,
         weigh_by: None,
-        canvas: canvas_of(app),
+        canvas: shown.canvas,
         source: d.kind.lifted(edit),
         display_curve,
         profile_tone: d.tone,
@@ -3247,6 +3260,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
             jpegs_apart: false,
             // As the Settings sheet's switch is flipped.
             lens_on_new: true,
+            // As its row is chosen.
+            default_preset: String::new(),
             last_file: String::new(),
             // Kept as the sheet's fields take them: the caller keeps
             // the file's.
@@ -3330,6 +3345,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         right_width: crate::panel::sizes::right(app),
         strip_photo: crate::panel::sizes::strip(app),
         mask_rows: crate::panel::sizes::mask_rows(app),
+        // Written as a choice is made. The caller keeps the file's.
+        strip_look: Default::default(),
         // Kept apart, both: culling's switch as it is flipped, and the
         // lens and model offers' answers as they are given. The caller
         // fills them in from disk.
@@ -3438,6 +3455,7 @@ pub(crate) fn scripted_start(cli: &crate::Cli) -> bool {
         || cli.time_clarity.is_some()
         || cli.time_dehaze.is_some()
         || cli.time_texture.is_some()
+        || !cli.time_drag.is_empty()
         || cli.time_cull.is_some()
         || cli.time_select.is_some()
         || cli.time_scroll.is_some()
@@ -3804,8 +3822,68 @@ fn variant_build_said() -> crate::render::VariantBuild {
     build
 }
 
+/// The variable that says whether a held Detail slider is drawn from a
+/// reduced picture at fit, whatever the adapter: a diagnostic, for a
+/// driver that computes it wrongly.
+const HELD_REDUCE: &str = "GREYCARD_HELD_REDUCE";
+
+/// Whether a held Detail slider is developed in full, from
+/// [`HELD_REDUCE`]'s value and whether the adapter is known to be
+/// `faulty` at the reduced size, and whether the value chose it: 0 is in
+/// full, 1 is reduced, and unset or anything else is the adapter's.
+fn held_in_full(value: Option<&str>, faulty: bool) -> (bool, bool) {
+    match value.map(str::trim) {
+        Some("0") => (true, true),
+        Some("1") => (false, true),
+        _ => (faulty, false),
+    }
+}
+
+/// [`held_in_full`] on the engine's adapter, the variable read here once
+/// and said in the log where either changes anything.
+fn held_in_full_said(info: &greycard_gpu::wgpu::AdapterInfo) -> bool {
+    let value = std::env::var_os(HELD_REDUCE).map(|v| v.to_string_lossy().into_owned());
+    let faulty = greycard_gpu::held_reduce_faulty(info);
+    let (full, chosen) = held_in_full(value.as_deref(), faulty);
+    let how = if full {
+        "developed in full"
+    } else {
+        "drawn reduced at fit"
+    };
+    if chosen {
+        tracing::info!("held Detail sliders {how} ({HELD_REDUCE})");
+    } else {
+        if let Some(value) = value {
+            tracing::warn!("{HELD_REDUCE}={value:?} is not 0 or 1; left to the adapter");
+        }
+        if full {
+            tracing::info!(
+                "held Detail sliders {how}: {} (vendor {:#x}) may compute the reduced picture \
+                 wrongly (issue 739; {HELD_REDUCE}=1 draws it all the same)",
+                info.name,
+                info.vendor
+            );
+        }
+    }
+    full
+}
+
 #[cfg(test)]
 mod tests {
+    /// `GREYCARD_HELD_REDUCE` has the last word both ways; unset, or a
+    /// value it does not know, leaves it to the adapter.
+    #[test]
+    fn held_reduce_overrides_the_adapter_both_ways() {
+        use super::held_in_full as read;
+        for faulty in [false, true] {
+            assert_eq!(read(Some("0"), faulty), (true, true));
+            assert_eq!(read(Some(" 1 "), faulty), (false, true));
+            for unknown in [None, Some(""), Some("off")] {
+                assert_eq!(read(unknown, faulty), (faulty, false), "{unknown:?}");
+            }
+        }
+    }
+
     /// The quit returns only off Windows, its worker finished and no
     /// model opened; every other case ends at once (issue 844).
     #[test]

@@ -1,6 +1,8 @@
 // Expandable frame summary card at the top of Info: filename and short
 // capture time on the first line, exposure (or camera/dimensions) on the
-// second, expanding to camera/lens, the camera's style, dimensions, full timestamp, and paired JPEG.
+// second, expanding to camera/lens, the camera's style
+// and the settings on top of it, how the camera was set, full timestamp,
+// paired JPEG, and dimensions.
 // When `one-line` is set (Develop), it shows exposure alone and expands to the
 // filename and remaining details.
 
@@ -15,6 +17,10 @@ export component PhotoCard inherits HorizontalLayout {
     in property <string> shot-camera;
     /// The camera's picture style or film simulation, or empty if none was read.
     in property <string> shot-style;
+    /// What was set on top of the style ("DR400, Color +2"), or empty.
+    in property <string> shot-settings;
+    /// How the camera was set ("Aperture priority · Spot metering"), or empty.
+    in property <string> shot-taking;
     in property <string> shot-exposure;
     in property <string> shot-size;
     /// Full capture timestamp (e.g. "2026-07-25 10:08:05", marked when shifted).
@@ -83,12 +89,17 @@ export component PhotoCard inherits HorizontalLayout {
             font-size: Theme.font-xs;
             overflow: elide;
         }
-        // Show dimensions here unless they already occupy the summary line.
-        if root.shot-size != "" && (root.shot-exposure != "" || root.shot-camera != "" || root.one-line): Text {
-            text: root.shot-size;
+        if root.shot-settings != "": settings-text := Text {
+            text: root.shot-settings;
             color: Theme.text-secondary;
             font-size: Theme.font-xs;
-            overflow: elide;
+            wrap: word-wrap;
+        }
+        if root.shot-taking != "": taking-text := Text {
+            text: root.shot-taking;
+            color: Theme.text-secondary;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
         }
         // The timestamp and the paired JPEG share a line in the two-line
         // card and take a line each under the one-line card.
@@ -106,6 +117,16 @@ export component PhotoCard inherits HorizontalLayout {
         }
         if root.one-line && root.file-companion != "": Text {
             text: root.file-companion;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        // Show dimensions here unless they already occupy the summary line.
+        // They come with the develop, so the Loupe has none on Camera JPEG:
+        // the line is kept while empty, last so that it leaves no gap, and
+        // the panel under the card does not move as they come and go.
+        if root.shot-exposure != "" || root.shot-camera != "" || root.one-line: size-text := Text {
+            text: root.shot-size;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             overflow: elide;

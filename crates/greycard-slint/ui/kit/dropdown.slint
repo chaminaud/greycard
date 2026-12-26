@@ -17,6 +17,7 @@ export struct MenuOption {
 component PopChoice inherits VerticalLayout {
     in property <MenuOption> option;
     in property <string> current;
+    in property <bool> enabled: true;
     callback selected(string);
     if root.option.head: PopHead {
         text: root.option.label;
@@ -24,6 +25,7 @@ component PopChoice inherits VerticalLayout {
     }
     if !root.option.head: PopItem {
         text: root.option.label;
+        enabled: root.enabled;
         checkable: true;
         checked: root.option.key == root.current;
         code: root.option.key;
@@ -39,6 +41,9 @@ export component DropdownButton inherits Rectangle {
     in property <string> text;
     in property <string> current: "";
     in property <[MenuOption]> options: [];
+    /// Per-option disable reasons indexed parallel to `options`. Any non-empty
+    /// entry disables that item in the popup menu.
+    in property <[string]> why-not: [];
     in property <[string]> items: [];
     /// Plain entries under the choices, after a separator: what the
     /// menu does rather than what it picks.
@@ -97,9 +102,10 @@ export component DropdownButton inherits Rectangle {
     }
 
     menu := PopMenu {
-        for opt in root.options: PopChoice {
+        for opt[i] in root.options: PopChoice {
             option: opt;
             current: root.current;
+            enabled: root.why-not[i] == "";
             selected(key) => { root.selected(key); }
         }
         for name in root.items: PopItem {
@@ -113,5 +119,48 @@ export component DropdownButton inherits Rectangle {
             text: act.label;
             activated => { root.action(act.key); }
         }
+    }
+}
+
+/// Single-line settings row pairing a label with a `DropdownButton` aligned to
+/// the toggle column (`Toggle.column`). Used for settings with three or more
+/// options where a segmented control would be too wide.
+export component ChoiceRow inherits Rectangle {
+    in property <string> label;
+    /// Horizontal offset for the button to align with neighboring toggles, or
+    /// 0 to place it directly after the label.
+    in property <length> column: 0px;
+    /// Selected option key and display label shown on the button.
+    in property <string> current;
+    in property <string> value;
+    in property <[MenuOption]> options;
+    in property <[string]> why-not: [];
+    in property <bool> enabled: true;
+    out property <length> label-preferred: words.preferred-width;
+    callback selected(string);
+
+    height: max(Theme.input-height, words.preferred-height);
+    accessible-role: none;
+    words := Text {
+        accessible-role: none;
+        x: 0;
+        width: min(self.preferred-width, max(0, button.x - Theme.space-2));
+        height: 100%;
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    button := DropdownButton {
+        x: root.column > 0 ? root.column : words.preferred-width + Theme.space-2;
+        y: (parent.height - self.height) / 2;
+        text: root.value;
+        current: root.current;
+        options: root.options;
+        why-not: root.why-not;
+        enabled: root.enabled;
+        accessible-name: root.label;
+        selected(key) => { root.selected(key); }
     }
 }

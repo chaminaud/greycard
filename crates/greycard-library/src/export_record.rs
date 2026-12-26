@@ -59,6 +59,7 @@ impl Record {
 }
 
 /// [`record_on_disk`] of an export.
+#[allow(clippy::too_many_arguments)]
 pub fn record_export_on_disk(
     source: &Path,
     edit: &Edit,
@@ -67,9 +68,10 @@ pub fn record_export_on_disk(
     placement: Placement,
     xmp: bool,
     shape: FrameShape,
+    starts: &[Fresh],
 ) -> bool {
     let record = Record::Export(exported);
-    record_on_disk(source, edit, version, record, placement, xmp, shape)
+    record_on_disk(source, edit, version, record, placement, xmp, shape, starts)
 }
 
 /// The window's `record_export` for a frame no window holds: its sidecar read
@@ -80,7 +82,10 @@ pub fn record_export_on_disk(
 /// when it was written. The window's for a frame it has let go of,
 /// and the headless `--export`'s for every frame. `shape` says the
 /// frame's shape where a state waits on it: the window's mapped header
-/// read on its own thread, the unmapped one off it (§724).
+/// read on its own thread, the unmapped one off it (§724). `starts` is
+/// what a raw with no edit starts from by the settings, now and then
+/// before, as [`take_seed`] takes them.
+#[allow(clippy::too_many_arguments)]
 pub fn record_on_disk(
     source: &Path,
     edit: &Edit,
@@ -89,6 +94,7 @@ pub fn record_on_disk(
     placement: Placement,
     xmp: bool,
     shape: FrameShape,
+    starts: &[Fresh],
 ) -> bool {
     // Read as an open reads it (`read_sidecar_said`): the `.gcd`, a
     // picture's own default where there is none, and what an `.xmp`
@@ -97,7 +103,7 @@ pub fn record_on_disk(
     // rating and turn over whatever another tool wrote there since.
     let (mut sidecar, trouble) = read_sidecar_fresh(
         source,
-        Fresh::default(),
+        starts.first().unwrap_or(&Fresh::default()),
         shape,
         greycard_edit_io::on_disk::Lift::Read,
     );
@@ -125,15 +131,15 @@ pub fn record_on_disk(
     migrate_from_file(&mut sidecar, source, shape);
     // The same seed for a frame the window has let go of, by the rule
     // a load decides it by.
-    take_seed(&mut sidecar, source, version, edit);
+    take_seed(&mut sidecar, source, version, edit, starts);
     let Some(mut line) = sidecar.line_mut(version) else {
         no_version(source, version);
         return false;
     };
     if !line.recorded() {
         // A line nobody developed records no root for an export made
-        // with no window: the frame's last export alone, which is meta,
-        // so a window developing the frame meanwhile joins it rather
+        // with no window: the exports alone, which are no state, so a
+        // window developing the frame meanwhile joins it rather
         // than keep this file aside. The window's own export records
         // the root, on the copy it holds.
         if *line.current() != *edit {
@@ -148,13 +154,7 @@ pub fn record_on_disk(
             );
             return false;
         };
-        if line
-            .last_export
-            .as_ref()
-            .is_none_or(|l| l.at <= exported.at)
-        {
-            line.last_export = Some(exported);
-        }
+        line.record_export_of_start(exported);
     } else if !record.note(&mut line, edit) {
         not_kept(source);
         return false;
@@ -167,10 +167,15 @@ pub fn record_on_disk(
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || camera_time_of(source);
-        match xmp::save_dated(source, &sidecar.meta, turn, taken, sidecar.xmp.as_ref()) {
-            Ok(Some(mark)) => sidecar.xmp = Some(mark),
+        let base = sidecar.xmp_base();
+        let had = sidecar.xmp.as_ref();
+        match xmp::save_merged(source, &sidecar.meta, turn, taken, had, base.as_ref()) {
+            Ok(Some((mark, took))) => {
+                sidecar.xmp_written(mark, took);
+                sidecar.make_owed_turn(|_| None);
+            }
             Ok(None) => {}
-            Err(e) => log::warn!("{}: xmp not written: {e}", file_name(source)),
+            Err(e) => xmp::not_written(source, &e),
         }
     }
     // Checked (§233): a window or a second run may have saved the frame
@@ -193,15 +198,17 @@ pub fn record_on_disk(
 /// when the two differ in anything else: then the export was not of
 /// this state, and the seed waits for the open.
 ///
-/// A raw's default is either of `Edit::raw_defaults`, so a frame read
-/// at one and rendered at the other (no sidecar on disk, and lens
-/// corrections off for new edits in the window) takes the rendered one
-/// with its seed: both are the frame untouched.
+/// A frame rendered at another start than the one it was read at (the
+/// lens switch or the default preset for new edits chosen otherwise
+/// while the export ran) takes the rendered one with its seed: one of
+/// `starts`, those the settings gave this run, or the start as read with
+/// its lens section the other way. Both are the frame untouched.
 pub fn take_seed(
     sidecar: &mut Sidecar,
     source: &Path,
     version: Option<&str>,
     rendered: &Edit,
+    starts: &[Fresh],
 ) -> bool {
     if greycard_core::picture::is_picture_path(source) {
         return false;
@@ -209,22 +216,31 @@ pub fn take_seed(
     let Some(mut line) = sidecar.line_mut(version) else {
         return false;
     };
-    if !line_never_developed(&line) {
+    // One seeded already (opened) is at its start as well: its blend is
+    // the frame's, so the render's must be the same.
+    let waiting = line_never_developed(&line);
+    let blend = line.current().noise.learned_strength;
+    if line.recorded() || !waiting && blend != rendered.noise.learned_strength {
         return false;
     }
     let mut seeded = line.current().clone();
     seeded.noise.learned_strength = rendered.noise.learned_strength;
+    if !waiting && seeded == *rendered {
+        return false;
+    }
     if seeded != *rendered {
-        let lens = seeded.lens.enabled;
         seeded.lens.enabled = rendered.lens.enabled;
-        // Never developed, it was one of the two; it is the other now.
+        // Never developed, it was at one start; it is at the other now.
         if seeded != *rendered {
-            return false;
+            let given = |f: &Fresh| f.start_like(source, &seeded) == *rendered;
+            if !starts.iter().any(given) {
+                return false;
+            }
+            seeded = rendered.clone();
         }
         log::info!(
-            "{}: untouched, its lens section turned {} as the export was rendered",
-            file_name(source),
-            if lens { "off" } else { "on" }
+            "{}: untouched, its start taken as the export was rendered",
+            file_name(source)
         );
     }
     // No state to rewrite (§724): the start takes the seed, and the
@@ -270,7 +286,7 @@ mod tests {
         sidecar.line_mut(Some(&apart)).unwrap().record(moved);
         let mut rendered = Edit::default();
         rendered.noise.learned_strength = 0.42;
-        assert!(take_seed(&mut sidecar, raw, None, &rendered));
+        assert!(take_seed(&mut sidecar, raw, None, &rendered, &[]));
         assert_eq!(sidecar.current().noise.learned_strength, 0.42);
         let strength =
             |s: &Sidecar, v: &str| s.line(Some(v)).unwrap().current().noise.learned_strength;
@@ -285,13 +301,13 @@ mod tests {
             "a line edited apart keeps its own"
         );
         // The copy's own export seeds its line, and the file's own stays.
-        assert!(take_seed(&mut sidecar, raw, Some(&copy), &rendered));
+        assert!(take_seed(&mut sidecar, raw, Some(&copy), &rendered, &[]));
         assert_eq!(strength(&sidecar, &copy), 0.42);
         // A line edited apart is never seeded, whatever was rendered.
         let mut seeded = sidecar.line(Some(&apart)).unwrap().current().clone();
         seeded.noise.learned_strength = 0.9;
         assert!(
-            !take_seed(&mut sidecar, raw, Some(&apart), &seeded),
+            !take_seed(&mut sidecar, raw, Some(&apart), &seeded, &[]),
             "developed already"
         );
         assert_eq!(
@@ -300,14 +316,64 @@ mod tests {
             "the file's own as it was"
         );
         assert!(
-            !take_seed(&mut sidecar, raw, Some("none"), &rendered),
+            !take_seed(&mut sidecar, raw, Some("none"), &rendered, &[]),
             "no such version"
         );
         let mut picture = Sidecar::default();
         assert!(
-            !take_seed(&mut picture, Path::new("/shoot/scan.tif"), None, &rendered),
+            !take_seed(
+                &mut picture,
+                Path::new("/shoot/scan.tif"),
+                None,
+                &rendered,
+                &[]
+            ),
             "a picture has no ISO to seed from"
         );
+    }
+
+    /// An export rendered at a default preset's start, landing on the
+    /// frame once the preset is chosen otherwise: any start the settings
+    /// gave this run is the frame untouched, and the picture written is
+    /// the one recorded.
+    #[test]
+    fn an_export_at_a_default_preset_s_start_is_the_frame_untouched() {
+        use greycard_edit::{Preset, Section};
+        let raw = Path::new("/shoot/IMG_0001.CR3");
+        let mut look = Edit::default();
+        look.light.tone.contrast = 1.3;
+        let preset = Preset::from_edit("Soft", &look, &[Section::Light]);
+        let (before, now) = (Fresh::with_preset(true, &preset), Fresh::default());
+        let mut rendered = before.start(raw).clone();
+        rendered.noise.learned_strength = 0.42;
+        let read = || greycard_edit_io::on_disk::fresh_sidecar(raw, &now);
+        let mut sidecar = read();
+        let starts = [now.clone(), before.clone()];
+        assert!(take_seed(&mut sidecar, raw, None, &rendered, &starts));
+        assert_eq!(*sidecar.current(), rendered);
+        assert!(!crate::develop_marks(&sidecar, raw, None).0);
+        let mut unknown = read();
+        assert!(!take_seed(
+            &mut unknown,
+            raw,
+            None,
+            &rendered,
+            std::slice::from_ref(&now)
+        ));
+        assert_eq!(unknown.current(), now.start(raw));
+        // One opened, its seed taken, and the preset chosen otherwise
+        // while the export ran.
+        let mut opened = read();
+        opened.line.seed(|e| e.noise.learned_strength = 0.42);
+        let was = opened.clone();
+        assert!(take_seed(&mut opened, raw, None, &rendered, &starts));
+        assert_eq!(*opened.current(), rendered);
+        assert!(!crate::develop_marks(&opened, raw, None).0);
+        // Another blend is not that frame's export.
+        let mut other = was;
+        let mut apart = rendered.clone();
+        apart.noise.learned_strength = 0.6;
+        assert!(!take_seed(&mut other, raw, None, &apart, &starts));
     }
 
     /// A raw read at the default and exported from the window at the
@@ -321,14 +387,14 @@ mod tests {
         let mut rendered = Edit::raw_without_lens();
         rendered.noise.learned_strength = 0.42;
         let mut sidecar = Sidecar::default();
-        assert!(take_seed(&mut sidecar, raw, None, &rendered));
+        assert!(take_seed(&mut sidecar, raw, None, &rendered, &[]));
         assert_eq!(*sidecar.current(), rendered);
-        assert!(crate::is_default_edit(sidecar.current(), raw, None));
+        assert!(crate::is_untouched(sidecar.current(), None, raw, None));
         assert!(!crate::develop_marks(&sidecar, raw, None).0);
         let mut moved = rendered.clone();
         moved.light.exposure = 0.3;
         let mut sidecar = Sidecar::default();
-        assert!(!take_seed(&mut sidecar, raw, None, &moved));
+        assert!(!take_seed(&mut sidecar, raw, None, &moved, &[]));
         assert_eq!(*sidecar.current(), Edit::default());
     }
 
@@ -344,7 +410,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 39}, "current": {"version": 39, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()
@@ -367,6 +433,7 @@ mod tests {
             Placement::Beside,
             true,
             |_, _| None,
+            &[],
         ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         assert!(greycard_edit_io::xmp::paths_of(&raw).is_empty(), "no XMP");
@@ -405,6 +472,7 @@ mod tests {
             Placement::Beside,
             false,
             |_, _| None,
+            &[],
         );
         let rating = Sidecar::load_as_file(&raw)
             .ok()
@@ -448,6 +516,7 @@ mod tests {
             Placement::Beside,
             false,
             |_, _| None,
+            &[],
         ));
         let mut moved = shown.clone();
         moved.light.exposure = 0.5;
@@ -463,8 +532,8 @@ mod tests {
     }
 
     /// The command line's export of a frame nobody developed, a window
-    /// holding it at its start: the record is the frame's last export
-    /// alone, no state, so when the window develops the frame and saves,
+    /// holding it at its start: the record is the frame's exports alone,
+    /// no state, so when the window develops the frame and saves,
     /// the record joins it and no copy is kept aside.
     #[test]
     fn an_export_of_an_untouched_frame_joins_the_window_s_first_edit() {
@@ -474,7 +543,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let fresh = greycard_edit_io::on_disk::Fresh::default();
-        let mut window = greycard_edit_io::on_disk::fresh_sidecar(&raw, fresh);
+        let mut window = greycard_edit_io::on_disk::fresh_sidecar(&raw, &fresh);
         let shown = window.current().clone();
         let exported = Exported {
             file: "/out/IMG_0000.jpg".into(),
@@ -492,6 +561,7 @@ mod tests {
             Placement::Beside,
             false,
             |_, _| None,
+            &[],
         ));
         let on_disk = Sidecar::load_as_file(&raw).unwrap().unwrap();
         assert!(!on_disk.line.recorded(), "no root recorded");
@@ -505,7 +575,68 @@ mod tests {
         let back = Sidecar::load_as_file(&raw).unwrap().unwrap();
         assert_eq!(back.current().light.exposure, 0.5);
         assert_eq!(back.line.last_export.as_ref(), Some(&exported));
+        assert_eq!(back.history[0].exports, [exported], "on the start");
         assert!(greycard_edit::asides_of(&Sidecar::path_for(&raw)).is_empty());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Exports of a frame nobody developed, with no window: the last to
+    /// each file is kept, one an earlier build left as the last export
+    /// alone among them, and a run again adds none.
+    #[test]
+    fn an_untouched_frame_keeps_the_last_export_of_each_file() {
+        let dir = std::env::temp_dir().join(format!("greycard-record-each-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0000.CR3");
+        std::fs::write(&raw, b"not a raw").unwrap();
+        let fresh = greycard_edit_io::on_disk::Fresh::default();
+        let mut start = greycard_edit_io::on_disk::fresh_sidecar(&raw, &fresh);
+        let shown = start.current().clone();
+        let export = |file: &str, at: u64| Exported {
+            file: file.into(),
+            preset: None,
+            at,
+            fingerprint: None,
+            bytes: Some(at),
+            hash: Some(format!("h{at}")),
+        };
+        start.line_mut(None).unwrap().last_export = Some(export("/s/IMG_0000.tif", 1));
+        start.save(&raw).unwrap();
+        for (file, at) in [
+            ("/s/IMG_0000.jpg", 2),
+            ("/s/IMG_0000.png", 3),
+            ("/out/IMG_0000.jpg", 4),
+            ("/s/IMG_0000.jpg", 5),
+            ("/s/IMG_0000.png", 6),
+        ] {
+            assert!(record_export_on_disk(
+                &raw,
+                &shown,
+                None,
+                export(file, at),
+                Placement::Beside,
+                false,
+                |_, _| None,
+                &[],
+            ));
+        }
+        let back = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert!(!back.line.recorded(), "no root recorded");
+        let kept: Vec<(&str, u64)> = back
+            .current_exports
+            .iter()
+            .map(|e| (e.file.as_str(), e.at))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("/s/IMG_0000.tif", 1),
+                ("/out/IMG_0000.jpg", 4),
+                ("/s/IMG_0000.jpg", 5),
+                ("/s/IMG_0000.png", 6),
+            ]
+        );
+        assert_eq!(back.line.last_export.as_ref().map(|e| e.at), Some(6));
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -555,6 +686,7 @@ mod tests {
             Placement::Beside,
             false,
             counted,
+            &[],
         ));
         assert!(ASKED.load(Relaxed) > 0, "the reader's shape asked");
         let back = Sidecar::load_as_file(&raw).unwrap().unwrap();

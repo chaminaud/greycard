@@ -25,4 +25,16 @@ pub(super) fn remove_patch(id: u64) -> Patch {
     }
 }
 
-pub(super) const GIB: u64 = 1 << 30;
+pub(crate) const GIB: u64 = 1 << 30;
+
+/// `model`'s files in a store at `dir`, at their sizes, nothing in them.
+pub(crate) fn store_with(dir: &std::path::Path, model: &greycard_ai::Model) -> Store {
+    let store = Store::at(dir);
+    for f in model.files {
+        let path = store.path(model, f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(f.bytes).unwrap();
+    }
+    store
+}

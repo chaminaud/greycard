@@ -711,6 +711,10 @@ impl Sidecar {
         {
             k.advance(stamp);
         }
+        // The other writer's mark does not say what the XMP said.
+        if let Some(k) = &mut kept {
+            k.xmp_read = self.xmp_base().map(Box::new);
+        }
         (Ok((checked, kept)), asides)
     }
 
@@ -882,6 +886,7 @@ pub(crate) fn meta_part(s: &Sidecar) -> Sidecar {
         // Notes about this copy in memory, not the file's.
         newer: _,
         baseline: _,
+        xmp_read: _,
         on_disk: _,
         as_revised: _,
         start: _,
@@ -940,6 +945,7 @@ fn take_meta(kept: &mut Sidecar, other: &Sidecar) -> bool {
         set_aside: _,
         newer: _,
         baseline: _,
+        xmp_read: _,
         on_disk: _,
         as_revised: _,
         start: _,
@@ -1013,7 +1019,7 @@ pub enum Read {
 /// from a newer build is not ours to write over: both are the error, as
 /// is a read that fails. A line nobody developed is started at `start`,
 /// the copy's it is weighed against (§724).
-pub fn read_changed(path: &Path, start: &crate::Edit) -> Result<Read> {
+pub fn read_changed(path: &Path, start: &dyn crate::Starting) -> Result<Read> {
     #[cfg(any(test, feature = "testing"))]
     READS.with(|n| n.set(n.get() + 1));
     let len = path.metadata()?.len();

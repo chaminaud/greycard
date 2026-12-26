@@ -11,7 +11,7 @@
 // takes the reference's operations in the reference's order (which for
 // the interpolated green is not RawTherapee's: see the reference's
 // module doc). What the reference decides between these stages (the
-// median, the gate, the polynomial fit, the solve) is read back and
+// median, the gate, the lens's fit, the solve) is read back and
 // decided on the CPU with the reference's own functions.
 //
 // The reference works in tiles of 128 with a border of 8 it computes

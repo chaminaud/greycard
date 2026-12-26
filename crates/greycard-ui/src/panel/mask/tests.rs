@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::Pt;
+use crate::panel::viewport::source_to_view;
 use crate::testing::{click, window};
 
 /// A row of the Adjustments list, keyed by its place: 0 Global, then
@@ -3682,11 +3683,212 @@ fn shift_on_a_placed_shapes_handle_holds_it() {
     let held = run(linear.clone(), 3, (17.0, -6.0), true);
     assert_ne!(held, linear, "it turned");
     assert!(off_step(degrees(&held)) < 1e-3, "{held:?}");
-    let free = run(linear.clone(), 3, (17.0, -2.0), false);
+    let free = run(linear.clone(), 3, (17.0, -5.0), false);
     assert!(off_step(degrees(&free)) > 1.0, "{free:?}");
     // An end, held or not, spreads and never turns.
     let end = run(linear.clone(), 2, (17.0, -6.0), true);
     assert!((degrees(&end) - degrees(&linear)).abs() < 1e-3, "{end:?}");
+}
+
+/// A Linear or a Radial shows its handles and outline while it is dragged
+/// out. Before the drag, and for a Brush, there are none.
+#[test]
+fn a_linear_or_radial_shows_while_it_is_dragged_out() {
+    for kind in ["Linear", "Radial", "Brush"] {
+        let app = window(1);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        state.borrow_mut().develop.source_size = (1000, 1000);
+        app.set_panel_tab("Masks".into());
+        app.invoke_new_mask();
+        app.invoke_add_shape(kind.into(), "Add".into());
+        {
+            let st = state.borrow();
+            assert!(
+                chosen_shape(&st, &app, &st.develop.edit).is_none(),
+                "{kind} armed"
+            );
+            show_shape(&st, &app, &st.develop.edit);
+            assert_eq!(app.get_mask_kind().as_str(), "", "{kind} armed");
+        }
+        app.invoke_place_pressed(300.0, 200.0, false);
+        {
+            let st = state.borrow();
+            assert!(
+                chosen_shape(&st, &app, &st.develop.edit).is_none(),
+                "{kind} pressed and not dragged"
+            );
+        }
+        app.invoke_place_dragged(600.0, 500.0);
+        let st = state.borrow();
+        let shown = chosen_shape(&st, &app, &st.develop.edit).map(|c| c.shape.name());
+        show_shape(&st, &app, &st.develop.edit);
+        if kind == "Brush" {
+            assert_eq!(shown, None, "a brush stroke has no handles");
+            assert_eq!(app.get_mask_kind().as_str(), "");
+        } else {
+            assert_eq!(shown, Some(kind), "{kind} mid-drag");
+            assert_eq!(app.get_mask_kind().as_str(), kind, "{kind} handles shown");
+            let handles = &st.develop.mask_handles;
+            assert!(handles.row_count() > 0, "{kind} has handles");
+            for i in 0..handles.row_count() {
+                let p = handles.row_data(i).unwrap();
+                assert!(p.x.is_finite() && p.y.is_finite(), "{kind} handle {i}");
+            }
+        }
+    }
+}
+
+/// The handles drawn under the pointer while a gradient is dragged out
+/// leave the drag, and its release, to the picture.
+#[test]
+fn a_gradients_own_handles_leave_the_drag_that_draws_it_alone() {
+    for kind in ["Linear", "Radial"] {
+        let (app, state, _worker, base) = body_setup(a_radial(0.05, 0.03));
+        app.invoke_new_mask();
+        app.invoke_add_shape(kind.into(), "Add".into());
+        let at = |u, v| shown_at(&app, &state, base, u, v);
+        let (from, to) = (at(0.3, 0.3), at(0.6, 0.5));
+        let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+        // A frame between the moves draws the handles where they are now.
+        let event = |e| {
+            app.window().dispatch_event(e);
+            let st = state.borrow();
+            show_shape(&st, &app, &st.develop.edit);
+        };
+        let point = |p: (f32, f32)| slint::LogicalPosition::new(p.0, p.1);
+        let button = slint::platform::PointerEventButton::Left;
+        use slint::platform::WindowEvent as E;
+        event(E::PointerMoved {
+            position: point(from),
+        });
+        event(E::PointerPressed {
+            position: point(from),
+            button,
+        });
+        for p in [mid, to, mid, to] {
+            event(E::PointerMoved { position: point(p) });
+        }
+        event(E::PointerReleased {
+            position: point(to),
+            button,
+        });
+        assert_eq!(app.get_placing(), "", "{kind}: the release ended it");
+        let st = state.borrow();
+        assert!(
+            st.develop.mask_drag.is_none(),
+            "{kind}: no handle was taken"
+        );
+        let shape = &st.develop.edit.adjustments[1].mask.components[0].shape;
+        match *shape {
+            Shape::Linear { to, .. } => {
+                assert!((to[0] - 0.6).hypot(to[1] - 0.5) < 1e-3, "{to:?}");
+            }
+            Shape::Radial { radius, .. } => {
+                assert!(
+                    (radius[0] - 0.3).hypot(radius[1] - 0.2) < 1e-3,
+                    "{radius:?}"
+                );
+            }
+            _ => panic!("{shape:?}"),
+        }
+    }
+}
+
+/// Esc in the middle of dragging a Linear or a Radial out takes it back,
+/// and the mask made for it too.
+#[test]
+fn esc_while_a_gradient_is_dragged_out_takes_it_back() {
+    for kind in ["Linear", "Radial"] {
+        let app = window(1);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        state.borrow_mut().develop.source_size = (1000, 1000);
+        app.set_panel_tab("Masks".into());
+        app.invoke_new_mask();
+        app.invoke_add_shape(kind.into(), "Add".into());
+        app.invoke_place_pressed(300.0, 200.0, false);
+        app.invoke_place_dragged(600.0, 500.0);
+        app.invoke_stop_placing();
+        assert!(state.borrow().develop.edit.adjustments.is_empty(), "{kind}");
+        assert_eq!(app.get_placing(), "");
+        // The rest of the drag, and its release, do nothing.
+        app.invoke_place_dragged(700.0, 500.0);
+        app.invoke_place_released();
+        assert!(state.borrow().develop.edit.adjustments.is_empty(), "{kind}");
+
+        // In a mask that has a shape already, only the new one goes.
+        app.invoke_new_mask();
+        app.invoke_add_shape("Subject".into(), "Add".into());
+        app.invoke_add_shape(kind.into(), "Add".into());
+        app.invoke_place_pressed(300.0, 200.0, false);
+        app.invoke_place_dragged(600.0, 500.0);
+        app.invoke_stop_placing();
+        let st = state.borrow();
+        let shapes = &st.develop.edit.adjustments[0].mask.components;
+        assert_eq!(shapes.len(), 1, "{kind}");
+        assert_eq!(shapes[0].shape.name(), "Subject", "{kind}");
+        assert_eq!(app.get_component(), 0, "{kind}");
+    }
+}
+
+/// A turn handle is drawn 24 logical pixels past its axis end at any size
+/// or zoom, under a keystone too.
+#[test]
+fn turn_handles_stand_a_fixed_distance_past_their_ends() {
+    use greycard_edit::mask::handles::{LINEAR_TO, LINEAR_TURN, RADIAL_ENDS, RADIAL_TURNS};
+    let line = |to| Shape::Linear {
+        from: [0.5, 0.375],
+        to,
+        curvature: 0.0,
+    };
+    let radial: Vec<_> = RADIAL_TURNS.zip(RADIAL_ENDS).collect();
+    let linear = vec![(LINEAR_TURN, LINEAR_TO)];
+    for (shape, pairs) in [
+        (a_radial(0.05, 0.03), &radial),
+        (a_radial(0.4, 0.3), &radial),
+        (line([0.55, 0.375]), &linear),
+        (line([0.95, 0.375]), &linear),
+    ] {
+        let (app, state, _worker, _base) = body_setup(shape.clone());
+        for g in [
+            (0, false, 0.0, 0.0, 0.0, 1.0),
+            (0, false, 0.0, 0.0, 0.0, 0.25),
+            (0, false, 0.0, 0.0, 0.0, 4.0),
+            (0, false, 0.0, 40.0, 0.0, 1.0),
+            (1, true, 7.0, -12.0, 9.0, 2.5),
+        ] {
+            set_geometry(&app, &state, g);
+            let st = state.borrow();
+            show_shape(&st, &app, &st.develop.edit);
+            let h: Vec<Pt> = st.develop.mask_handles.iter().collect();
+            for &(t, e) in pairs {
+                let d = (h[t].x - h[e].x).hypot(h[t].y - h[e].y);
+                assert!((d - 24.0).abs() < 0.1, "{shape:?} {g:?}: {d} px out");
+            }
+        }
+    }
+}
+
+/// A drag of a turn handle is measured from where the handle is drawn, so
+/// on a small radial the axis turns to face the pointer.
+#[test]
+fn a_small_radials_turn_handle_turns_it_to_the_pointer() {
+    let (app, state, _worker, base) = body_setup(a_radial(0.05, 0.03));
+    {
+        let st = state.borrow();
+        show_shape(&st, &app, &st.develop.edit);
+    }
+    let h = app.get_mask_handles();
+    let (center, turn) = (h.row_data(0).unwrap(), h.row_data(9).unwrap());
+    let reach = turn.x - center.x;
+    let from = (base.x + turn.x, base.y + turn.y);
+    let to = (base.x + center.x, base.y + center.y + reach);
+    let mid = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    crate::testing::drag(&app, &[from, mid, to]);
+    let Shape::Radial { angle, radius, .. } = the_shape(&state) else {
+        panic!()
+    };
+    assert!((angle - 90.0).abs() < 0.5, "{angle}");
+    assert_eq!(radius, [0.05, 0.03]);
 }
 
 /// Off the body a drag still pans, and the shape stays put.

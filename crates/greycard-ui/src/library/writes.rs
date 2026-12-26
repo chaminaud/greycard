@@ -50,6 +50,14 @@ pub(super) struct Writes {
     kept_out: Option<Instant>,
     /// When it was last tried.
     tried: Option<Instant>,
+    /// The files moved with no row to take along, by where they are, and
+    /// where each was, in turn: a sidecar left there is looked for when
+    /// the file is read ([`Library::index_moved`]).
+    rowless: HashMap<PathBuf, Vec<PathBuf>>,
+    /// Those of them that were not read, to be read again.
+    unread: Vec<PathBuf>,
+    /// Since when each that failed for its own sake has.
+    failed: HashMap<PathBuf, Instant>,
 }
 
 impl Writes {
@@ -68,7 +76,7 @@ impl Writes {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.queue.is_empty()
+        self.queue.is_empty() && self.unread.is_empty()
     }
 
     /// Whether one is not answered yet: nothing else is written before
@@ -85,6 +93,42 @@ impl Writes {
             && (more
                 || self.unanswered()
                 || self.tried.is_none_or(|t| t.elapsed() >= guard.writes_again))
+    }
+
+    /// Where `file`, about to be read, was before the moves that found no
+    /// row of it. Kept when a move of it is still waiting: the file is
+    /// past this path already, and is read again where that one ends.
+    pub(super) fn came_from(&mut self, file: &Path) -> Vec<PathBuf> {
+        let moves_on = |w: &Write| matches!(w, Write::Moved(from, _) if from == file);
+        if self.queue.iter().any(moves_on) {
+            return self.rowless.get(file).cloned().unwrap_or_default();
+        }
+        self.rowless.remove(file).unwrap_or_default()
+    }
+
+    /// `file`, moved there from `was` ([`Self::came_from`]), was not read:
+    /// remembered again, and read again when the queue is next tried. Kept
+    /// out by the lock, for as long as it takes; failed for any other
+    /// reason, `bound` long, and after that only when it is next asked
+    /// for. Nothing for a file not moved.
+    pub(super) fn not_read(&mut self, file: &Path, was: Vec<PathBuf>, bound: Option<Duration>) {
+        if was.is_empty() {
+            return;
+        }
+        self.rowless.insert(file.to_path_buf(), was);
+        if let Some(bound) = bound {
+            let now = Instant::now();
+            let since = *self.failed.entry(file.to_path_buf()).or_insert(now);
+            if since.elapsed() >= bound {
+                tracing::warn!(
+                    "index: {}: still not read; its sidecar stays where it was",
+                    file.display()
+                );
+                return;
+            }
+        }
+        self.unread.push(file.to_path_buf());
+        self.tried = Some(Instant::now());
     }
 
     /// Write what the lock lets in, and say what went and what waited too
@@ -106,9 +150,19 @@ impl Writes {
                 files.push(path.clone());
             }
         };
+        self.unread.drain(..).for_each(|p| again(&p));
         while let Some(write) = self.queue.front() {
             let done = match write {
-                Write::Moved(from, to) => lib.file_moved(from, to).map(|_| {
+                Write::Moved(from, to) => lib.file_moved(from, to).map(|had_row| {
+                    let mut was = self.rowless.remove(from).unwrap_or_default();
+                    // What was at `to` before is another file's.
+                    self.rowless.remove(to);
+                    self.failed.remove(from);
+                    self.failed.remove(to);
+                    if !had_row || !was.is_empty() {
+                        was.push(from.clone());
+                        self.rowless.insert(to.clone(), was);
+                    }
                     again(to);
                     if late && from.is_file() {
                         again(from);
@@ -117,6 +171,8 @@ impl Writes {
                 }),
                 Write::Forget(paths) => lib.forget(paths).map(|n| {
                     *gone.get_or_insert(0) += n;
+                    self.rowless.retain(|p, _| !paths.contains(p));
+                    self.failed.retain(|p, _| !paths.contains(p));
                     if late {
                         paths.iter().filter(|p| p.is_file()).for_each(&mut again);
                     }
@@ -178,7 +234,7 @@ impl Writes {
         for ask in waiting.try_iter() {
             self.take(ask);
         }
-        if self.is_empty() {
+        if self.queue.is_empty() {
             return;
         }
         if let Err(e) = lib.set_busy_timeout(LEAVE_WAIT) {
@@ -191,7 +247,7 @@ impl Writes {
 /// The indexer's thread is leaving, however it leaves.
 impl Drop for Writes {
     fn drop(&mut self) {
-        if !self.is_empty() {
+        if !self.queue.is_empty() {
             tracing::warn!(
                 "index: left with {} move(s) or delete(s) not in the rows",
                 self.queue.len()

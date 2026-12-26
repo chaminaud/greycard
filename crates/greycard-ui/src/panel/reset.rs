@@ -20,15 +20,16 @@ use crate::{App, Shared, State};
 /// The words the step is recorded with, which its history row shows.
 pub(crate) const LABEL: &str = "Reset to original";
 
-/// The edit cell `c`'s line started from: its earliest state when that
-/// is the frame's default, which is what the history's Original row
-/// holds, seeded blend and all, a DNG's with the lift its start gives
+/// The edit cell `c`'s line started from: the start it noted, a default
+/// preset's sections in it (`Sidecar::noted_start`), or its earliest
+/// state when that is the frame's default; either is what the history's
+/// Original row holds, seeded blend and all, a DNG's with the lift its start gives
 /// it now when the state holds none (made before its own
 /// `BaselineExposure` gave one), so Reset takes the lift a version
 /// from the Original opens with. Only the lift: a phone file's own
 /// render, which that version also turns on, stays as the line began,
 /// as an edit made before own renders keeps it off. Else, the earliest
-/// state being one a long history kept in its place, the frame's default afresh, a raw's with its ISO's
+/// state being one a long history kept in its place, the frame's start afresh, a raw's as the settings say (`Window::fresh`) with its ISO's
 /// learned blend (the earliest state's when the ISO is not known) and
 /// its start's lift.
 pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
@@ -43,8 +44,11 @@ pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
             .unwrap_or_else(|| greycard_edit_io::on_disk::frame_start(path))
     };
     let first = line.state(0)?;
-    if greycard_library::is_default_edit(first, path, iso) {
-        let mut first = first.clone();
+    let noted = st
+        .sidecar_at(c)
+        .and_then(|s| s.noted_start(st.version_of(c)));
+    if noted.is_some() || greycard_library::is_untouched(first, None, path, iso) {
+        let mut first = noted.unwrap_or(first).clone();
         // Only a DNG's start moved under a line made before: a native
         // raw's first state holds its start as it was, and its head is
         // not read on each look at the history.
@@ -56,7 +60,7 @@ pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
     if greycard_core::picture::is_picture_path(path) {
         return Some(Edit::for_picture());
     }
-    let mut edit = start().start(Edit::default());
+    let mut edit = start().start(st.window.fresh().start(path).clone());
     edit.noise.learned_strength = match iso {
         Some(iso) => greycard_edit::Noise::blend_for_iso(iso),
         None => first.noise.learned_strength,
@@ -100,8 +104,16 @@ pub(crate) fn reset_line(st: &mut State, c: usize) -> bool {
     let Some(original) = original_of(st, c) else {
         return false;
     };
-    st.line_mut(c)
-        .is_some_and(|mut line| line.record_as(original, Some(LABEL.to_string())))
+    st.line_mut(c).is_some_and(|mut line| {
+        let recorded = line.record_as(original, Some(LABEL.to_string()));
+        // Made afresh, the start is this state from here on; a reset
+        // refused (its masks wait on the frame's shape) leaves the edit,
+        // which is no start.
+        if recorded {
+            line.note_start();
+        }
+        recorded
+    })
 }
 
 /// Reset every one of `chosen` to its Original: the frame on screen,
@@ -299,7 +311,7 @@ mod tests {
         assert!(!at_original(&st, 0));
         let from_original = greycard_edit_io::on_disk::fresh_sidecar_lifted(
             &dng,
-            st.window.fresh(),
+            &st.window.fresh(),
             greycard_edit_io::on_disk::Lift::Read,
         )
         .line
@@ -313,6 +325,26 @@ mod tests {
         assert_eq!(st.sidecars[0].line.state(0).unwrap().lift, None);
         assert!(st.sidecars[0].undo());
         assert_eq!(*st.sidecars[0].current(), exposed(0.7));
+    }
+
+    /// A reset refused, the frame's masks waiting on a shape nothing can
+    /// measure, notes nothing: the edit it leaves is an edit still.
+    #[test]
+    fn a_reset_refused_leaves_the_frame_edited() {
+        let app = window(1);
+        let (state, _worker) = state_for(&app, folder(1));
+        let mut st = state.borrow_mut();
+        st.sidecars[0] = crate::testing::waiting_sidecar();
+        // Its first state no start, so the Original is made afresh.
+        st.sidecars[0].history.clear();
+        assert!(st.sidecars[0].current_waits());
+        let edited =
+            |st: &State| greycard_library::develop_marks(&st.sidecars[0], &st.files[0], None).0;
+        assert!(edited(&st));
+        let json = st.sidecars[0].to_json();
+        assert!(!reset_line(&mut st, 0));
+        assert!(edited(&st));
+        assert_eq!(st.sidecars[0].to_json(), json);
     }
 
     #[test]

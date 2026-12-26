@@ -197,6 +197,16 @@ impl Worker {
         self.edited.clone()
     }
 
+    /// Status of `frame`'s reduced develop for Compare tile indicators.
+    /// Returns `None` when the thumbnail cache is off and no develop can
+    /// be stored.
+    pub fn edit_standing(&self, frame: &Frame) -> Option<crate::reduced::Standing> {
+        self.thumb_caps().filter(|(cap, _)| *cap > 0)?;
+        self.background
+            .as_ref()
+            .map(|b| b.reducer.standing(&self.edited, frame))
+    }
+
     /// The frame open in the editor, or none: culling, the grid, or no
     /// frame. While there is one, the reduced develops run one at a
     /// time and the learned masks for them wait (`Job::MasksFor`); the
@@ -366,6 +376,8 @@ impl Worker {
                 "worker: still busy after {:.1} s; leaving it",
                 limit.as_secs_f64()
             );
+            // A fill left in the making is no crash.
+            crate::ai::let_go_of_fill_marks();
             *self.thread.lock().expect("worker thread") = Some(thread);
             false
         }
@@ -634,12 +646,14 @@ impl Worker {
             Job::People => q.people = true,
             Job::Landscape => q.landscape = true,
             job @ Job::MaskPicture { .. } => q.mask_picture = Some(job),
+            job @ Job::Edges { .. } => q.edges = Some(job),
             job @ Job::PersonOn(_) => q.people_on.push_back(job),
             Job::Keep {
                 frame,
                 edit,
                 turn,
                 iso,
+                start,
             } => {
                 q.keeps
                     .retain(|k| !matches!(k, Job::Keep { frame: f, .. } if *f == frame));
@@ -648,6 +662,7 @@ impl Worker {
                     edit,
                     turn,
                     iso,
+                    start,
                 });
             }
             job => {
@@ -1126,6 +1141,15 @@ impl Worker {
     pub(crate) fn models_by_test(&self, store: greycard_ai::Store) {
         let (lock, cv) = &*self.queue;
         lock.lock().expect("worker queue").models_by_test = Some(store);
+        cv.notify_one();
+    }
+
+    /// The fills made as LaMa answering `v` everywhere would, with no
+    /// model run.
+    #[cfg(test)]
+    pub(super) fn lama_by_test(&self, v: f32) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").lama_by_test = Some(v);
         cv.notify_one();
     }
 

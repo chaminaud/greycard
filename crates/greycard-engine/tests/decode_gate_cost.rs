@@ -326,6 +326,62 @@ fn a_picture_decoded_whole_is_counted_at_what_it_holds() {
     }
 }
 
+/// A JPEG XL is counted at what its decoder may hold beside the picture,
+/// by its samples, and by what the file is and not its name.
+#[test]
+fn a_jpeg_xl_is_counted_with_its_decoder_whatever_its_name() {
+    use greycard_render::export::{Format, Origin, Pixels, Rendered, Settings, encode};
+    let _alone = alone();
+    let (w, h) = (1500u32, 1000u32);
+    let rendered = Rendered {
+        width: w,
+        height: h,
+        pixels: Pixels::Sixteen((0..w * h * 3).map(|i| (i * 7 % 60_000) as u16).collect()),
+        picture: None,
+    };
+    let dir = greycard_core::testing::Scratch::new("decode-gate-jxl");
+    for (quality, name) in [(100, "whole.jxl"), (92, "lossy.jxl"), (92, "named.jpg")] {
+        let settings = Settings {
+            format: Format::JpegXl,
+            quality,
+            ..Settings::default()
+        };
+        let path = dir.join(name);
+        let file = encode(&rendered, &settings, None, &Origin::default()).expect("encodes");
+        std::fs::write(&path, file).expect("written");
+        let decoder = greycard_core::picture::picture_decoder(
+            image::ImageReader::open(&path)
+                .expect("opens")
+                .with_guessed_format()
+                .expect("read"),
+        )
+        .expect("a head");
+        let to_srgb = greycard_core::picture::ToSrgb::of_profile(None).expect("sRGB");
+        let counted = greycard_engine::decode_gate::picture_cost_of(&decoder, &to_srgb);
+        // 24 bytes a pixel beside the picture, for a file of one frame,
+        // and its threads' own.
+        let picture = greycard_engine::decode_gate::picture_cost(
+            u64::from(w),
+            u64::from(h),
+            u64::from(image::ImageDecoder::color_type(&decoder).bytes_per_pixel()),
+            2,
+            false,
+        );
+        assert_eq!(counted, picture + decoder.working(), "{name}");
+        assert!(decoder.working() > 24 * u64::from(w * h), "{name}");
+        drop(decoder);
+        let (thumb, held) =
+            peak_of(|| greycard_engine::worker::thumbnail(&path, THUMB_WIDTH).expect("decodes"));
+        drop(thumb);
+        assert!(
+            held as u64 <= counted,
+            "{name}: {} KiB held, {} KiB counted",
+            held >> 10,
+            counted >> 10
+        );
+    }
+}
+
 /// A DNG's cost is read from its tags, before the decode and in place
 /// of one: the reading holds a sliver of what the frame would, and
 /// never a buffer the file's length.

@@ -4679,7 +4679,7 @@ fn a_version_with_no_state_a_save_takes_carries_the_lift() {
         load_sidecar_said(
             &raf,
             Some(greycard_edit::Placement::Beside),
-            Fresh::default(),
+            &Fresh::default(),
             frame_shape,
             Lift::Read,
         )
@@ -4753,6 +4753,7 @@ fn a_row_not_read_for_the_lift_leaves_a_stand_ins_lift() {
         gps: None,
         gcd: false,
         marks: Default::default(),
+        owed: false,
     };
     {
         let mut st = state.borrow_mut();
@@ -5124,6 +5125,8 @@ fn a_paste_carries_the_film_whole() {
     gold.film.paper = "kodak_portra_endura".into();
     gold.film.base = Some(-0.28);
     gold.film.exposure = 0.3;
+    gold.film.set_halation(1.6);
+    gold.film.set_grain(0.4);
     let mut own = Edit::default();
     own.film.enabled = true;
     own.film.negative = "kodak_portra_400".into();

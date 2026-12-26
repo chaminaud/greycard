@@ -216,6 +216,13 @@ pub struct GrainParams {
     pub blur_dye_clouds: f64,
     /// The micro-structure: its blur, µm, and its spread, nm.
     pub micro_structure: (f64, f64),
+    /// The share of the grained density in the film's, up to one: ours,
+    /// not upstream's ([`GrainParams::at`]). The rest is the density as
+    /// it was before the grain.
+    pub share: f64,
+    /// How far a draw lies from its mean, times the film's own: one or
+    /// more, and ours likewise.
+    pub swing: f64,
 }
 
 impl Default for GrainParams {
@@ -229,11 +236,33 @@ impl Default for GrainParams {
             blur: 0.65,
             blur_dye_clouds: 1.0,
             micro_structure: (0.2, 30.0),
+            share: 1.0,
+            swing: 1.0,
         }
     }
 }
 
 impl GrainParams {
+    /// The grain at `amount` of its strength (its RMS), 1 as it is, to
+    /// the bit.
+    ///
+    /// Under 1, the density blended with its grained self, so the noise
+    /// and the softening the grain brings (the density is blurred with
+    /// its crystals) both ease in from nothing. Over 1 a blend would
+    /// take the sharp density away from the soft one, and turn the
+    /// finest detail over; there each draw swings further from its own
+    /// mean instead ([`Layer::sample`]), before any blur: the same
+    /// pattern, stronger, on a picture as soft as at 1. Crystals drawn
+    /// larger would give the same strength, but other counts at every
+    /// amount, a pattern that crawls as the amount moves.
+    pub fn at(self, amount: f64) -> Self {
+        Self {
+            share: self.share * amount.min(1.0),
+            swing: self.swing * amount.max(1.0),
+            ..self
+        }
+    }
+
     /// One emulsion widened to three identical channels, a black and
     /// white stock's: the first channel's numbers on each, as
     /// upstream's `match_channels` reads a one-channel stock's.
@@ -259,13 +288,16 @@ pub struct Layer {
     pub uniformity: f64,
     /// Its dye clouds' blur, pixels.
     pub cloud_sigma: f64,
+    /// [`GrainParams::swing`].
+    pub swing: f64,
 }
 
 impl Layer {
     /// The layer's density for its share `d` of the pixel's density
     /// (its fog not yet added), with a uniform stream: upstream's
     /// particle count, less nothing (the caller takes the fog off the
-    /// sum). A share that is not a number is passed through.
+    /// sum), its distance from the mean times the swing. A share that is
+    /// not a number is passed through.
     pub fn sample(&self, d: f64, rng: &mut Rng) -> f64 {
         let d = d + self.dmin;
         if !d.is_finite()
@@ -279,15 +311,22 @@ impl Layer {
         let p = (d / self.dmax).clamp(1e-6, 1.0 - 1e-6);
         let sat = 1.0 - p * self.uniformity * (1.0 - 1e-6);
         let od = self.dmax / self.n;
-        rng.poisson(self.n * p / sat) * od * sat
+        let drawn = rng.poisson(self.n * p / sat) * od * sat;
+        // Left alone at one, so the film's own is to the bit.
+        if self.swing == 1.0 {
+            return drawn;
+        }
+        let mean = p * self.dmax;
+        mean + self.swing * (drawn - mean)
     }
 
-    /// The variance [`Layer::sample`] has at a share `d`: Dmax² p s / n.
+    /// The variance [`Layer::sample`] has at a share `d`: Dmax² p s / n,
+    /// times the swing squared.
     #[cfg(test)]
     pub(crate) fn variance(&self, d: f64) -> f64 {
         let p = ((d + self.dmin) / self.dmax).clamp(1e-6, 1.0 - 1e-6);
         let sat = 1.0 - p * self.uniformity * (1.0 - 1e-6);
-        self.dmax * self.dmax * p * sat / self.n
+        self.swing * self.swing * self.dmax * self.dmax * p * sat / self.n
     }
 
     /// Its mean at `d`: the density with its fog, where the share lies
@@ -321,6 +360,7 @@ pub fn layers(dmax_layers: [[f64; 3]; 3], params: &GrainParams, pixel_um: f64) -
                 n,
                 uniformity: params.uniformity[ch],
                 cloud_sigma: params.blur_dye_clouds * od.sqrt(),
+                swing: params.swing,
             }
         })
     })
@@ -485,8 +525,13 @@ mod tests {
             n: 25.0,
             uniformity: 0.97,
             cloud_sigma: 0.2,
+            swing: 1.0,
         };
-        for d in [0.05, 0.3, 0.6, 1.0] {
+        let twice = Layer { swing: 2.0, ..l };
+        for (l, d) in [l, twice]
+            .into_iter()
+            .flat_map(|l| [0.05, 0.3, 0.6, 1.0].map(|d| (l, d)))
+        {
             let v: Vec<f64> = (0..60_000)
                 .map(|i| l.sample(d, &mut Rng::new(9, 1, i, 1)))
                 .collect();

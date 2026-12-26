@@ -19,6 +19,8 @@ export component ThumbBadges inherits Rectangle {
     in property <int> label;
     in property <int> stars: 5;
     in property <length> glyph: 9px;
+    /// Compact rating display ("4" + one star) for narrow filmstrip thumbnails.
+    in property <bool> counted: false;
     /// Over a light surround rather than a picture: a denser scrim.
     in property <bool> light-ground: false;
     property <bool> said: root.rating > 0 || root.flag > 0 || root.label > 0;
@@ -60,7 +62,17 @@ export component ThumbBadges inherits Rectangle {
                 y: (parent.height - self.height) / 2;
             }
         }
-        for s in min(root.rating, root.stars): Rectangle {
+        if root.counted && root.rating > 0: Text {
+            // Said by the badge's own label.
+            accessible-role: none;
+            height: root.height;
+            text: min(root.rating, root.stars);
+            color: Theme.over-text;
+            font-size: root.glyph;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        for s in root.counted ? min(root.rating, 1) : min(root.rating, root.stars): Rectangle {
             width: root.glyph;
             height: root.height;
             Image {
@@ -414,7 +426,8 @@ export component CellStars inherits Rectangle {
 // A cell's flag on its bottom line, set by a click. At rest it draws
 // the pick or the reject the frame has, or nothing. Under the pointer
 // it draws both, the one the frame has lit. A click on either sets it,
-// and a click on the one the frame has takes it off.
+// and a click on the one the frame has takes it off. Both buttons remain in the
+// accessibility tree at their full size even when visually hidden.
 export component CellFlag inherits Rectangle {
     in property <int> flag;
     in property <length> glyph: 10px;
@@ -423,25 +436,29 @@ export component CellFlag inherits Rectangle {
     /// The frame menu is up: a press here only closes it.
     in property <bool> menu-up;
     callback flagged(int);
-    property <bool> show-pick: root.live || root.flag == 1;
-    property <bool> show-reject: root.live || root.flag == 2;
+    /// Set to false when stars need the full width so flag icons stay hidden.
+    in property <bool> shown: true;
+    property <bool> show-pick: root.shown && (root.live || root.flag == 1);
+    property <bool> show-reject: root.shown && (root.live || root.flag == 2);
     property <length> gap: CellFit.flag-gap;
     width: (root.show-pick ? root.glyph : 0px) + (root.show-reject ? root.glyph : 0px)
         + (root.show-pick && root.show-reject ? root.gap : 0px);
     height: root.glyph + 4px;
     pick := Rectangle {
-        x: 0;
-        width: root.show-pick ? root.glyph : 0px;
-        visible: root.show-pick;
+        // Where it shows under the pointer, or alone at the right.
+        x: root.show-pick && !root.show-reject ? 0px : root.width - 2 * root.glyph - root.gap;
+        width: root.glyph;
         accessible-role: button;
         // A thumbnail's flag: the pick, or its button under the pointer
         accessible-label: @tr("Pick");
+        accessible-checkable: true;
         accessible-checked: root.flag == 1;
         accessible-action-default => { root.flagged(root.flag == 1 ? 0 : 1); }
         Image {
             y: (parent.height - self.height) / 2;
             width: root.glyph;
             height: root.glyph;
+            visible: root.show-pick;
             source: @image-url("../icons/flag-filled.svg");
             colorize: root.flag == 1 || pick-area.has-hover ? Theme.text : Theme.text-muted;
             accessible-role: none;
@@ -453,18 +470,19 @@ export component CellFlag inherits Rectangle {
         }
     }
     reject := Rectangle {
-        x: pick.width + (root.show-pick && root.show-reject ? root.gap : 0px);
-        width: root.show-reject ? root.glyph : 0px;
-        visible: root.show-reject;
+        x: root.width - root.glyph;
+        width: root.glyph;
         accessible-role: button;
         // A thumbnail's flag: the reject, or its button under the pointer
         accessible-label: @tr("Reject");
+        accessible-checkable: true;
         accessible-checked: root.flag == 2;
         accessible-action-default => { root.flagged(root.flag == 2 ? 0 : 2); }
         Image {
             y: (parent.height - self.height) / 2;
             width: root.glyph;
             height: root.glyph;
+            visible: root.show-reject;
             source: @image-url("../icons/x.svg");
             colorize: root.flag == 2 ? Theme.label-red : reject-area.has-hover ? Theme.text : Theme.text-muted;
             accessible-role: none;

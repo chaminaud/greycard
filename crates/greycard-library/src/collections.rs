@@ -25,7 +25,7 @@
 //! `greycard-ui`'s `collections`, and the Lightroom import writes here
 //! too.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -243,17 +243,31 @@ impl Collection {
     /// its place. Two versions of one picture are two frames.
     pub fn add(&mut self, frames: &[Frame]) -> Added {
         let mut out = Added::default();
+        // A catalog may hold any number of empty collections of one
+        // name: none of them costs a look through the one they join.
+        if frames.is_empty() {
+            return out;
+        }
+        // Where each frame of it is, the first of one the file names
+        // twice: not a scan of the collection a frame added, which for
+        // one of tens of thousands was their square.
+        let mut at: HashMap<(String, Option<String>), usize> =
+            HashMap::with_capacity(self.refs.len() + frames.len());
+        for (i, r) in self.refs.iter().enumerate() {
+            at.entry(r.owned_pair()).or_insert(i);
+        }
         for (hash, path, version) in frames {
             let hint = hint_of(path);
-            let pair = (hash.as_str(), version.as_deref());
-            match self.refs.iter_mut().find(|r| r.pair() == pair) {
-                Some(r) => {
+            match at.entry((hash.clone(), version.clone())) {
+                Entry::Occupied(i) => {
+                    let r = &mut self.refs[*i.get()];
                     if r.hint != hint {
                         r.hint = hint;
                         out.moved += 1;
                     }
                 }
-                None => {
+                Entry::Vacant(new) => {
+                    new.insert(self.refs.len());
                     self.refs.push(Reference {
                         hash: hash.clone(),
                         hint,
@@ -660,4 +674,89 @@ pub fn dir_beside(library: &Path) -> PathBuf {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .join(DIR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frames added are placed and counted as a scan of the collection
+    /// for each places them: one there already moved, one new put at the
+    /// end, one named twice in the file moved at its first place, and
+    /// one added twice in a call added once.
+    #[test]
+    fn frames_added_land_where_a_scan_puts_them() {
+        let scanned = |c: &mut Collection, frames: &[Frame]| {
+            let mut out = Added::default();
+            for (hash, path, version) in frames {
+                let hint = hint_of(path);
+                let pair = (hash.as_str(), version.as_deref());
+                match c.refs.iter_mut().find(|r| r.pair() == pair) {
+                    Some(r) if r.hint != hint => {
+                        r.hint = hint;
+                        out.moved += 1;
+                    }
+                    Some(_) => {}
+                    None => {
+                        c.refs.push(Reference {
+                            hash: hash.clone(),
+                            hint,
+                            version: version.clone(),
+                        });
+                        out.added += 1;
+                    }
+                }
+            }
+            out
+        };
+        let frame = |n: usize| -> Frame {
+            (
+                format!("h{}", n % 23),
+                PathBuf::from(format!("/p/{}.CR3", n % 29)),
+                n.is_multiple_of(3).then(|| format!("v{}", n % 2)),
+            )
+        };
+        let mut ours = Collection::new("Set/Picks");
+        // As a file edited by hand may have it: a frame named twice.
+        ours.refs = [1, 2, 1, 24]
+            .map(|n| {
+                let (hash, path, version) = frame(n);
+                Reference {
+                    hash,
+                    hint: hint_of(&path),
+                    version,
+                }
+            })
+            .to_vec();
+        let mut theirs = ours.clone();
+        for call in 0..4 {
+            let frames: Vec<Frame> = (0..60).map(|i| frame(i * i + 7 * call)).collect();
+            let (a, b) = (ours.add(&frames), scanned(&mut theirs, &frames));
+            assert_eq!((a.added, a.moved), (b.added, b.moved), "call {call}");
+            assert_eq!(ours.refs, theirs.refs, "call {call}");
+        }
+        assert!(ours.refs.len() > 30);
+    }
+
+    /// Adding no frames costs nothing, however large the collection: a
+    /// catalog of very many empty collections of one large one's name
+    /// is joined to it at once.
+    #[test]
+    fn no_frames_added_cost_no_look_through_the_collection() {
+        let mut c = Collection::new("Set/Large");
+        c.refs = (0..50_000)
+            .map(|n| Reference {
+                hash: format!("{n:064}"),
+                hint: format!("p/{n}.CR3"),
+                version: None,
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        for _ in 0..2_000 {
+            assert_eq!(c.add(&[]).added, 0);
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+        assert_eq!(c.refs.len(), 50_000);
+    }
 }

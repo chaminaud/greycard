@@ -433,9 +433,9 @@ fn a_kind_is_answered_from_the_path_typed_or_chipped() {
         .map(|v| facet_chip_text(Facet::Kind, v))
         .collect();
     if greycard_core::picture::heif_readable() {
-        assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF", "HEIF"]);
+        assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF", "JPEG XL", "HEIF"]);
     } else {
-        assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF"]);
+        assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF", "JPEG XL"]);
     }
 
     // `--filter kind:` needs no frame to name its chip: it is on

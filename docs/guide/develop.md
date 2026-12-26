@@ -17,7 +17,8 @@ undo, see [Presets, history and several frames](presets-and-history.md).
 ### Camera preview first
 
 When you open a frame, you first see the camera's own JPEG, marked
-"camera preview". greycard's develop replaces it a second or two
+"Camera preview", or "JPEG beside the raw" when it comes from the
+camera's JPEG file. greycard's develop replaces it a second or two
 later. Droppers and drawing tools wait for the develop, but you can
 pan and zoom straight away.
 
@@ -114,6 +115,15 @@ panel". The word goes when you click, press a key, or scroll.
   the number shows it (Ctrl+Shift with the wheel on a slider not
   clicked). Hold Shift while dragging a slider and it moves a tenth as
   far as the mouse does.
+- **Clipping preview:** hold **Alt** (**Option** on a Mac) while dragging
+  a tone slider in LIGHT or **Dehaze**. For **Exposure**, **Highlights**,
+  and **Whites**, the picture turns black and shows only pixels that clip
+  to white. For **Shadows**, **Blacks**, and **Dehaze**, it turns white
+  and shows only pixels that clip to black. See
+  [Clipping](scopes-and-color.md#clipping) for the channel colors. On
+  **Threshold** in SHARPEN and OUTPUT SHARPEN, holding Alt shows the
+  sharpening mask instead. If your Linux desktop moves the window on
+  Alt+drag, hold **Ctrl+Alt** or start dragging first and then press Alt.
 
 ### Sections
 
@@ -131,7 +141,8 @@ panel". The word goes when you click, press a key, or scroll.
   shows only while the section is off its defaults. On the Masks tab it
   resets the chosen mask's section, never the mask itself.
 - Some sections also have a **Reset** button in their body.
-- A section marked "raw only" does nothing on a JPEG, PNG, or TIFF.
+- A section marked "raw only" does nothing on a JPEG, PNG, TIFF,
+  or JPEG XL.
 
 ## Look
 
@@ -193,7 +204,7 @@ neutral.
 | **Auto** | Reads the white balance from the picture. On a raw, its arrow opens the presets. |
 | **Neutral** | A dropper: click something in the picture that should be grey. |
 
-On a JPEG, PNG, or TIFF there is no camera white to name, so the two
+On a JPEG, PNG, TIFF, or JPEG XL there is no camera white to name, so the two
 sliders move the picture from its own white instead: **Temperature**
 in mired, plus warmer, and **Tint** as the same Duv difference, both
 0 under **As shot**. **Auto** and **Neutral** work the same way, and
@@ -230,8 +241,8 @@ history, as **Auto** is. They are the same light on every camera:
 | Flash | 5500 K | 0 |
 
 The section does not show which preset you chose; after it, the
-sliders are yours to move. A JPEG, PNG, or TIFF, and a mask's white
-balance, have no presets.
+sliders are yours to move. A JPEG, PNG, TIFF, or JPEG XL, and a
+mask's white balance, have no presets.
 
 Press Escape to put the **Neutral** dropper down.
 
@@ -407,7 +418,9 @@ Pick a channel: **RGB**, **Red**, **Green**, **Blue**, **R/G** or
   Out. You can also type an end point's **In**. A click past a slid
   end point adds no point there.
 - **Pick** gives you a dropper: click a tone in the picture to add a
-  point there, then drag up or down to move it.
+  point there, then drag up or down to move it. It stays in hand for
+  the next one: **Esc** or **Pick** puts it down, and so does folding
+  **CURVES** or using another section.
 - The point you last pressed stays selected. Type its position into
   **In** and **Out** below the curve (0 to 255) and press Enter.
 
@@ -713,8 +726,8 @@ alone.
 ## Sharpen
 
 Capture sharpening restores the crispness lost in the camera. It is on
-by default for raws and off for JPEG, PNG and TIFF files, which have
-already been sharpened once.
+by default for raws and off for JPEG, PNG, TIFF, and JPEG XL files,
+which have already been sharpened once.
 
 - **Auto radius** measures the right radius from the picture. Turn it
   off to set **Radius** (0.4 to 2) yourself, in the sensor's pixels, so
@@ -1010,9 +1023,15 @@ Turn on the switch at the title, then choose:
   a blue sky on black and white film, and a neutral grey keeps its
   exposure. On a color film it tints the picture.
 - **Exposure**, −3 to +3 EV: a brighter or a darker print.
-- **Halation**, the film's red glow around bright light, and **Grain**,
-  each on or off. They are the film's own, apart from the **HALATION**
-  and **GRAIN** sections on the Effects tab.
+- **Halation** (0 to 200%, default 100%): the red glow around bright
+  light, and the slight softness of light scattered in the film. Some
+  films are made to glow very little, and stay subtle even at 200%.
+- **Grain** (0 to 200%, default 100%): how strong the grain is, twice as
+  strong at 200%. It softens the finest detail a little as it comes in.
+  Check it at 1:1.
+
+At 0% each is off. Above it, each takes the place of the **HALATION** or
+**GRAIN** section on the Effects tab, which rests.
 
 ## What happens without a control
 

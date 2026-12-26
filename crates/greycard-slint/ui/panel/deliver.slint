@@ -160,7 +160,7 @@ export component ExportSheet inherits Rectangle {
     /// format, the frame (its name and its row), the set's size, and the
     /// folder's turn; and whether the pattern names no file, so the
     /// frame's own name stands in.
-    pure callback export-name-example(string, string, string, string, int, int, int) -> string;
+    pure callback export-name-example(string, string, string, string, string, int, int, int) -> string;
     pure callback export-name-refused(string) -> bool;
     /// The file that example is of, by its name: the set's first
     /// frame, for the frame (its name and its row) and the set's size.
@@ -169,7 +169,7 @@ export component ExportSheet inherits Rectangle {
     /// before is read again.
     callback sheet-opened();
     init => { root.sheet-opened(); }
-    property <string> name-example: root.export-name-example(root.export-name, root.export-subfolder, root.export-format, root.file-name, root.frame-index, root.set-count, root.export-folder-turn);
+    property <string> name-example: root.export-name-example(root.export-name, root.export-subfolder, root.export-format, root.export-metadata, root.file-name, root.frame-index, root.set-count, root.export-folder-turn);
     in-out property <string> export-metadata;
     in-out property <string> export-mark;
     in-out property <string> export-mark-text;
@@ -380,10 +380,10 @@ export component ExportSheet inherits Rectangle {
                             HorizontalLayout {
                                 spacing: Theme.space-2;
                                 format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                format-row := Segmented { name: format-words.text; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"]; current <=> root.export-format; }
+                                format-row := Segmented { name: format-words.text; per-row: 3; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP", "JPEG XL"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP", "JPEG XL"]; current <=> root.export-format; }
                             }
                             // Only where the format has a quality to set.
-                            if root.export-format == "JPEG": quality-slider := EditSlider {
+                            if root.export-format == "JPEG" || root.export-format == "JPEG XL": quality-slider := EditSlider {
                                 label: @tr("Quality");
                                 // The sheet's own column, not the panel's.
                                 label-width: root.label-column;

@@ -309,6 +309,7 @@ fn send_view(
         have: HashSet::new(),
         sidecars: st.window.sidecars(),
         fresh: st.window.fresh(),
+        xmp: st.window.xmp_sidecars,
         on_screen: None,
         index: st.views.index_path.clone(),
         progress: Some(progress.clone()),
@@ -400,6 +401,7 @@ pub(crate) fn open_listing(
         have: HashSet::new(),
         sidecars: st.window.sidecars(),
         fresh: st.window.fresh(),
+        xmp: st.window.xmp_sidecars,
         on_screen: None,
         index: st.views.index_path.clone(),
         progress: Some(progress.clone()),
@@ -649,6 +651,7 @@ pub(super) fn ask(st: &State) -> Option<Look> {
         have: st.files.iter().cloned().collect(),
         sidecars: st.window.sidecars(),
         fresh: st.window.fresh(),
+        xmp: st.window.xmp_sidecars,
         on_screen: st.current.and_then(|c| {
             Some((
                 st.path_at(c)?.clone(),

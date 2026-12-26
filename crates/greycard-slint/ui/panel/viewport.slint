@@ -151,6 +151,74 @@ component Curve inherits Rectangle {
     }
 }
 
+// Animated Developing pill for Library Loupe and Compare on Developed.
+component DevelopingPlate inherits Rectangle {
+    in property <brush> ground;
+    width: developing-word.preferred-width + 24px + 3 * Theme.space-2;
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    background: root.ground;
+    accessible-role: progress-indicator;
+    accessible-label: developing-word.text;
+    Meter {
+        x: Theme.space-2;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 3px;
+        ground: Theme.over-track;
+        sliding: true;
+        slide-share: 0.4;
+    }
+    developing-word := Text {
+        x: Theme.space-2 + 24px + Theme.space-2;
+        accessible-role: none;
+        // On the picture while it is developed
+        text: @tr("Developing");
+        color: Theme.over-text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        height: 100%;
+    }
+}
+
+// Pill naming the picture on screen in Loupe, Compare, and Develop.
+component PicturePill inherits Rectangle {
+    in property <brush> ground;
+    in property <length> pad: Theme.space-2;
+    in property <string> words;
+    width: camera-word.preferred-width + 2 * root.pad;
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    background: root.ground;
+    camera-word := Text {
+        text: root.words;
+        color: Theme.over-text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+// Warning badge shown when rendering a frame's edit fails.
+component UnmadeMark inherits Rectangle {
+    in property <brush> ground;
+    width: self.height;
+    height: 20px;
+    border-radius: Theme.radius-sm;
+    background: root.ground;
+    Image {
+        source: @image-url("../icons/triangle-alert.svg");
+        colorize: Theme.over-warning;
+        width: 12px;
+        height: 12px;
+        accessible-role: image;
+        accessible-label: tip.words;
+    }
+    tip := TipArea {
+        // A picture's badge and tip: making the picture from the edit failed
+        words: @tr("Could not render the edit");
+    }
+}
+
 export component Viewport inherits Rectangle {
     in property <[RgbReadout]> rgb-readouts;
     callback readout-move(int, length, length);
@@ -222,6 +290,10 @@ export component Viewport inherits Rectangle {
     /// icon is missing, and then the cursor stays a crosshair.
     property <image> dropper: @image-url("../icons/pipette.svg");
     in property <bool> placeholder;
+    /// True while Library Loupe on Developed is developing the active frame.
+    in property <bool> developing: false;
+    /// True when the active frame's develop failed in Library Loupe on Developed.
+    in property <bool> unmade: false;
     // The frame's Original shows in place of the edit: the tools'
     // overlays are hidden, as over the placeholder, and a press with
     // a tool in hand turns the edit back rather than act on a picture
@@ -372,6 +444,8 @@ export component Viewport inherits Rectangle {
     // each side on the picture, its start and end as fractions of the
     // side: top, bottom (left to right), left, right (top to bottom).
     in property <bool> crop-past-edge;
+    // What is past it is filled on the view, and has no mark.
+    in property <bool> corners-filled;
     in property <[bool]> crop-handles-out;
     in property <[float]> crop-sides-on;
     in property <length> crop-top;
@@ -418,6 +492,14 @@ export component Viewport inherits Rectangle {
     in property <string> sync-note;
     callback sync-retry();
     in property <string> placeholder-status;
+    in property <string> picture-pill;
+    /// Status plate busy meter, excluding develops covered by the Developing pill.
+    in property <bool> plate-busy: root.busy;
+    property <string> plate-words: root.placeholder && root.placeholder-status != "" ? root.placeholder-status : root.status;
+    property <bool> plate-up: !root.plate-hidden
+        && (root.plate-words != "" || root.plate-busy || root.filling || root.sync-note != "");
+    /// Top edge of the status plate.
+    property <length> plate-top: root.height - 24px - Theme.space-3;
     /// The plate put away with the panels, by Tab.
     in property <bool> plate-hidden: false;
     // How far the status line's plate starts in from the left: past the
@@ -1038,23 +1120,30 @@ export component Viewport inherits Rectangle {
             ry: self.rx;
         }
     }
-    // The word for the camera's JPEG standing in for a
-    // develop, in the corner of the picture it is over:
-    // the status line says the rest, and both go the
-    // moment the develop lands.
-    if root.placeholder: Rectangle {
+    // Developing pill in Library Loupe on Developed, lifted above the status plate.
+    if root.developing: loupe-developing := DevelopingPlate {
+        x: Theme.space-3 + root.plate-inset;
+        y: root.plate-up ? root.plate-top - self.height - Theme.space-1 : root.plate-top;
+        height: 24px;
+        ground: root.plate-ground;
+    }
+    // Picture pill and warning badge in the top-left corner.
+    HorizontalLayout {
         x: Theme.space-3;
         y: Theme.space-3;
-        width: placeholder-word.width + 2 * Theme.space-3;
+        width: self.preferred-width;
         height: 24px;
-        border-radius: Theme.radius-sm;
-        background: root.plate-ground;
-        placeholder-word := Text {
-            // The word over the stand-in picture while the frame develops
-            text: @tr("camera preview");
-            color: Theme.over-text;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
+        spacing: Theme.space-1;
+        if (root.placeholder || (root.culling && root.compare-tiles.length == 0))
+            && root.picture-pill != "": picture-pill-plate := PicturePill {
+            words: root.picture-pill;
+            height: 24px;
+            pad: Theme.space-3;
+            ground: root.plate-ground;
+        }
+        if root.unmade && root.compare-tiles.length == 0: UnmadeMark {
+            height: 24px;
+            ground: root.plate-ground;
         }
     }
     // Culling's answer to a key, where the culler is looking: the
@@ -1133,6 +1222,10 @@ export component Viewport inherits Rectangle {
         height: t.h * 1px;
         border-width: t.on ? 2px : 0;
         border-color: Theme.overlay;
+        // Bottom edge for tile pills, lifted above the status plate when it is visible.
+        property <length> pill-foot: root.plate-up
+            ? min(self.height - Theme.space-2, root.plate-top - self.y - Theme.space-1)
+            : self.height - Theme.space-2;
         name-plate := Rectangle {
             x: Theme.space-2;
             y: Theme.space-2;
@@ -1147,9 +1240,16 @@ export component Viewport inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+        if t.unmade: UnmadeMark {
+            x: name-plate.x + name-plate.width + Theme.space-1;
+            y: name-plate.y;
+            height: name-plate.height;
+            ground: root.plate-ground;
+        }
         // The frame that stays while the arrows change the other.
         if t.kept: Rectangle {
-            x: name-plate.x + name-plate.width + Theme.space-1;
+            x: name-plate.x + name-plate.width + Theme.space-1
+                + (t.unmade ? name-plate.height + Theme.space-1 : 0px);
             y: name-plate.y;
             width: kept-word.width + 2 * Theme.space-2;
             height: name-plate.height;
@@ -1162,6 +1262,21 @@ export component Viewport inherits Rectangle {
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
             }
+        }
+        // Developing pill while the tile's developed picture is being generated.
+        if t.developing: tile-developing := DevelopingPlate {
+            x: Theme.space-2;
+            y: parent.pill-foot - self.height;
+            ground: root.plate-ground;
+        }
+        // Picture pill on Compare tiles. On Developed, shown only when no
+        // develop is coming, while zoomed onto the full camera JPEG, or on a
+        // Compare versions tile zoomed in on its edit.
+        if t.picture != "": tile-camera := PicturePill {
+            words: t.picture;
+            x: Theme.space-2;
+            y: parent.pill-foot - self.height;
+            ground: root.plate-ground;
         }
         ThumbBadges {
             x: parent.width - self.width - Theme.space-2;
@@ -1639,7 +1754,7 @@ export component Viewport inherits Rectangle {
     // Out of crop mode, a frame let past the picture's edge: the
     // stretches of its edge the picture does not reach, in the
     // warning's red, just inside the frame.
-    if !root.crop-mode && root.crop-past-edge && !root.bare && root.crop-sides-on.length == 8: Rectangle {
+    if !root.crop-mode && root.crop-past-edge && !root.corners-filled && !root.bare && root.crop-sides-on.length == 8: Rectangle {
         property <length> cl: root.crop-left;
         property <length> ct: root.crop-top;
         property <length> cw: root.crop-width;
@@ -2140,16 +2255,15 @@ export component Viewport inherits Rectangle {
     // Status, bottom left, on a soft plate; a bar runs while
     // a develop is on its way. Nothing to say, no plate.
     plate := Rectangle {
-        visible: !root.plate-hidden
-            && (status-text.text != "" || root.busy || root.filling || root.sync-note != "");
+        visible: root.plate-up;
         x: Theme.space-3 + root.plate-inset;
-        y: parent.height - self.height - Theme.space-3;
-        width: status-text.width + 2 * Theme.space-3 + (root.busy || root.filling ? 72px : 0)
+        y: root.plate-top;
+        width: status-text.width + 2 * Theme.space-3 + (root.plate-busy || root.filling ? 72px : 0)
             + (root.sync-note != "" ? sync-text.width + Theme.space-3 : 0);
         height: 24px;
         border-radius: Theme.radius-md;
         background: root.plate-ground;
-        if root.busy: busy-bar := Meter {
+        if root.plate-busy: busy-bar := Meter {
             x: Theme.space-3;
             y: (parent.height - self.height) / 2;
             width: 60px;
@@ -2169,11 +2283,11 @@ export component Viewport inherits Rectangle {
             dot: false;
         }
         status-text := Text {
-            text: root.placeholder && root.placeholder-status != "" ? root.placeholder-status : root.status;
+            text: root.plate-words;
             color: Theme.over-text-secondary;
             font-size: Theme.font-xs;
             vertical-alignment: center;
-            x: Theme.space-3 + (root.busy || root.filling ? 72px : 0);
+            x: Theme.space-3 + (root.plate-busy || root.filling ? 72px : 0);
             height: 100%;
         }
         sync-text := Text {

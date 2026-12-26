@@ -1,4 +1,19 @@
 use super::*;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+
+/// The sRGB transfer over 0 to 1, as a window is shown to a model.
+fn encode(v: f32) -> f32 {
+    greycard_render::finish::encode(v.clamp(0.0, 1.0))
+}
+
+fn decode(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
 
 /// A kept fill is served shared at the half precision it is kept at,
 /// and blended from there: the picture is the one its values rounded
@@ -170,8 +185,13 @@ fn the_engine_is_chosen_by_the_store_the_providers_and_the_window() {
             NoFill::Missing(m) => m.id,
             NoFill::NoGpu => "no GPU",
             NoFill::Failed(why) => panic!("{why}"),
-            NoFill::Card { .. } | NoFill::TooLarge { .. } => panic!("engine_for asks no card"),
-            NoFill::Later => panic!("engine_for never defers"),
+            NoFill::Memory
+            | NoFill::CutShort(_)
+            | NoFill::Card { .. }
+            | NoFill::TooLarge { .. } => {
+                panic!("engine_for asks for no room")
+            }
+            NoFill::Later | NoFill::GivenUp => panic!("engine_for never defers"),
         })
     };
     assert_eq!(
@@ -297,7 +317,7 @@ fn a_failed_fill_is_not_run_again() {
         &patch,
         window,
         (image.width, image.height),
-        "the card answered garbage".into(),
+        NoFill::Failed("the card answered garbage".into()),
     );
     assert!(!ai.could_fill_more(&retouch(&patch), &image));
     match ai.fill(&patch, &region, &image) {
@@ -329,7 +349,7 @@ fn a_failed_fill_is_not_run_again() {
         &patch,
         window,
         (image.width, image.height),
-        "refused".into(),
+        NoFill::Failed("refused".into()),
     );
     assert_eq!(ai.fills_unmade(&both, &image), 1);
     // On a picture the fill was not made from, the fill is ahead
@@ -448,6 +468,52 @@ fn a_removes_answer_gets_the_frames_noise_back() {
     let after = spread(&out);
     assert!((after / want - 1.0).abs() < 0.2, "{after} against {want}");
     assert!(r.after[0] > 0.8 * r.frame[0], "{:?} {:?}", r.after, r.frame);
+}
+
+/// A hole in a stretch of fine texture, as in grass, gets the frame's
+/// noise back, read where the frame is plain, and not noise as strong as
+/// the texture.
+#[test]
+fn a_hole_in_texture_is_not_given_the_texture_as_noise() {
+    let (w, h, sigma) = (900usize, 600usize, 0.003f32);
+    let mut state = 0x5eed_u64;
+    let mut gauss = || {
+        let mut u = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ((state >> 11) as f32 + 0.5) / (1u64 << 53) as f32
+        };
+        let (u1, u2) = (u(), u());
+        (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+    };
+    let mut image = WorkingImage::new(w, h);
+    for (i, px) in image.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let texture = if i % w > 300 { 0.03 * gauss() } else { 0.0 };
+        for v in px.iter_mut() {
+            *v = 0.2 + texture + sigma * gauss();
+        }
+    }
+    let (rx, ry, rs) = (550usize, 200usize, 200usize);
+    let region = Region {
+        x: rx,
+        y: ry,
+        width: rs,
+        height: rs,
+        cover: vec![1.0; rs * rs],
+        ring: vec![0.0; rs * rs],
+    };
+    let (window, _) = window_for(&region, w, h);
+    assert!(window.x > 300, "the window is texture alone");
+    let mut out = vec![0.2f32; rs * rs * 3];
+    regrain(&mut out, &region, window, None, &image, 5).expect("the frame has noise");
+    let green: Vec<f32> = out.iter().skip(1).step_by(3).copied().collect();
+    let mean = green.iter().sum::<f32>() / green.len() as f32;
+    let got = (green.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / green.len() as f32).sqrt();
+    assert!(
+        (0.5..1.6).contains(&(got / sigma)),
+        "{got} against the frame's {sigma}"
+    );
 }
 
 /// A deep hole in a flat field of known noise, filled smooth at a
@@ -599,16 +665,13 @@ fn a_deep_hole_filled_small_gets_the_frames_noise_back() {
 }
 
 #[test]
-fn the_inverse_undoes_the_matrix_and_the_transfer_round_trips() {
+fn the_inverse_undoes_the_matrix() {
     let m = greycard_render::export::Space::Srgb.matrix();
     let inv = invert(&m);
     let v = [0.3f32, 0.5, 0.1];
     let back = mul(&inv, mul(&m, v));
     for k in 0..3 {
         assert!((back[k] - v[k]).abs() < 1e-5);
-    }
-    for &x in &[0.0f32, 0.002, 0.18, 0.5, 1.0] {
-        assert!((decode(encode(x)) - x).abs() < 1e-5);
     }
 }
 
@@ -989,5 +1052,310 @@ fn a_frames_corner_over_paper_comes_back_as_the_paper() {
     assert!(
         (inside / frame - 1.0).abs() < 0.2,
         "grain {inside} in the hole against {frame} round it"
+    );
+}
+
+/// A store whose LaMa is a file of its size and nothing in it, for a
+/// test whose fills load no model ([`greycard_ai::fill::load_by_test`]).
+fn lama_store(dir: &std::path::Path) -> Store {
+    let store = Store::at(dir);
+    for f in greycard_ai::FILL.files {
+        let path = store.path(&greycard_ai::FILL, f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(f.bytes).unwrap();
+    }
+    store
+}
+
+/// A stroke round a picture's edge, its window the whole picture.
+fn round_the_edge() -> (Patch, Arc<Region>, WorkingImage) {
+    let image = WorkingImage::new(2400, 1200);
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 0.5], [0.0, 0.5], [0.0, 0.0]],
+        radius: 0.02,
+        ..Default::default()
+    };
+    let region = patch.region(2400, 1200).unwrap();
+    (patch, region, image)
+}
+
+/// A fill whose window's pictures the system cannot give the memory for
+/// is refused before a model is loaded, not asked again each round, and
+/// made once it is asked for again with the room. A session already
+/// loaded is not asked for twice.
+#[test]
+fn a_fill_past_the_system_s_memory_is_refused() {
+    let (patch, region, image) = round_the_edge();
+    let (window, _) = window_for(&region, image.width, image.height);
+    assert_eq!((window.width, window.height), (2400, 1200));
+    let needs = fill_ram(window, Engine::Lama, false);
+    assert!(fill_ram(window, Engine::Lama, true) < needs);
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
+    ai.fill_by_test = Some(0.5);
+    let free = Arc::new(AtomicU64::new(needs - 1));
+    ai.ram_by_test = Some(free.clone());
+    let refused = ai.fill(&patch, &region, &image);
+    assert!(matches!(refused, Err(NoFill::Memory)));
+    free.store(needs, SeqCst);
+    assert!(ai.failed_before(&patch, &region, &image).is_some());
+    let kept = ai.fill_or_run(
+        &patch,
+        &region,
+        &image,
+        |_| panic!("asked again"),
+        &mut |_, _| {},
+    );
+    assert!(matches!(kept, Err(NoFill::Memory)));
+    ai.try_fill_again(patch.id);
+    ai.fill(&patch, &region, &image)
+        .expect("made with the room");
+}
+
+/// A fill the system is short of has the shelf let go of what is
+/// missing first, and is made where that is enough.
+#[test]
+fn the_shelf_goes_before_a_fill_is_refused() {
+    let (patch, region, image) = round_the_edge();
+    let (window, _) = window_for(&region, image.width, image.height);
+    let needs = fill_ram(window, Engine::Lama, false);
+    let asked = Arc::new(AtomicU64::new(0));
+    for (on_shelf, made) in [(1000, true), (999, false)] {
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::Cpu]);
+        ai.fill_by_test = Some(0.5);
+        let free = Arc::new(AtomicU64::new(needs - 1000));
+        ai.ram_by_test = Some(free.clone());
+        let asked_of = asked.clone();
+        ai.set_shelf_let_go(Some(Box::new(move |bytes| {
+            asked_of.store(bytes, SeqCst);
+            free.fetch_add(on_shelf, SeqCst);
+            (1, on_shelf)
+        })));
+        // Left for the round after, it asks nothing of the shelf, which
+        // is lent for that round.
+        asked.store(0, SeqCst);
+        let later = ai.fill_or_run(&patch, &region, &image, |_| false, &mut |_, _| {});
+        assert!(matches!(later, Err(NoFill::Later)));
+        assert_eq!(asked.load(SeqCst), 0);
+        assert_eq!(ai.fill(&patch, &region, &image).is_ok(), made);
+        assert_eq!(asked.load(SeqCst), 1000);
+    }
+}
+
+/// A fill whose patch goes from the edit in its making ends at the next
+/// tile, keeps nothing, and is no failure: asked for again, it is made.
+#[test]
+fn a_fill_given_up_part_way_keeps_nothing() {
+    let (patch, region, image) = round_the_edge();
+    greycard_ai::fill::load_by_test();
+    let dir = crate::testing::scratch_dir("fill-given-up");
+    let mut ai = Ai::for_test(lama_store(&dir), vec![Provider::Cpu]);
+    // Wanted at the start and for two tiles, and not after.
+    let asked = Arc::new(AtomicUsize::new(0));
+    let asks = asked.clone();
+    ai.set_fill_wanted(Some(Arc::new(move |_| asks.fetch_add(1, SeqCst) < 3)));
+    assert!(matches!(
+        ai.fill(&patch, &region, &image),
+        Err(NoFill::GivenUp)
+    ));
+    assert_eq!(asked.load(SeqCst), 4);
+    assert!(!ai.fill_kept(&patch, &region, &image));
+    assert!(ai.failed_before(&patch, &region, &image).is_none());
+    ai.set_fill_wanted(None);
+    ai.fill(&patch, &region, &image).expect("made");
+}
+
+/// The noise a frame measures is, at a color as the model is shown it,
+/// the noise there: light, dark, and of any color, in a window shown
+/// brighter or not.
+#[test]
+fn a_frames_noise_is_known_as_the_model_is_shown_it() {
+    let (w, h) = (512usize, 512usize);
+    let (to, from) = {
+        let to = greycard_render::export::Space::Srgb.matrix();
+        (to, invert(&to))
+    };
+    for base in [[0.4f32, 0.4, 0.4], [0.05, 0.05, 0.05], [0.1, 0.2, 0.5]] {
+        let mut data: Vec<f32> = (0..w * h).flat_map(|_| base).collect();
+        let axes = noise::NoiseModel {
+            a: [0.0; 3],
+            b: [1e-5, 2e-5, 2e-5],
+        };
+        let real = noise::PictureNoise {
+            axes,
+            ..Default::default()
+        };
+        let mask = vec![1.0; w * h];
+        let none = noise::PictureNoise::default();
+        noise::add_picture_noise(&mut data, w, (0, 0), &mask, &real, &none, 7);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data,
+        };
+        let read = frame_noise(&image, &|_, _| false);
+        let mut coded: Vec<f32> = image
+            .data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| mul(&to, *p).map(|v| v.max(0.0)))
+            .collect();
+        let shown = greycard_ai::fill::Shown::of(&mut coded, &vec![0.0; w * h]);
+        let n = (w * h) as f32;
+        let mean: [f32; 3] =
+            std::array::from_fn(|k| coded.iter().skip(k).step_by(3).sum::<f32>() / n);
+        let is = coded
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v - mean[i % 3]).powi(2))
+            .sum::<f32>()
+            / (3.0 * n);
+        let said = noise_as_shown(&read, shown, (&to, &from), mean);
+        assert!(
+            (0.8..1.25).contains(&(said / is)),
+            "{base:?}: {said} for {is}"
+        );
+    }
+}
+
+/// LaMa's fill of a deep hole in long grass, flat as it comes here, has
+/// the blades of the grass round it: near alike a few pixels up and
+/// down, as no grain put back is. The same made again.
+#[test]
+fn a_deep_fill_in_grass_is_given_its_blades() {
+    let (w, h) = (900usize, 700usize);
+    let blade = |x: usize, y: usize| {
+        let i = (x / 3 * 7919 + (y + x / 3 * 5) / 24 * 104_729) as u32;
+        (i.wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0 - 0.5
+    };
+    let data = (0..w * h)
+        .flat_map(|i| [0.18 + 0.12 * blade(i % w, i / w); 3])
+        .collect();
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points: vec![[0.5, 0.39]],
+        radius: 0.17,
+        ..Default::default()
+    };
+    let region = patch.region(w, h).unwrap();
+    greycard_ai::fill::load_by_test();
+    let dir = crate::testing::scratch_dir("fill-blades");
+    let make = || {
+        let mut ai = Ai::for_test(lama_store(&dir), vec![Provider::Cpu]);
+        let (made, engine) = ai.fill(&patch, &region, &image).expect("made");
+        assert_eq!(engine, Engine::Lama);
+        made.iter().map(|v| v.to_f32()).collect::<Vec<f32>>()
+    };
+    let made = make();
+    let (cx, cy) = (450 - region.x, 351 - region.y);
+    let at = |x: usize, y: usize| made[(y * region.width + x) * 3 + 1];
+    let square = || (cy - 80..cy + 80).flat_map(|y| (cx - 80..cx + 80).map(move |x| (x, y)));
+    let n = square().count() as f32;
+    let mean = square().map(|(x, y)| at(x, y)).sum::<f32>() / n;
+    let along = |down: usize| {
+        square()
+            .map(|(x, y)| (at(x, y) - mean) * (at(x, y + down) - mean))
+            .sum::<f32>()
+            / n
+    };
+    let alike = along(4) / along(0);
+    assert!(alike > 0.5, "{alike}");
+    assert!(made == make());
+}
+
+/// The process's peak memory over a fill, by the picture's size, the
+/// stroke, and what answers for LaMa: `FILL_W`, `FILL_H`, `FILL_STROKE`
+/// (`round`: the merge's ragged border; `across`: a wire; `blob`), and
+/// `FILL_MODEL` for the store's own model on the CPU.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a measurement, run with --ignored --nocapture"]
+fn a_fills_peak_memory_measured() {
+    let of = |name: &str| std::env::var(name).ok();
+    let side = |name: &str, or: usize| of(name).and_then(|v| v.parse().ok()).unwrap_or(or);
+    let (w, h) = (side("FILL_W", 6000), side("FILL_H", 2000));
+    let status = |key: &str| -> f64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find(|l| l.starts_with(key))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok())
+            .unwrap()
+            / 1024.0
+    };
+    // A sky falling off to the horizon, with grain.
+    let mut data = Vec::with_capacity(w * h * 3);
+    for i in 0..w * h {
+        let g = ((i as u32).wrapping_mul(2654435761) >> 24) as f32 / 255.0 - 0.5;
+        let v = 0.2 + 0.3 * (i / w) as f32 / h as f32 + 0.004 * g;
+        data.extend([v * 0.7, v * 0.9, v]);
+    }
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let aspect = h as f32 / w as f32;
+    let (points, radius) = match of("FILL_STROKE").as_deref() {
+        Some("across") => (vec![[0.02, 0.1 * aspect], [0.98, 0.9 * aspect]], 0.002),
+        Some("blob") => (vec![[0.3, 0.5 * aspect], [0.7, 0.5 * aspect]], 0.3 * aspect),
+        _ => (
+            vec![
+                [0.0, 0.0],
+                [1.0, 0.0],
+                [1.0, aspect],
+                [0.0, aspect],
+                [0.0, 0.0],
+            ],
+            0.02,
+        ),
+    };
+    let patch = Patch {
+        id: 1,
+        method: greycard_edit::retouch::Method::Fill,
+        points,
+        radius,
+        feather: 0.3,
+        ..Default::default()
+    };
+    let dir = crate::testing::scratch_dir("fill-peak");
+    let mut ai = match of("FILL_MODEL") {
+        Some(dir) => Ai::for_test(Store::at(dir), vec![Provider::Cpu]),
+        None => {
+            greycard_ai::fill::load_by_test();
+            Ai::for_test(lama_store(&dir), vec![Provider::Cpu])
+        }
+    };
+    let before = status("VmRSS:");
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let region = patch.region(w, h).unwrap();
+    let (window, depth) = window_for(&region, w, h);
+    let with_region = status("VmHWM:");
+    let t = std::time::Instant::now();
+    let made = ai.fill(&patch, &region, &image);
+    eprintln!(
+        "FILLPEAK {w}x{h} {:.1} MP, stroke {}, window {}x{} depth {depth:.0}: before {before:.0} MB, region {with_region:.0} MB, peak {:.0} MB over the picture {:.0} MB, {:.0} B a window pixel, {:.0} s, {}",
+        (w * h) as f64 / 1e6,
+        of("FILL_STROKE").unwrap_or("round".into()),
+        window.width,
+        window.height,
+        status("VmHWM:"),
+        status("VmHWM:") - before,
+        (status("VmHWM:") - before) * 1048576.0 / (window.width * window.height) as f64,
+        t.elapsed().as_secs_f64(),
+        made.map(|_| "made".to_string())
+            .unwrap_or_else(|e| match e {
+                NoFill::Failed(why) => why,
+                _ => "not made".into(),
+            }),
     );
 }

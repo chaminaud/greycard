@@ -705,17 +705,17 @@ fn send_off(_app: &App, job: Job) -> bool {
 pub(crate) fn flush_detached_save(st: &mut State, target: &Path, mut pending: PendingSave) {
     if pending.xmp_sidecars {
         let taken = pending.taken;
-        match xmp::save_dated(
-            target,
-            &pending.sidecar.meta,
-            pending.turn,
-            || taken,
-            pending.sidecar.xmp.as_ref(),
-        ) {
-            Ok(Some(mark)) => pending.sidecar.xmp = Some(mark),
+        let sidecar = &mut pending.sidecar;
+        let base = sidecar.xmp_base();
+        let (meta, had) = (&sidecar.meta, sidecar.xmp.as_ref());
+        match xmp::save_merged(target, meta, pending.turn, || taken, had, base.as_ref()) {
+            Ok(Some((mark, took))) => {
+                sidecar.xmp_written(mark, took);
+                sidecar.make_owed_turn(|_| None);
+            }
             Ok(None) => {}
             Err(e) => {
-                tracing::warn!("{}: xmp not written: {e}", file_name(target));
+                xmp::not_written(target, &e);
                 crate::panel::saves::owe_xmp(st, target);
             }
         }
@@ -1451,6 +1451,64 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&root);
     }
 
+    /// Another program's rating and cleared title in the XMP, and a label
+    /// given here while the frame moves: the save after the move keeps
+    /// all three, the frame still listed or its folder left meanwhile.
+    #[test]
+    fn a_save_after_a_move_keeps_what_another_program_wrote_in_the_xmp() {
+        for left in [false, true] {
+            let root = scratch(&format!("xmp-{left}"));
+            let (src, dst) = (root.join("src"), root.join("dest"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            let (a, c) = (src.join("A.CR3"), root.join("C.CR3"));
+            std::fs::write(&a, b"raw-a").unwrap();
+            std::fs::write(&c, b"raw-c").unwrap();
+            let app = window(1);
+            let (state, worker) = state_for(&app, vec![a.clone()]);
+            {
+                let mut st = state.borrow_mut();
+                st.window.write_sidecars = true;
+                st.window.xmp_sidecars = true;
+                st.sidecars[0].meta.rating = 2;
+                st.sidecars[0].meta.set_title("Low tide");
+                crate::sidecars::write_file(&mut st, 0);
+                let xmp_at = a.with_extension("xmp");
+                let text = std::fs::read_to_string(&xmp_at).unwrap();
+                let theirs = greycard_edit::Meta {
+                    rating: 4,
+                    ..Default::default()
+                };
+                let mut text = xmp::write(&text, &theirs, None).unwrap();
+                // Cleared: there, and empty.
+                let end = text.find("</rdf:Description>").unwrap();
+                let empty = "<dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\"/>";
+                text.insert_str(end, empty);
+                std::fs::write(&xmp_at, text).unwrap();
+                start_move(&mut st, &app, &worker, vec![a.clone()], dst.clone());
+                st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+                crate::sidecars::write_file(&mut st, 0);
+                if left {
+                    st.files = vec![c.clone()];
+                    st.sidecars = vec![Sidecar::default()];
+                }
+            }
+            land_all(&mut state.borrow_mut(), &app, &worker);
+            let moved = dst.join("A.CR3");
+            let want = greycard_edit::Meta {
+                rating: 4,
+                label: greycard_edit::meta::Label::Red,
+                ..Default::default()
+            };
+            let text = std::fs::read_to_string(moved.with_extension("xmp")).unwrap();
+            assert_eq!(xmp::read(&text).unwrap().meta, want, "left {left}");
+            let mut back = Sidecar::load_as_file(&moved).unwrap().unwrap();
+            assert_eq!(back.meta, want, "left {left}");
+            assert!(!xmp::adopt(&moved, &mut back, || None).moved());
+            greycard_core::testing::remove_dir_retry(&root);
+        }
+    }
+
     #[test]
     fn archive_roots_and_folders_outside_library_roots_are_refused() {
         let root = scratch("root-bounds");
@@ -1873,7 +1931,7 @@ mod tests {
             crate::sidecars::write_file(&mut st, 0);
         }
         for f in [&c, &a] {
-            let held = crate::rows::from_disk(f, Some(Placement::Beside), Default::default());
+            let held = crate::rows::from_disk(f, Some(Placement::Beside), &Default::default());
             let files = vec![f.clone()];
             crate::panel::browser::open_loaded(&state, &app, &worker, files, vec![held], true, 0);
         }
@@ -1931,7 +1989,7 @@ mod tests {
             let files = vec![moved_a.clone(), theirs.clone()];
             let held = files
                 .iter()
-                .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), Default::default()))
+                .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &Default::default()))
                 .collect();
             crate::panel::browser::open_loaded(&state, &app, &worker, files, held, true, 0);
             if !heard_first {
@@ -1953,6 +2011,130 @@ mod tests {
             assert_eq!(on_disk.meta.title, "There");
             assert!(greycard_edit::asides_of(&Sidecar::path_for(&moved_a)).is_empty());
             crate::testing::remove_scratch(state, &root);
+        }
+    }
+
+    /// The pointer over the window: moved to, pressed at, or released
+    /// at a place.
+    fn pointer(app: &App, what: &str, (x, y): (f32, f32)) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (position, button) = (slint::LogicalPosition::new(x, y), PointerEventButton::Left);
+        app.window().dispatch_event(match what {
+            "down" => WindowEvent::PointerPressed { position, button },
+            "up" => WindowEvent::PointerReleased { position, button },
+            _ => WindowEvent::PointerMoved { position },
+        });
+        slint::platform::update_timers_and_animations();
+    }
+
+    /// The middle of the third frame's cell, in the grid or the strip.
+    fn third(app: &App, grid: bool) -> (f32, f32) {
+        use i_slint_backend_testing::ElementHandle;
+        if !grid {
+            return crate::testing::strip_cell(app, 2);
+        }
+        let mut cells: Vec<_> = ElementHandle::find_by_element_id(app, "GridSheet::cell")
+            .filter(|e| e.size().width > 0.0)
+            .map(|e| (e.absolute_position(), e.size()))
+            .collect();
+        cells.sort_by(|a, b| (a.0.y, a.0.x).partial_cmp(&(b.0.y, b.0.x)).unwrap());
+        let (at, size) = cells[2];
+        (at.x + size.width / 2.0, at.y + size.height / 2.0)
+    }
+
+    /// A window over `count` frames, the grid or the strip, with the
+    /// third frame dragged off its place and still held; and where.
+    fn dragging(count: usize, grid: bool) -> (App, Rc<Shared>, (f32, f32)) {
+        let app = window(count);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (state, _worker) = state_for(&app, crate::testing::folder(count));
+        app.set_grid_open(grid);
+        app.invoke_select(0);
+        crate::testing::settle(&app);
+        let at = third(&app, grid);
+        pointer(&app, "move", at);
+        pointer(&app, "down", at);
+        let held = (at.0 + 30.0, at.1);
+        pointer(&app, "move", held);
+        let drag = app.global::<crate::FrameDrag>();
+        assert!(drag.get_active(), "a drag, grid {grid}");
+        assert_eq!(drag.get_source_row(), 2);
+        (app, state, held)
+    }
+
+    /// The list made afresh under a drag, as when a pass brings new
+    /// frames in, takes the cell that held it: the drag ends there, with
+    /// its badge down, Back and Forward free, and the folders as they
+    /// were before it. The release moves nothing.
+    #[test]
+    fn a_drag_ends_when_the_list_is_made_afresh() {
+        for grid in [false, true] {
+            let (app, state, held) = dragging(6, grid);
+            crate::tree::spring_root(&mut state.borrow_mut(), &app, Path::new("/elsewhere"));
+            assert!(crate::tree::shown_for(&state.borrow()).is_some());
+            crate::panel::browser::rebuild_browser(&mut state.borrow_mut(), &app);
+            crate::testing::settle(&app);
+            let drag = app.global::<crate::FrameDrag>();
+            assert!(!drag.get_active(), "ended, grid {grid}");
+            assert_eq!(drag.get_source_row(), -1);
+            assert!(crate::tree::shown_for(&state.borrow()).is_none());
+            pointer(&app, "move", (held.0 + 20.0, held.1));
+            pointer(&app, "up", held);
+            assert!(!drag.get_active());
+            assert!(SENT.with(|s| s.borrow().is_empty()));
+            // The next drag is a drag as before.
+            let at = third(&app, grid);
+            pointer(&app, "move", at);
+            pointer(&app, "down", at);
+            pointer(&app, "move", (at.0 + 30.0, at.1));
+            assert!(drag.get_active(), "the next, grid {grid}");
+            pointer(&app, "up", (at.0 + 30.0, at.1));
+            assert!(!drag.get_active());
+        }
+    }
+
+    /// Esc puts a drag back, and the folders a root opened under it.
+    #[test]
+    fn esc_puts_a_drag_and_its_folders_back() {
+        for grid in [false, true] {
+            let (app, state, held) = dragging(6, grid);
+            crate::tree::spring_root(&mut state.borrow_mut(), &app, Path::new("/elsewhere"));
+            assert!(crate::tree::shown_for(&state.borrow()).is_some());
+            crate::testing::press(&app, slint::platform::Key::Escape);
+            slint::platform::update_timers_and_animations();
+            assert!(!app.global::<crate::FrameDrag>().get_active());
+            assert!(crate::tree::shown_for(&state.borrow()).is_none());
+            pointer(&app, "up", held);
+            assert!(SENT.with(|s| s.borrow().is_empty()));
+        }
+    }
+
+    /// A view scrolled past the dragged frame gives its cell to another
+    /// row, and the drag ends; one that keeps the cell, and the other
+    /// view's scroll, leave the drag in hand.
+    #[test]
+    fn a_drag_ends_when_its_cell_is_scrolled_away() {
+        use crate::cells::View;
+        for grid in [false, true] {
+            let (app, _state, held) = dragging(300, grid);
+            let (view, other) = if grid {
+                (View::Grid, View::Strip)
+            } else {
+                (View::Strip, View::Grid)
+            };
+            let drag = app.global::<crate::FrameDrag>();
+            let (_, slots) = crate::cells::window(&app, view);
+            let (_, others) = crate::cells::window(&app, other);
+            crate::cells::show(&app, other, 150, others.max(4));
+            crate::cells::show(&app, view, 1, slots);
+            slint::platform::update_timers_and_animations();
+            assert!(drag.get_active(), "its cell is there, grid {grid}");
+            crate::cells::show(&app, view, 5, slots);
+            slint::platform::update_timers_and_animations();
+            assert!(!drag.get_active(), "its cell is gone, grid {grid}");
+            pointer(&app, "up", held);
+            assert!(!drag.get_active());
         }
     }
 }

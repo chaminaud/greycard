@@ -281,16 +281,15 @@ export struct GridPlace {
     pic: length,
 }
 
-/// Where a frame's cell sits along the strip: its left edge from the
-/// row's start, and its width, its picture's shape at the row's height
-/// or the floor that shows its name whole; and its picture in it, how
-/// far the ring sits in from the cell's left edge and the picture's
-/// width inside the ring.
+/// Horizontal placement and image geometry for a filmstrip cell: its x offset
+/// and width along the row, followed by the image ring inset and image size
+/// inside the ring.
 export struct StripPlace {
     x: length,
     width: length,
     inset: length,
     photo: length,
+    high: length,
 }
 
 /// The rows a scroll of the strip shows any of, first and last; -1 for
@@ -341,6 +340,13 @@ export struct CompareTile {
     rating: int,
     flag: int,
     label: int,
+    /// True while the tile shows a stand-in and waits for a developed picture.
+    developing: bool,
+    /// Camera picture label for the tile's pill. Empty over a developed
+    /// picture or while `developing` is true.
+    picture: string,
+    /// True when rendering the tile's edit failed.
+    unmade: bool,
 }
 
 /// The two side panes and the strip, a flag each: which are put away,

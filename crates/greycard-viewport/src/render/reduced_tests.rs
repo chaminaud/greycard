@@ -598,6 +598,8 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
             height: h.div_ceil(scale),
             scale,
             range: greycard_render::finish::plane_range(&data),
+            cells: data.clone(),
+            hold: data.iter().map(|v| 0.1 + 0.5 * v.abs()).collect(),
             data,
             picture: None,
         };

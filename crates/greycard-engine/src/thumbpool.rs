@@ -1147,8 +1147,17 @@ fn serve(
                     // too: a key moves without a save (the camera's crop
                     // read, the lens database loaded), and a tile of
                     // Compare asks only once by itself.
-                    if why.unmade() || why.aside() || matches!(why, crate::reduced::Why::Stale) {
-                        deliver(Outcome::EditedKept { frame });
+                    let stale = matches!(why, crate::reduced::Why::Stale);
+                    if why.unmade() || why.aside() || stale {
+                        deliver(Outcome::EditedKept {
+                            frame: frame.clone(),
+                        });
+                    }
+                    if why.unmade() || why.aside() {
+                        deliver(Outcome::EditedFailed {
+                            frame,
+                            error: why.unmade().then(|| why.to_string()),
+                        });
                     }
                 }
                 Err(payload) => tracing::warn!(

@@ -1,21 +1,32 @@
 //! The picture on screen while Texture, Clarity, Structure, or Dehaze is
-//! held at fit: a develop for the screen alone, of the open frame reduced to
-//! about the size the window shows it.
+//! held at fit, or, under a film, what the print is made by (the
+//! Exposure, the Effects, the film's own sliders): a develop for the
+//! screen alone, of the open frame reduced to about the size the window
+//! shows it.
 //!
 //! The list is the viewport's up to the picture the Detail section
 //! starts from, that picture reduced, and the rest as the reduced
 //! develop has it ([`crate::stages::Purpose::Held`]): the radii follow
 //! the picture's size, and the capture sharpen, which is measured on
-//! the sensor's own pixels, is left out. A drag's first develop reduces
-//! the picture and keeps it, in a copy of what the frame keeps
+//! the sensor's own pixels, is left out. A film prints the reduced
+//! picture as the whole print is seen at that size
+//! ([`crate::film::FilmStage::reduced_by`]). A drag's first develop
+//! reduces the picture and keeps it, in a copy of what the frame keeps
 //! ([`FrameKept::beside`]); the rest start from it.
 //!
 //! Nothing here is the edit's picture. The open frame's own points are
 //! left as they were but for the picture before the sharpen on the
-//! device, which a Detail slider that moved has no more use for, so the
-//! develop the window sends at the release walks as it would have
-//! without the drag. And nothing here makes a base: a frame that keeps
-//! no picture to start from is developed in full.
+//! device, which a Detail slider that moved has no more use for (a print
+//! leaves none there), so the develop the window sends at the release
+//! walks as it would have without the drag. And nothing here makes a
+//! base: a frame that keeps no picture to start from is developed in
+//! full.
+//!
+//! Under a film the print of a drag's last move stays up until the whole
+//! one lands ([`print_up`]). The quick print a window's first round makes
+//! elsewhere ([`crate::film::quick`]) would show no more of the picture,
+//! and its grain is weaker than either's, so it would go soft and come
+//! back.
 
 use std::cell::Cell;
 
@@ -90,7 +101,7 @@ pub(super) fn develop_held(
         return cannot(held, "there is no device".into());
     }
     if !crate::stages::may_reduce_held(edit) {
-        return cannot(held, "a film or a mask reads the whole picture".into());
+        return cannot(held, "a mask reads the whole picture".into());
     }
     let facts = input.walked().facts(turn);
     let Some(base) = base.filter(|b| b.facts_at(turn) == facts && b.turn == turn && !b.filling)
@@ -164,6 +175,28 @@ pub(super) fn develop_held(
     *image = Developed::Reduced { texture, full };
     *settles = true;
     Held::Made(Box::new(outcome))
+}
+
+/// Whether the print a held slider's develops left up, `held` what they
+/// keep, is the one `edit` asks for at `turn` on the view `seen`: of that
+/// very edit, and shown there no larger than it is. The develop in full
+/// then has nothing to show before the whole print.
+pub(super) fn print_up(
+    held: Option<&FrameKept>,
+    edit: &Edit,
+    turn: u8,
+    seen: Option<super::Seen>,
+) -> bool {
+    let (Some(held), Some(seen)) = (held, seen) else {
+        return false;
+    };
+    let long = |w: usize, h: usize| w.max(h) as f32;
+    let (w, h) = held.meta.full;
+    let shown = long(w as usize, h as usize) * seen.zoom;
+    edit.film.acts()
+        && (held.developed_as.as_ref()).is_some_and(|(e, t)| (e, *t) == (edit, turn))
+        && (held.kept.picture(crate::stages::Keep::Held))
+            .is_some_and(|p| long(p.width, p.height) + 1.0 >= shown)
 }
 
 /// `halves` in a viewport's texture of `ctx`; none where the card has no

@@ -10,13 +10,16 @@
 //! digit (`IMG_0001-…`, never `IMG_00012.CR3`), that stem the longest a
 //! raw there has (`IMG_1-2-x.dng` is `IMG_1-2`'s, never `IMG_1`'s), a
 //! DNG or a TIFF, with
-//! no `.greycard` in its name, not written by this session (an export,
-//! a merge), not the raw, and new since the hand-over: absent from what
+//! no `.greycard` in its name (our exports before 0.16, and JPEGs under
+//! Metadata None), not Edit in's own (`IMG_0001-edit.tif`,
+//! [`edit_in_name`]), not written by this session (an export, a merge),
+//! not the raw, and new since the hand-over: absent from what
 //! was listed before the tool was started ([`Snapshot`]), or rewritten
 //! since. No clock says so, neither this machine's nor a share's: only
 //! what was there, and its stamps. It is taken once its size and time
 //! have held across two looks, a regular file still, its head a TIFF, a
-//! DNG's head a DNG, and not one greycard wrote (its `Software`); one
+//! DNG's head a DNG, and not one greycard wrote (its `Software`, or the
+//! mark an export carries, which an editor that saved over it keeps); one
 //! that fails that is asked again at each look, as a tool may stop a
 //! while before its file is whole. A DNG is the tool's; a TIFF, which
 //! any editor saves beside the raw, only when its `Software` names the
@@ -104,6 +107,9 @@ pub trait Disk {
     /// content hash, read from the file once opened; none when it is not
     /// a TIFF, or no longer that size, or not a regular file.
     fn identity(&self, path: &Path, size: u64) -> Option<(TiffIdentity, Option<String>)>;
+    /// Whether the file is an export of ours by its packet, whatever
+    /// saved it since (`greycard_edit_io::ours::marked`).
+    fn ours(&self, path: &Path) -> bool;
     /// A raw's content hash (`greycard_library::hash_file`).
     fn hash(&self, path: &Path) -> Option<String>;
 }
@@ -179,6 +185,10 @@ impl Disk for RealDisk {
             .map_err(|e| tracing::warn!("edit in: {}: {e}", path.display()))
             .ok();
         Some((id, hash))
+    }
+
+    fn ours(&self, path: &Path) -> bool {
+        greycard_edit_io::ours::marked(path)
     }
 
     fn hash(&self, path: &Path) -> Option<String> {
@@ -585,6 +595,20 @@ pub fn stems_of(name: &str) -> impl Iterator<Item = String> + '_ {
         .map(move |(i, _)| fold(&name[..i]))
 }
 
+/// Whether `path` is named as Edit in names the TIFF it writes for the
+/// raw of stem `stem`: the stem, `-edit`, then the extension, or a
+/// version's name or a number after a `-`. Lightroom's own `-Edit` is
+/// not.
+fn edit_in_name(path: &Path, stem: &str) -> bool {
+    if path.extension().is_none_or(|e| e != "tif") {
+        return false;
+    }
+    let name = path.file_name().and_then(|n| n.to_str());
+    name.and_then(|n| n.get(stem.len()..))
+        .and_then(|rest| rest.strip_prefix(crate::edit_in::SUFFIX))
+        .is_some_and(|rest| rest.starts_with(['.', '-']))
+}
+
 /// Whether a name may be a tool's result at all: a DNG or a TIFF, and
 /// not a name greycard writes (`.greycard` in it).
 pub fn result_name(name: &str) -> bool {
@@ -937,7 +961,10 @@ impl Awaits {
             let owner = owner_of(&path, |stem| {
                 by_stem.contains_key(&key(stem)) || folder.raws.contains(stem)
             });
-            let Some(&i) = owner.and_then(|stem| by_stem.get(&key(&stem))) else {
+            let Some(stem) = owner.filter(|stem| !edit_in_name(&path, stem)) else {
+                continue;
+            };
+            let Some(&i) = by_stem.get(&key(&stem)) else {
                 continue;
             };
             let sighted = self.raws[i].sight(disk, sub.as_deref(), path);
@@ -1044,7 +1071,8 @@ impl Awaits {
                         if id
                             .software
                             .as_deref()
-                            .is_some_and(greycard_core::raw::is_ours) =>
+                            .is_some_and(greycard_core::raw::is_ours)
+                            || disk.ours(&p.path) =>
                     {
                         tracing::info!("edit in: {} is greycard's own; left", p.path.display());
                         a.taken.insert(p.path, Taken::left(None));

@@ -15,8 +15,8 @@
 //! the reference's running sum) and its multiply. Between the sums
 //! and the resample the reference's own `fit_votes` runs on the CPU
 //! from a read back of twelve floats a tile: the 3x3 median, the
-//! variance gate, the polynomial fit in double and the solve, so the
-//! tiles that vote and the polynomial they give are decided by the
+//! variance gate, the fits in double and the solves, so the tiles
+//! that vote and the lens's shift they give are decided by the
 //! reference's code on numbers that differ from the reference's only
 //! by the GPU's rounding of the sums' terms.
 //!
@@ -467,7 +467,7 @@ pub(crate) fn blur_params(size: [u32; 2], sigma: f32) -> Params {
 impl Context {
     /// [`greycard_core::develop::ca::correct_ca`] on the GPU: the same
     /// signature and contract, the mosaic uploaded, corrected and read
-    /// back. The decisions (which tiles vote, the polynomial) are the
+    /// back. The decisions (which tiles vote, the lens's shift) are the
     /// reference's own functions on the sums read back; see the
     /// module doc for what can differ. An X-Trans mosaic takes
     /// `ca_xtrans.wgsl`'s stages, after the reference's
@@ -788,12 +788,14 @@ impl Context {
             let next_i = current.map_or(0, |i| 1 - i);
             let bind = self.ca_pass_group(work, &uniforms, cur, &work.planes[next_i]);
             let votes = self.measure(work, &bind, &uniforms, &base)?;
-            let fit = match reference::fit_votes(&votes, tiles[1] as usize, tiles[0] as usize) {
+            let fit = match reference::fit_votes(&votes, w as usize, h as usize) {
                 Ok(fit) => fit,
                 Err(no) => {
-                    stats.corrected = false;
-                    stats.blocks = no.blocks();
-                    stats.order = 0;
+                    // A later pass with no fit leaves what the earlier
+                    // made, as the reference has it.
+                    if it == 0 {
+                        stats.blocks = no.blocks();
+                    }
                     break;
                 }
             };

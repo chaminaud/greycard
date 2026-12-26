@@ -347,6 +347,8 @@ pub fn facet_chip_text(facet: Facet, label: &str) -> String {
         Facet::Focal => format!("{label} mm"),
         // Filter bar: the kind chip for raws
         Facet::Kind if label == greycard_library::filter::RAW => tr!("Raw"),
+        // The format's name, as the export's Format row has it.
+        Facet::Kind if label == greycard_library::filter::JXL => "JPEG XL".into(),
         Facet::Kind => label.to_uppercase(),
         // A slash within a word without its `\`.
         Facet::Keyword => greycard_edit::meta::shown(label),

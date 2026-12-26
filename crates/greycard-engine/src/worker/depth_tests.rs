@@ -8,7 +8,7 @@ use crate::stages::{
     DEPTH_PROBE, DepthRef, Keep, Purpose, Stage, Step, Tap, needs, stages, wants_depth,
 };
 use crate::walk::{DepthRead, NoHold};
-use greycard_ai::depth as da3;
+use greycard_ai::{Provider, depth as da3};
 
 /// A stand-in for the depth model: an answer at the model's size whose
 /// depth grows down the frame and with the luma.
@@ -515,6 +515,103 @@ fn an_export_makes_the_depth_before_its_walk() {
     assert!(image.data == without.data, "the probe changes nothing");
     assert!(!dir.join("bare").join("models").exists(), "nothing fetched");
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// Two frames, the second squarer, so a run of the Depth model on it
+/// adds to the session the first left on the card; and an `Ai` whose
+/// loads load no model, on a card with room for it.
+fn larger_after(what: &str) -> (crate::testing::Scratch, [PathBuf; 2], Ai) {
+    let (dir, _) = dngs(what, &[], 0, 0);
+    let paths = [("a.dng", 96), ("b.dng", 64)].map(|(name, width)| {
+        let path = dir.join(name);
+        crate::testing::linear_dng(&path, width, 64, "Test", "Cam");
+        path
+    });
+    da3::load_by_test();
+    let store = crate::ai::test_support::store_with(&dir.join("models"), &greycard_ai::DEPTH);
+    let mut ai = Ai::for_test(store, vec![Provider::WebGpu, Provider::Cpu]);
+    ai.free_memory_by_test = Some(8 << 30);
+    (dir, paths, ai)
+}
+
+/// The loads of [`larger_after`]'s two frames where the card filled up
+/// between them: the first's on the card, the second's on the CPU.
+fn card_then_cpu() -> Vec<Vec<Provider>> {
+    vec![vec![Provider::WebGpu, Provider::Cpu], vec![Provider::Cpu]]
+}
+
+/// An export whose card fills up after its first frame makes the next
+/// frame's depth on the CPU at its first try, where no mask may fall
+/// there: not refused, not waited for, and nothing left out.
+#[test]
+fn an_exports_held_depth_model_short_of_the_card_runs_on_the_cpu() {
+    let (_dir, paths, mut ai) = larger_after("depth-export-short");
+    let deliver: Deliver = Arc::new(|_| {});
+    let settings = greycard_render::export::Settings::default();
+    ai.set_patience(Some(crate::ai::Patience {
+        tries: crate::ai::PATIENT_TRIES,
+        wait: std::time::Duration::ZERO,
+        canceled: Arc::new(|| false),
+    }));
+    ai.set_cpu_fallback(false);
+    let waits = crate::ai::waits_by_test();
+    for path in &paths {
+        let (input, _) = open(path).unwrap();
+        ai.forget(Some(path.clone()));
+        let mut models = WorkerModels::new(&mut ai, None, &deliver, 0);
+        models.patient = true;
+        let (_, _, left_out) = super::export::walk_for_export(
+            input.walked(),
+            &edit(true),
+            0,
+            &mut models,
+            None,
+            &settings,
+            &mut crate::walk::Kept::new(),
+            &mut None,
+        )
+        .expect("the export's walk");
+        drop(models);
+        assert!(left_out.is_empty(), "{left_out:?}");
+        ai.free_memory_by_test = Some(1 << 28);
+    }
+    assert!(!ai.short_failed(), "the frame is not tried again");
+    assert_eq!(crate::ai::waits_by_test(), waits);
+    assert_eq!(da3::take_loads_by_test(), card_then_cpu());
+}
+
+/// The masks pasted onto many frames, the card filling up after the
+/// first: the next frame's depth map is made on the CPU, though that
+/// job's masks may not fall there, and the thumbnail is not left to wait
+/// for a model.
+#[test]
+fn pasted_depth_masks_short_of_the_card_are_made_on_the_cpu() {
+    use super::masks::{MasksMade, masks_for};
+    let (_dir, paths, mut ai) = larger_after("depth-pasted-short");
+    let mut masked = Edit::default();
+    let mut a = greycard_edit::Adjustment {
+        id: 1,
+        ..Default::default()
+    };
+    a.mask.components.push(greycard_edit::mask::Component {
+        shape: greycard_edit::mask::Shape::Depth {
+            near: 0.0,
+            far: 0.3,
+            near_feather: 0.0,
+            far_feather: 0.1,
+        },
+        ..Default::default()
+    });
+    a.look.light.exposure = 0.7;
+    masked.adjustments.push(a);
+    ai.keep_depth(true);
+    for path in &paths {
+        super::tests::write_sidecar(path, masked.clone(), 0);
+        let frame = Frame::file(path);
+        assert_eq!(masks_for(&frame, &mut ai, None, &|| false), MasksMade::All);
+        ai.free_memory_by_test = Some(1 << 28);
+    }
+    assert_eq!(da3::take_loads_by_test(), card_then_cpu());
 }
 
 /// The reduced develop reads the map from the cache alone, before the

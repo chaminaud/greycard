@@ -227,6 +227,209 @@ fn the_stage_prints_as_greycard_film_renders() {
     assert_ne!(out.data, img.data);
 }
 
+/// A sidecar from before the amounts, its Halation and Grain on or off,
+/// prints as greycard-film's own defaults with each off pass left out,
+/// which is how the switches printed, to the bit; and an amount set to
+/// none or the film's own prints as the switch did.
+#[test]
+fn an_older_sidecars_switches_print_as_they_did() {
+    let pack = test_pack();
+    let names = film(&pack);
+    let img = frame(60, 40);
+    let print = |f: &greycard_edit::Film| {
+        let stage = stage_with(&pack, f, 0.5).unwrap();
+        match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
+            Applied::Printed(out, _) => (out, stage),
+            Applied::GaveWay => panic!("gave way unasked"),
+        }
+    };
+    let mut seen: Vec<Vec<f32>> = Vec::new();
+    for (halation, grain) in [(true, true), (true, false), (false, true), (false, false)] {
+        let json = format!(
+            r#"{{"version": 10, "film": {{"enabled": true, "negative": "{}", "paper": "{}", "base": 0.25, "exposure": 0.5, "halation": {halation}, "grain": {grain}}}}}"#,
+            names.negative, names.paper
+        );
+        let old = greycard_edit::Edit::from_json(&json).unwrap().film;
+        let (out, stage) = print(&old);
+        assert_eq!(stage.print_stops, -0.25);
+        let p = Params {
+            exposure_ev: 0.5,
+            print_exposure: 2f64.powf(-0.25),
+            ..Params::new()
+        };
+        let profile = pack.profile(&stage.negative).unwrap();
+        let mut sp = SpatialParams::for_film(profile, pixel_um(FORMAT_MM, 60, 40), SEED);
+        if !halation {
+            sp.halation = None;
+        }
+        if !grain {
+            sp.grain = None;
+        }
+        let direct = Film::new(&pack, &stage.negative, &stage.paper, &p, &sp)
+            .unwrap()
+            .render(
+                &Image {
+                    w: 60,
+                    h: 40,
+                    data: img.data.clone(),
+                },
+                PATH,
+                3,
+            );
+        assert_eq!(out.data, direct.data, "{halation} {grain}");
+        let mut set = names.clone();
+        set.base = Some(0.25);
+        set.exposure = 0.5;
+        set.set_halation(if halation { 1.0 } else { 0.0 });
+        set.set_grain(if grain { 1.0 } else { 0.0 });
+        assert_eq!(print(&set).0.data, out.data, "{halation} {grain}");
+        assert!(!seen.contains(&out.data), "each is a print of its own");
+        seen.push(out.data);
+    }
+    // And between them, others.
+    for amount in [0.5, 2.0] {
+        let mut set = names.clone();
+        set.base = Some(0.25);
+        set.exposure = 0.5;
+        set.set_halation(amount);
+        let glow = print(&set).0.data;
+        set.set_halation(1.0);
+        set.set_grain(amount);
+        let grain = print(&set).0.data;
+        for data in [glow, grain] {
+            assert!(!seen.contains(&data), "{amount}");
+            seen.push(data);
+        }
+    }
+}
+
+/// How far the grain moves the mean luminance `f` prints a flat field
+/// at, in stops against the print with none: a row a tone, from
+/// [`TONES`], of 50, 100, 150, and 200. Each row begins with the
+/// luminance printed with none.
+fn grains_shifts(pack: &Arc<Pack>, f: &greycard_edit::Film) -> Vec<(f64, [f64; 4])> {
+    let mut f = f.clone();
+    f.set_halation(0.0);
+    let (w, h) = (256, 256);
+    // The pitch of a 24 MP frame, on a patch of it.
+    let films = [0.0, 0.5, 1.0, 1.5, 2.0].map(|amount| {
+        f.set_grain(amount);
+        let stage = stage_with(pack, &f, 0.0).unwrap();
+        film_for(pack, &stage, 6000, 4000).unwrap()
+    });
+    TONES
+        .iter()
+        .map(|stops| {
+            let flat = Image {
+                w,
+                h,
+                data: vec![0.18 * stops.exp2(); w * h * 3],
+            };
+            let [none, rest @ ..] = films.each_ref().map(|film| {
+                let sum: f64 = film
+                    .render(&flat, PATH, 4)
+                    .data
+                    .chunks(3)
+                    .map(|p| f64::from(0.2627 * p[0] + 0.6780 * p[1] + 0.0593 * p[2]))
+                    .sum();
+                sum / (w * h) as f64
+            });
+            let moved = rest.map(|m| (m / none).log2());
+            println!("{stops:+} stops prints {none:.4}, moved {moved:+.4?}");
+            (none, moved)
+        })
+        .collect()
+}
+
+/// The tones [`grains_shifts`] prints, stops over mid grey.
+const TONES: [f32; 11] = [
+    -10.0, -8.0, -6.0, -4.0, -3.0, -2.0, -1.0, 0.0, 2.0, 4.0, 6.0,
+];
+
+/// On a soft paper the grain's amount leaves every tone it prints where
+/// it was. The made one prints nothing darker than a light grey, so
+/// this says nothing of blacks.
+#[test]
+fn the_grains_amount_holds_a_soft_papers_tones() {
+    let pack = test_pack();
+    for (stops, (_, moved)) in TONES.iter().zip(grains_shifts(&pack, &film(&pack))) {
+        for m in moved {
+            assert!(m.abs() < 0.02, "{stops}: {moved:?}");
+        }
+    }
+}
+
+/// On a very steep paper the grain brightens the darker midtones, at
+/// the film's own amount as past it: the paper's curve turns an even
+/// swing of density into an uneven one of light. The lift goes about as
+/// the amount squared, and is little at black, at mid grey, and above.
+#[test]
+fn the_grain_lifts_a_steep_papers_midtones() {
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_bw_steep());
+    let mut f = film(&pack);
+    f.negative = "test_bw".into();
+    f.paper = "test_bw_print".into();
+    let rows = grains_shifts(&pack, &f);
+    assert!(rows[0].0 < 0.01, "a true black: {}", rows[0].0);
+    for (stops, (_, moved)) in TONES.iter().zip(&rows) {
+        if *stops < -7.0 || *stops > -0.5 {
+            assert!(moved[3].abs() < 0.03, "{stops}: {moved:?}");
+        }
+    }
+    let most = |i: usize| rows.iter().map(|r| r.1[i]).fold(0.0, f64::max);
+    let (own, twice) = (most(1), most(3));
+    println!("the most at 100 {own:+.3}, at 200 {twice:+.3}");
+    assert!((0.03..0.1).contains(&own), "{own}");
+    assert!((0.15..0.3).contains(&twice), "{twice}");
+    assert!((2.5..5.0).contains(&(twice / own)), "{}", twice / own);
+}
+
+/// On the device too, an amount at none and at the film's own is the
+/// switch's print, to the bit: the stage's against greycard-film's own
+/// defaults with each off pass left out, printed there. Color and black
+/// and white, which draws one emulsion for all three channels.
+#[test]
+fn the_switches_print_as_they_did_on_a_device() {
+    let Some(ctx) = gpu() else { return };
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_bw());
+    let img = frame(160, 120);
+    let stocks = [
+        ("test_film", "test_paper"),
+        ("test_slide", "test_paper"),
+        ("test_bw", "test_bw_print"),
+        ("test_bw_slide", "test_bw_print"),
+    ];
+    let switches = [(true, true), (true, false), (false, true), (false, false)];
+    for ((negative, paper), (halation, grain)) in stocks
+        .into_iter()
+        .flat_map(|stock| switches.map(|on| (stock, on)))
+    {
+        let mut f = film(&pack);
+        f.negative = negative.into();
+        f.paper = paper.into();
+        f.set_halation(if halation { 1.0 } else { 0.0 });
+        f.set_grain(if grain { 1.0 } else { 0.0 });
+        let stage = stage_with(&pack, &f, 0.5).unwrap();
+        let printed = with_read(Some(Some(pack.clone())), || {
+            apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false)
+        });
+        let Applied::Printed(out, _) = printed.unwrap() else {
+            panic!("gave way unasked")
+        };
+        let profile = pack.profile(&stage.negative).unwrap();
+        let mut sp = SpatialParams::for_film(profile, pixel_um(FORMAT_MM, 160, 120), SEED);
+        sp.halation = sp.halation.filter(|_| halation);
+        sp.grain = sp.grain.filter(|_| grain);
+        let model = model(&pack, &stage.negative, &stage.paper, &stage_params(&stage)).unwrap();
+        let p = stage_params(&stage);
+        let direct = Film::with_model(model, profile, &p, &sp).unwrap();
+        let mut want = img.clone();
+        ctx.film_print_image(&mut want, &direct).unwrap();
+        assert!(out.data == want.data, "{negative}, {halation} {grain}");
+        assert!(out.data != img.data);
+    }
+}
+
 /// The edit's filter reaches the stage and the model: the print is
 /// greycard-film's render with that filter in front of the lens, and
 /// another picture than without it; none is the stage as before.
@@ -468,9 +671,18 @@ pub(crate) fn assert_device_print(
 fn the_stage_prints_on_a_device_as_on_the_cpu() {
     let Some(ctx) = gpu() else { return };
     let pack = test_pack();
-    for (grain, slide) in [(false, false), (true, false), (true, true)] {
+    for (amount, slide) in [
+        (0.0, false),
+        (1.0, false),
+        (1.0, true),
+        (0.5, false),
+        (2.0, false),
+    ] {
         let mut f = film(&pack);
-        f.grain = grain;
+        f.set_grain(amount);
+        // The halation's amount beside it, but its own where the grain
+        // is off.
+        f.set_halation(if amount > 0.0 { amount } else { 1.0 });
         f.exposure = 0.3;
         if slide {
             f.negative = "test_slide".into();
@@ -485,11 +697,12 @@ fn the_stage_prints_on_a_device_as_on_the_cpu() {
             else {
                 panic!("gave way unasked")
             };
-            let Applied::Printed(dev, _) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap()
+            let Applied::Printed(dev, _) =
+                apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false).unwrap()
             else {
                 panic!("gave way unasked")
             };
-            print!("grain {grain}, slide {slide}, {size:?}: ");
+            print!("amount {amount}, slide {slide}, {size:?}: ");
             assert_device_print(&pack, &stage, &img, &dev, &cpu);
         }
     }
@@ -514,7 +727,8 @@ fn a_filtered_stage_prints_on_a_device_as_on_the_cpu() {
         else {
             panic!("gave way unasked")
         };
-        let Applied::Printed(dev, _) = apply_on_device(&ctx, &img, &stage, &|| false).unwrap()
+        let Applied::Printed(dev, _) =
+            apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false).unwrap()
         else {
             panic!("gave way unasked")
         };
@@ -537,7 +751,7 @@ fn a_quick_print_short_of_room_holds_the_next_back_untouched() {
     let img = frame(160, 120);
     ctx.fail_memory_from(Some(1));
     ctx.hold_shortage();
-    let short = apply_on_device(&ctx, &img, &stage, &|| false);
+    let short = apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false);
     assert!(matches!(
         short,
         Err(greycard_gpu::Error::OutOfMemory { .. })
@@ -545,7 +759,7 @@ fn a_quick_print_short_of_room_holds_the_next_back_untouched() {
     // What the walk does with it, at the size of the picture it holds.
     ctx.film_short_of_memory(img.width, img.height);
     let failures = ctx.memory_failures();
-    match apply_on_device(&ctx, &img, &stage, &|| false) {
+    match apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false) {
         Err(e) => assert!(e.declined_for_room(), "{e}"),
         Ok(_) => panic!("printed while short"),
     }
@@ -583,14 +797,14 @@ fn the_stage_on_a_device_gives_way() {
     let pack = test_pack();
     let stage = stage_with(&pack, &film(&pack), 0.0).unwrap();
     let img = frame(64, 48);
-    let r = apply_on_device(&ctx, &img, &stage, &|| true).unwrap();
+    let r = apply_on_device(&ctx, &img, &stage, &|| true, &mut |_, _| false).unwrap();
     assert!(matches!(r, Applied::GaveWay));
     let asked = std::cell::Cell::new(0);
     let give_way = || {
         asked.set(asked.get() + 1);
         asked.get() > 20
     };
-    let r = apply_on_device(&ctx, &img, &stage, &give_way).unwrap();
+    let r = apply_on_device(&ctx, &img, &stage, &give_way, &mut |_, _| false).unwrap();
     assert!(matches!(r, Applied::GaveWay));
     assert_eq!(asked.get(), 21, "asked until the yes, and no more");
 }
@@ -609,21 +823,21 @@ fn only_a_whole_print_landed_notes_its_rate() {
         asked.set(asked.get() + 1);
         asked.get() > 20
     };
-    let r = apply_on_device(&ctx, &img, &stage, &give_way).unwrap();
+    let r = apply_on_device(&ctx, &img, &stage, &give_way, &mut |_, _| false).unwrap();
     assert!(matches!(r, Applied::GaveWay));
     assert!(
         ctx.film_seconds_per_megapixel().is_none(),
         "none from a print that gave way"
     );
     stage.size = Some((32, 24));
-    let r = apply_on_device(&ctx, &img, &stage, &|| false).unwrap();
+    let r = apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false).unwrap();
     assert!(matches!(r, Applied::Printed(_, _)));
     assert!(
         ctx.film_seconds_per_megapixel().is_none(),
         "none from a quick print"
     );
     stage.size = None;
-    let r = apply_on_device(&ctx, &img, &stage, &|| false).unwrap();
+    let r = apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false).unwrap();
     assert!(matches!(r, Applied::Printed(_, _)));
     let rate = ctx.film_seconds_per_megapixel().expect("the whole print's");
     assert!(rate > 0.0);
@@ -1400,7 +1614,7 @@ fn midtones_moves_a_print_where_it_moves_the_scene() {
                 let at = x + n / 2;
                 x += n;
                 let k = (h / 2 * w + at) * 3;
-                let g = guide.at(at as f32 + 0.5, h as f32 / 2.0 + 0.5);
+                let g = guide.between(at as f32 + 0.5, h as f32 / 2.0 + 0.5);
                 let moves = |picture: &WorkingImage, source: Source| {
                     let px = [0, 1, 2].map(|c| picture.data[k + c]);
                     let shown = |midtones: f32| {

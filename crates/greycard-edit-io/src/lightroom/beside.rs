@@ -138,16 +138,22 @@ pub fn path_for(raw: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `sidecar` holds no edit of ours: no history, snapshot, or
-/// version, and the edit a raw's default (any of
-/// `Edit::raw_defaults`) but for the learned blend an open seeds from
+/// version, and the edit the frame's start, noted by its line (a default
+/// preset's, `Line::noted_start`) or a raw's default (any of
+/// `Edit::raw_defaults`), but for the learned blend an open seeds from
 /// the ISO. Its meta is not an edit.
 pub fn no_edit_of_ours(sidecar: &Sidecar) -> bool {
-    let mut current = sidecar.line.current().clone();
-    current.noise.learned_strength = Edit::default().noise.learned_strength;
+    let line = &sidecar.line;
+    let current = line.current();
     sidecar.versions.is_empty()
         && sidecar.line.history.is_empty()
         && sidecar.line.snapshots.is_empty()
-        && Edit::raw_defaults().iter().any(|d| current.develops_as(d))
+        && match line.noted_start() {
+            Some(start) => current.develops_but_blend(start),
+            None => Edit::raw_defaults()
+                .iter()
+                .any(|d| current.develops_but_blend(d)),
+        }
 }
 
 /// The sliders the mapper reads at the values Lightroom starts a frame
@@ -539,7 +545,7 @@ pub(crate) mod tests {
         crate::on_disk::load_sidecar_said(
             f,
             sidecars,
-            Fresh::default(),
+            &Fresh::default(),
             crate::on_disk::frame_shape,
             crate::on_disk::Lift::Read,
         )
@@ -632,6 +638,49 @@ pub(crate) mod tests {
 
     fn label(s: &Sidecar) -> Option<&str> {
         s.line.current_label()
+    }
+
+    /// A default preset is no edit of ours: a frame at its start, noted
+    /// or not recorded yet, takes the develop, over the built-in default
+    /// as any import; one changed since does not.
+    #[test]
+    fn a_frame_at_a_default_preset_s_start_takes_the_develop() {
+        let dir = folder("preset-start");
+        let raw = raw_in(&dir, "IMG_0001.CR3");
+        std::fs::write(xmp::short_path(&raw), PACKET).unwrap();
+        let mut set = Edit::default();
+        set.light.tone.contrast = 0.6;
+        set.vignette.amount = -0.5;
+        let preset = greycard_edit::preset::Preset::from_edit(
+            "Mine",
+            &set,
+            &[
+                greycard_edit::preset::Section::Light,
+                greycard_edit::preset::Section::Vignette,
+            ],
+        );
+        let fresh = Fresh::with_preset(true, &preset);
+        let start = crate::on_disk::fresh_sidecar(&raw, &fresh);
+        assert_eq!(start.current().vignette.amount, -0.5);
+        assert!(no_edit_of_ours(&start));
+        let mut kept = start.clone();
+        kept.take_snapshot("as it came", 1);
+        assert!(!no_edit_of_ours(&kept), "a snapshot is ours");
+        let mut recorded = start.clone();
+        let mut edit = start.current().clone();
+        edit.light.exposure = 0.5;
+        recorded.record(edit);
+        assert!(!no_edit_of_ours(&recorded));
+        let (taken, _) = crate::on_disk::load_sidecar_said(
+            &raw,
+            BESIDE,
+            &fresh,
+            crate::on_disk::frame_shape,
+            crate::on_disk::Lift::Read,
+        );
+        assert_eq!(label(&taken), Some("Imported from Lightroom"));
+        assert_eq!(taken.line.history[0].edit().vignette.amount, 0.0);
+        assert_eq!(taken.current().vignette.amount, 0.0);
     }
 
     #[test]
@@ -820,7 +869,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 35}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 39}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);

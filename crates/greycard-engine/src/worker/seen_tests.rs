@@ -395,6 +395,7 @@ fn a_save_keeps_the_settled_picture() {
             edit: edit.clone(),
             turn: 0,
             iso: None,
+            start: None,
         });
         worker.send(Job::Develop {
             edit: edit.clone(),

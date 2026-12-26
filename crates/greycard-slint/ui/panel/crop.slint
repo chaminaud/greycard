@@ -32,6 +32,9 @@ export component CropSection inherits Section {
     // The crop may reach past the picture's edge (`Geometry.past_edge`).
     in-out property <bool> past-edge;
     callback past-edge-toggled();
+    // What it leaves empty there is filled (`Geometry.fill_edge`).
+    in-out property <bool> fill-edge;
+    callback fill-edge-toggled();
     // Draw in hand: the next drag on the picture, inside the crop
     // too, draws a fresh one (`Viewport.crop-draw-armed`).
     in-out property <bool> crop-draw-armed;
@@ -285,6 +288,18 @@ export component CropSection inherits Section {
             toggled => {
                 root.past-edge = !root.past-edge;
                 root.past-edge-toggled();
+            }
+        }
+        if root.past-edge: fill-edge-toggle := Toggle {
+            // Crop section: the switch that fills the corners past the edge
+            label: @tr("Fill the corners");
+            // Crop section: the Fill the corners switch's hover text
+            tip: @tr("Fills what the picture does not cover, instead of black");
+            checked: root.fill-edge;
+            follows: true;
+            toggled => {
+                root.fill-edge = !root.fill-edge;
+                root.fill-edge-toggled();
             }
         }
         // The guide over the crop in crop mode: a view's, so the

@@ -214,6 +214,13 @@ pub struct Geometry {
     /// it was.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub past_edge: bool,
+    /// What the picture does not cover of a frame let past its edge is
+    /// made up by the learned fill, in place of black. Acts with
+    /// [`Geometry::past_edge`] alone ([`Geometry::fills_edge`]) and
+    /// stays as it was set while that is off. Left out of a state while
+    /// off, as the reach is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fill_edge: bool,
     /// The crop was decided at the source's own size
     /// ([`Geometry::decided_at`]) and is taken as it is at every size
     /// the picture is drawn at, never checked again: a check made
@@ -248,6 +255,7 @@ impl Default for Geometry {
             aspect: Aspect::Free,
             portrait: false,
             past_edge: false,
+            fill_edge: false,
             decided: false,
         }
     }
@@ -853,13 +861,20 @@ impl Geometry {
 
     /// Whether the crop reads the same in both: its rectangle, the
     /// aspect it keeps and which way up, whether it may pass the
-    /// picture's edge, and the straighten angle.
+    /// picture's edge and is filled there, and the straighten angle.
     pub fn same_crop(&self, other: &Geometry) -> bool {
         self.crop == other.crop
             && self.aspect == other.aspect
             && self.portrait == other.portrait
             && self.past_edge == other.past_edge
+            && self.fill_edge == other.fill_edge
             && self.angle == other.angle
+    }
+
+    /// Whether what the picture does not cover of the frame is to be
+    /// filled: the frame let past the picture's edge, and the fill on.
+    pub fn fills_edge(&self) -> bool {
+        self.past_edge && self.fill_edge
     }
 
     /// `onto` with this geometry's crop laid over it: the rectangle,
@@ -947,6 +962,7 @@ impl Geometry {
         // The reach goes with the crop: one that ran past the edge
         // frames the same part only where it still may.
         g.past_edge = self.past_edge;
+        g.fill_edge = self.fill_edge;
         // A keystone acts on the leveled picture, so another angle under
         // it would turn its axis and lean the verticals it stood up:
         // a frame with one keeps its own angle. So does one with a
@@ -6233,11 +6249,12 @@ mod tests {
         let whole = Crop::of([0.0, 0.0, 1.0, 1.0]);
         let from = Geometry {
             crop: Some(whole),
+            fill_edge: true,
             ..turned_by(10.0, true)
         };
         for onto in [Geometry::default(), turned_by(10.0, true)] {
             let laid = from.crop_laid(at, &onto, at).unwrap();
-            assert!(laid.past_edge);
+            assert!(laid.past_edge && laid.fill_edge);
             assert_eq!(laid.angle, 10.0);
             assert_eq!(laid.crop, Some(whole), "the frame as it was");
             assert!(!laid.fits(&whole, 1500.0, 1000.0));
@@ -6248,8 +6265,12 @@ mod tests {
             crop: Some(whole),
             ..turned_by(10.0, false)
         };
-        let laid = held.crop_laid(at, &turned_by(10.0, true), at).unwrap();
-        assert!(!laid.past_edge);
+        let filled = Geometry {
+            fill_edge: true,
+            ..turned_by(10.0, true)
+        };
+        let laid = held.crop_laid(at, &filled, at).unwrap();
+        assert!(!laid.past_edge && !laid.fill_edge);
         let c = laid.crop.expect("a crop is laid");
         assert!(laid.fits(&c, 1500.0, 1000.0), "{c:?}");
     }
@@ -6350,6 +6371,11 @@ mod tests {
         };
         assert!(a.same_crop(&a.clone()));
         assert!(!a.same_crop(&b));
+        let filled = Geometry {
+            fill_edge: true,
+            ..b.clone()
+        };
+        assert!(!b.same_crop(&filled));
     }
 
     /// A crop let past the edge that has left the bounds keeps a held

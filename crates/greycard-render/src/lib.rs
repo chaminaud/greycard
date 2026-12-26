@@ -12,6 +12,7 @@
 pub mod agx;
 pub mod border;
 pub mod detail;
+pub mod edges;
 pub mod export;
 pub mod finish;
 pub mod gamut;

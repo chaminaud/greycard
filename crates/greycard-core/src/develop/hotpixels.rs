@@ -331,7 +331,7 @@ impl Candidate {
                 } else {
                     n.background - n.near
                 };
-                (e > sigmas * n.sigma).then(|| e / excess)
+                (e > sigmas * n.sigma).then_some(e / excess)
             })
             .fold(0.0, f32::max)
     }

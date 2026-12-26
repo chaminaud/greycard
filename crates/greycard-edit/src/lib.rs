@@ -60,6 +60,7 @@ mod noreplace;
 mod sections;
 mod sidecar;
 mod sparse;
+mod start;
 #[cfg(test)]
 mod testing;
 
@@ -110,6 +111,7 @@ pub use sidecar::{
 };
 #[cfg(feature = "testing")]
 pub use sidecar::{changed_reads, synced_writes};
+pub use start::{Start, Starting};
 
 /// The schema version this build writes.
 pub const VERSION: u32 = 10;
@@ -230,7 +232,17 @@ pub const VERSION: u32 = 10;
 /// shadows match its reference frame and recovered HDR highlights keep
 /// local contrast, 2026-12-21. A file with no headroom, or an edit with
 /// local contrast at zero globally and in every mask, renders as at 16.
-pub const PROCESS: u32 = 17;
+///
+/// 18: a Bayer raw's measured chromatic aberration is a lens's shift
+/// fitted to the tiles' votes, as X-Trans's is since 9, where a free
+/// polynomial followed a smooth sky's votes and drew fringes; and votes
+/// that fit no lens correct nothing; and Highlights, Midtones, and
+/// Shadows read a pixel beside an edge as its own side of it, where a
+/// sky glowed along a dark ridge, 2026-12-24. A picture whose
+/// aberration is not measured on a Bayer mosaic, and whose edit leaves
+/// Highlights, Midtones, Shadows, and Whites at zero, globally and in
+/// every mask, renders as at 17.
+pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

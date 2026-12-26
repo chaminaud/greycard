@@ -159,6 +159,10 @@ a camera profile made for another camera has that profile left off;
 the status line says how many frames that happened to. Frames that
 were already imported are not touched.
 
+If you have a [default preset](settings.md#preset), the frame starts
+from it and this preset goes on top as its own step: undoing the step
+goes back to the default preset's start.
+
 ### Backup
 
 The backup gets the same folders and names as **To**, copied from the

@@ -330,6 +330,47 @@ pub fn synthetic_pack_bw() -> Pack {
     pack
 }
 
+/// [`synthetic_pack_bw`] with a soft `test_bw` on a `test_bw_print`
+/// steeper than we would expect a real paper to be, a slope of about 3
+/// at its middle, that prints a true black.
+pub fn synthetic_pack_bw_steep() -> Pack {
+    let mut pack = synthetic_pack_bw();
+    let film = pack.profiles.get_mut("test_bw").expect("made above");
+    film.density_curves = film
+        .log_exposure
+        .iter()
+        .map(|x| [0.1 + 2.0 * curves::norm_cdf((x - 0.55) / 1.15); 3])
+        .collect();
+    let least = film
+        .density_curves
+        .iter()
+        .fold(f64::INFINITY, |a, r| a.min(r[0]));
+    let layers = film
+        .density_curves
+        .iter()
+        .map(|r| [0.5, 0.3, 0.2].map(|k| r.map(|v| (v - least) * k)))
+        .collect();
+    film.density_curves_layers = Some(layers);
+    film.development_times = Vec::new();
+    film.development_time = None;
+    let paper = pack.profiles.get_mut("test_bw_print").expect("made above");
+    let n = paper.curves_model.centers.len();
+    paper.curves_model = CurvesModel {
+        centers: vec![vec![0.0]; n],
+        amplitudes: vec![vec![2.4]; n],
+        sigmas: vec![vec![0.33]; n],
+    };
+    paper.density_curves = paper
+        .log_exposure
+        .iter()
+        .map(|x| [0.05 + 2.4 * curves::norm_cdf(x / 0.33); 3])
+        .collect();
+    for id in ["test_bw", "test_bw_print"] {
+        note(&mut pack, format!("profiles/{id}.json"), "made steep");
+    }
+    pack
+}
+
 /// A spectral table whose cells are spectra of their own chromaticity,
 /// roughly as a real one's are: each cell a blend of three smooth
 /// bands (450, 540, and 610 nm, 30 nm deviations) solved to land on

@@ -44,6 +44,8 @@ enum Said {
     Failed,
     /// The refined masks' picture asked for, and whether there was one.
     Picture(bool),
+    /// The corners past the edge, and whether they were made.
+    Edges(bool),
 }
 
 impl Said {
@@ -55,7 +57,7 @@ impl Said {
                 iterations,
                 ..
             } => Some((*generation, *settles, *iterations)),
-            Said::Kept | Said::Failed | Said::Picture(_) => None,
+            Said::Kept | Said::Failed | Said::Picture(_) | Said::Edges(_) => None,
         }
     }
 }
@@ -74,6 +76,8 @@ struct Rig {
     go: Option<std::sync::mpsc::Sender<()>>,
     /// The worker's context's sharpen working set.
     watch: greycard_gpu::SharpenWatch,
+    /// The rate the worker's context goes by for a film's whole print.
+    film_rate: greycard_gpu::FilmRate,
     /// Whether that context keeps it at rest (a discrete GPU's).
     keeps: bool,
 }
@@ -109,6 +113,7 @@ impl Rig {
                 Outcome::EditedKept { .. } => Said::Kept,
                 Outcome::Failed { .. } => Said::Failed,
                 Outcome::MaskPicture { picture, .. } => Said::Picture(picture.is_some()),
+                Outcome::Edges { edges, .. } => Said::Edges(edges.is_ok()),
                 _ => return,
             };
             // Held in the first settling delivery, or the first of a
@@ -124,6 +129,7 @@ impl Rig {
         // window's is, watched.
         let own = greycard_gpu::Context::from_device(ctx.device(), ctx.queue()).ok()?;
         let watch = own.sharpen_watch();
+        let film_rate = own.film_rate();
         let keeps = own.keeps_sharpen_planes();
         worker.set_context(own);
         worker.set_thumb_cache(Some(
@@ -145,6 +151,7 @@ impl Rig {
             b,
             go: Some(go),
             watch,
+            film_rate,
             keeps,
         };
         rig.worker.send(open(&rig.a, 1));
@@ -190,6 +197,7 @@ impl Rig {
             edit: edit.clone(),
             turn: 0,
             iso: None,
+            start: None,
         });
     }
 
@@ -275,6 +283,70 @@ fn a_save_waits_past_a_held_slider_s_picture() {
     assert_eq!(rig.next().developed(), Some((3, false, 20)));
     assert!(matches!(rig.next(), Said::Kept));
     assert!(rig.kept(&edit).is_some());
+    rig.end();
+}
+
+/// Under a film the develop after a held slider's print of the same edit
+/// makes the whole print at once, the held one up meanwhile; of another
+/// edit, or with no held print before it, a quick one first, and the
+/// settle. That is on a device too slow to print the frame whole in a
+/// drag, and the rate it goes by is its last whole print's
+/// (`film::prints_on_device`), which on this frame is near the budget
+/// with lavapipe: we note a slow one before each develop.
+#[test]
+fn the_whole_print_follows_a_held_one_with_nothing_between() {
+    let Some(rig) = Rig::new(Some(FIT), "Cam", false) else {
+        skipped("the whole print after a held one");
+        return;
+    };
+    let pack = crate::film::use_made_pack();
+    let edit = |exposure: f32| {
+        let mut edit = twenty();
+        edit.film.enabled = true;
+        edit.film.negative = crate::film::default_negative(&pack).unwrap();
+        edit.film.paper = crate::film::default_paper(&pack, &edit.film.negative).unwrap();
+        edit.film.base = Some(-0.5);
+        edit.light.exposure = exposure;
+        edit
+    };
+    // Whether a settle followed the develop of `at` on a slow device.
+    // Each picture is noted before it is said, so the rate stands.
+    let settles = |at: f32, generation: u64| {
+        rig.film_rate.note(10.0);
+        rig.worker.send(develop(&edit(at), generation));
+        let (g, settles, _) = rig.next().developed().expect("a picture");
+        assert_eq!(g, generation);
+        if settles {
+            let (g, again, _) = rig.next().developed().expect("the settle's");
+            assert_eq!((g, again), (generation, false));
+        }
+        settles
+    };
+    // A frame large enough for a quick print to be worth making.
+    let large = rig.dir.join("large.dng");
+    crate::testing::linear_dng(&large, 1200, 800, "Test", "Cam");
+    rig.worker.send(open(&large, 2));
+    rig.worker.set_seen(Some(FIT));
+    assert_eq!(rig.next().developed().map(|d| d.1), Some(false), "an open");
+    assert!(settles(0.2, 3), "no held print");
+    let held = |exposure: f32, generation: u64| {
+        rig.worker.send(Job::DevelopHeld {
+            edit: edit(exposure),
+            generation,
+            turn: 0,
+            of: None,
+            factor: 4,
+        });
+        let said = rig.next().developed();
+        assert_eq!(said, Some((generation, true, 0)), "reduced");
+    };
+    held(0.4, 4);
+    assert!(!settles(0.4, 5), "the whole print at once");
+    rig.quiet();
+    held(0.5, 6);
+    assert!(settles(0.6, 7), "another edit's");
+    // What was up is gone with that develop.
+    assert!(settles(0.5, 8), "gone");
     rig.end();
 }
 
@@ -882,6 +954,54 @@ fn a_save_waits_for_the_newest_settle() {
         assert!(rig.kept(saved).as_ref() == Some(whole), "{newer:?}");
         rig.end();
     }
+}
+
+/// The corners past the edge wait while a settle does (parked under the
+/// Original): they are of the picture sharpened whole.
+#[test]
+fn the_corners_wait_for_the_settle() {
+    let Some(mut rig) = Rig::new(Some(CLOSE), "Cam", true) else {
+        skipped("the corners behind a settle");
+        return;
+    };
+    rig.worker.lama_by_test(0.5);
+    let edit = clarity(0.4);
+    let ask = |generation| Job::Edges {
+        reach: greycard_render::edges::Reach {
+            left: 64,
+            ..Default::default()
+        },
+        generation,
+        again: false,
+    };
+    rig.worker.send(develop(&edit, 2));
+    assert_eq!(rig.next().developed().map(|d| (d.0, d.1)), Some((2, true)));
+    rig.worker.send(Job::DevelopAside {
+        edit: twenty(),
+        generation: 3,
+        turn: 0,
+        of: None,
+    });
+    rig.release();
+    assert_eq!(rig.next().developed().map(|d| d.0), Some(3), "the Original");
+    rig.worker.send(ask(3));
+    rig.quiet();
+    rig.worker.send(develop(&edit, 4));
+    // The first ask, of a picture gone; then one of the settled picture.
+    let mut settled = false;
+    loop {
+        match rig.next() {
+            Said::Developed { settles, .. } => settled = !settles,
+            Said::Edges(made) => {
+                assert!(settled && !made);
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    rig.worker.send(ask(4));
+    assert!(matches!(rig.next(), Said::Edges(true)));
+    rig.end();
 }
 
 /// An open forgets what the window showed of the frame left, so a

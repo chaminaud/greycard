@@ -546,6 +546,56 @@ fn normalize(words: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The fields [`Meta::rebased`] found changed on both sides, ours kept,
+/// and the keywords it had to choose for, each with what was chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rebased {
+    pub both: Vec<&'static str>,
+    pub words: Vec<String>,
+}
+
+/// The keywords `ours` and `theirs` made of `base`: what either added is
+/// there, and what either took off is not. A word or a path is one under
+/// [`same`]'s case rule; one whose case both changed is ours, and one
+/// taken off on a side and its case changed on the other is taken off:
+/// those are the choices, said in words. Ours come first and in their
+/// order, unless only theirs changed.
+fn merged_words(ours: &[String], base: &[String], theirs: &[String]) -> (Vec<String>, Vec<String>) {
+    if ours == base || ours == theirs {
+        return (theirs.to_vec(), Vec::new());
+    }
+    if theirs == base {
+        return (ours.to_vec(), Vec::new());
+    }
+    type By<'a> = std::collections::HashMap<String, &'a String>;
+    fn by(words: &[String]) -> By<'_> {
+        words.iter().map(|w| (w.to_lowercase(), w)).collect()
+    }
+    let (we, was, they) = (by(ours), by(base), by(theirs));
+    let (mut out, mut chosen) = (Vec::new(), Vec::new());
+    let new = theirs
+        .iter()
+        .filter(|w| !we.contains_key(&w.to_lowercase()));
+    for word in ours.iter().chain(new) {
+        let key = word.to_lowercase();
+        let (o, b, t) = (we.get(&key), was.get(&key), they.get(&key));
+        let word = match (o, b, t) {
+            _ if o == b => t,
+            _ if t == b || o == t => o,
+            (Some(_), _, Some(_)) => {
+                chosen.push(format!("{word:?} in our case"));
+                o
+            }
+            _ => {
+                chosen.push(format!("{word:?} taken off"));
+                None
+            }
+        };
+        out.extend(word.map(|w| w.to_string()));
+    }
+    (normalize(out), chosen)
+}
+
 /// The frame's words that are one text each: what the METADATA
 /// section's text fields set, one [`Change::Text`] a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -680,6 +730,54 @@ impl Meta {
             Text::State => &mut self.state,
             Text::Country => &mut self.country,
         }
+    }
+
+    /// This meta with `theirs` taken for every field still as `base` has
+    /// it, and the names of the fields both changed, each to something
+    /// else, where this one's stands. The keywords are merged word by
+    /// word ([`merged_words`]). The stars and the flag are one field where
+    /// either side made it a reject since: a frame rated here and rejected
+    /// there is one or the other.
+    pub fn rebased(&self, base: &Meta, theirs: &Meta) -> (Meta, Rebased) {
+        let (mut out, mut both) = (self.clone(), Vec::new());
+        macro_rules! fields {
+            ($($f:ident),*; $words:ident) => {
+                // Every field named, so a new one is placed on purpose.
+                let Meta { $($f: _),*, $words: _ } = self;
+                $(if self.$f == base.$f {
+                    out.$f.clone_from(&theirs.$f);
+                } else if theirs.$f != base.$f && theirs.$f != self.$f {
+                    both.push(stringify!($f));
+                })*
+            };
+        }
+        fields!(
+            rating,
+            flag,
+            label,
+            title,
+            caption,
+            sublocation,
+            city,
+            state,
+            country,
+            time_shift,
+            position;
+            keywords
+        );
+        let (keywords, words) = merged_words(&self.keywords, &base.keywords, &theirs.keywords);
+        out.keywords = keywords;
+        let standing = |m: &Meta| (m.rating, m.flag);
+        let rejected = [self, theirs].iter().any(|m| m.flag == Flag::Reject);
+        if rejected && base.flag != Flag::Reject {
+            let (ours, was, now) = (standing(self), standing(base), standing(theirs));
+            (out.rating, out.flag) = if ours == was { now } else { ours };
+            both.retain(|f| !matches!(*f, "rating" | "flag"));
+            if ours != was && now != was && now != ours {
+                both.insert(0, "rating");
+            }
+        }
+        (out, Rebased { both, words })
     }
 
     /// Replace the keywords, normalized as a file's are.
@@ -1504,6 +1602,63 @@ pub fn lightroom_paths(keywords: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two programs' keywords made of the same list: words and whole
+    /// paths alike, what either added is there and what either took off is
+    /// not, and only a word both changed is chosen for, by name.
+    #[test]
+    fn keywords_changed_on_both_sides_are_merged_by_word() {
+        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let base = ["harbor", "Places/Skye", "Sea"];
+        for (ours, theirs, want, chosen) in [
+            // One each.
+            (
+                &["harbor", "Places/Skye", "Sea", "fog"][..],
+                &["harbor", "Places/Skye", "Sea", "dawn", "Places/Mull"][..],
+                &["harbor", "Places/Skye", "Sea", "fog", "dawn", "Places/Mull"][..],
+                &[][..],
+            ),
+            // One off on each, one on.
+            (
+                &["Places/Skye", "Sea", "fog"],
+                &["harbor", "Sea"],
+                &["Sea", "fog"],
+                &[],
+            ),
+            // The same on both, in two cases; the case alone changed there.
+            (
+                &["harbor", "Places/Skye", "Sea", "Fog"],
+                &["harbor", "Places/Skye", "sea", "fog"],
+                &["harbor", "Places/Skye", "sea", "Fog"],
+                &["\"Fog\" in our case"],
+            ),
+            // Taken off by one, its case changed by the other.
+            (
+                &["harbor", "Places/Skye", "SEA"],
+                &["harbor"],
+                &["harbor"],
+                &["\"SEA\" taken off"],
+            ),
+            (
+                &["harbor", "fog"],
+                &["harbor", "places/skye"],
+                &["harbor", "fog"],
+                &["\"places/skye\" taken off"],
+            ),
+            // Only theirs changed: theirs, in their order. Only ours: ours.
+            (&base, &["Sea", "harbor"], &["Sea", "harbor"], &[]),
+            (&["Sea", "harbor"], &base, &["Sea", "harbor"], &[]),
+        ] {
+            let meta = |w: &[&str]| Meta {
+                keywords: words(w),
+                ..Meta::default()
+            };
+            let (merged, said) = meta(ours).rebased(&meta(&base), &meta(theirs));
+            assert_eq!(merged.keywords, want, "{ours:?} {theirs:?}");
+            assert_eq!(said.words, chosen, "{ours:?} {theirs:?}");
+            assert!(said.both.is_empty());
+        }
+    }
 
     /// [`normalize`] as it was before the set: every word against
     /// every kept one.

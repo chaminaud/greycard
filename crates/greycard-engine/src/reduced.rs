@@ -74,7 +74,7 @@ use greycard_core::image::WorkingImage;
 use greycard_edit::Edit;
 
 use crate::ai::{Ai, FillReader};
-use crate::edited_pictures::{Edited, Picture, Shows};
+use crate::edited_pictures::{Edited, Picture, Shows, TileWants};
 use crate::stages::{Purpose, Stage, Step, stages};
 use crate::version_key::Key;
 use crate::walk::{Buf, Input, Kept, Models, NoHold, NoModels, plan, walk};
@@ -242,7 +242,7 @@ pub type Rasters = greycard_render::finish::Learned;
 
 /// The frame at `path` opened for a walk: a raw decoded whole, or a
 /// picture file with its image taken out of its record.
-fn open(path: &Path) -> anyhow::Result<Input> {
+pub(crate) fn open(path: &Path) -> anyhow::Result<Input> {
     if greycard_core::picture::is_picture_path(path) {
         let mut picture = greycard_core::picture::decode_picture_path(path)?;
         let image = std::mem::replace(&mut picture.image, WorkingImage::new(0, 0));
@@ -782,6 +782,18 @@ pub struct Reducer {
     /// Frames, by frame and key, whose pictures are left rather than
     /// failed (`Why::aside`): the tile shows the camera's, unmarked.
     aside: Mutex<std::collections::HashSet<(Key, u64)>>,
+    /// Last develop key found for each unedited tile. These frames are not
+    /// in `Edited`'s map (`Edited::key_held`), and computing the key reads
+    /// the file.
+    tile_keys: Mutex<std::collections::HashMap<Key, u64>>,
+    /// Frames whose file or sidecar could not be read on the last check.
+    unreadable: Mutex<std::collections::HashSet<Key>>,
+    /// Last result of [`Reducer::standing`] for each frame, returned when
+    /// `Edited`'s map lock is busy.
+    said: Mutex<std::collections::HashMap<Key, Standing>>,
+    /// Test hook: the next develop call panics.
+    #[cfg(test)]
+    panics: AtomicBool,
     /// The quiet a develop waits for while a frame is open in the editor
     /// ([`begin`]): [`IDLE`], doubled each time one gives way to the
     /// window at work up to [`IDLE_MOST`], and [`IDLE`] again once one
@@ -816,6 +828,18 @@ enum Left {
     Missing,
 }
 
+/// Current status of a frame's reduced develop ([`Reducer::standing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Cached, in progress, or waiting to be requested.
+    Coming,
+    /// Failed (`Why::unmade`). Compare tiles show the warning badge.
+    Failed,
+    /// Left aside (`Why::aside`) or unreadable. Compare tiles show the
+    /// camera picture without a warning badge.
+    Aside,
+}
+
 /// The reducer's models on its own threads, behind their lock: the
 /// worker reads whether they keep ONNX Runtime's WebGPU context alive,
 /// and lets them go, without waiting on a develop of theirs.
@@ -836,6 +860,10 @@ impl crate::ai::Elsewhere for Reducer {
             }
             Err(_) => self.webgpu.load(Ordering::SeqCst),
         }
+    }
+
+    fn webgpu_in_use(&self) -> bool {
+        self.ai.webgpu_in_use() && self.webgpu.load(Ordering::SeqCst)
     }
 
     fn let_go_webgpu(&self) -> bool {
@@ -907,6 +935,11 @@ impl Reducer {
             waiting: Mutex::default(),
             unmade: Mutex::default(),
             aside: Mutex::default(),
+            tile_keys: Mutex::default(),
+            unreadable: Mutex::default(),
+            said: Mutex::default(),
+            #[cfg(test)]
+            panics: AtomicBool::new(false),
             quiet: Mutex::new(IDLE),
             network: Mutex::default(),
             develops: AtomicUsize::new(0),
@@ -949,9 +982,32 @@ impl Reducer {
         let tile = picture == Picture::Camera;
         let behind = match key.filter(|_| picture == Picture::Behind) {
             Some(key) => Some(key),
-            None if tile => edited.tile_behind(frame),
-            None => None,
+            None if tile => {
+                let wants = edited.tile_wants(frame);
+                self.found(frame, wants);
+                match wants {
+                    TileWants::Made(key) => Some(key),
+                    TileWants::Nothing | TileWants::Unreadable => None,
+                }
+            }
+            // Another develop may have cached the pictures since. If held with
+            // no key, keep the last cached picture and do not start a develop.
+            None => {
+                self.kept(frame);
+                self.found(
+                    frame,
+                    if edited.keyless(frame) {
+                        TileWants::Unreadable
+                    } else {
+                        TileWants::Nothing
+                    },
+                );
+                None
+            }
         };
+        if picture == Picture::Behind {
+            self.found(frame, TileWants::Nothing);
+        }
         let Some(key) = behind else {
             return crate::thumbpool::Wanted {
                 develop: false,
@@ -988,6 +1044,88 @@ impl Reducer {
             develop: !edited.is_open(frame)
                 && !self.tried.lock().expect("tried keys").contains(&at),
             picture,
+        }
+    }
+
+    /// Status of `frame`'s reduced develop for its current key, used for
+    /// Compare tile indicators. Failures under an older key are ignored.
+    /// Called during draw, so this does no file I/O and returns the last
+    /// known status instead of blocking if `edited` is locked.
+    pub fn standing(&self, edited: &Edited, frame: &Key) -> Standing {
+        let Ok(held) = edited.try_key_held(frame) else {
+            let said = self.said.lock().expect("standings said");
+            return said.get(frame).copied().unwrap_or(Standing::Coming);
+        };
+        let key = match held {
+            Some(key) => key,
+            None => self
+                .tile_keys
+                .lock()
+                .expect("tile keys")
+                .get(frame)
+                .copied(),
+        };
+        let at = key.map(|key| (frame.clone(), key));
+        let failed = |at| self.unmade.lock().expect("unmade keys").contains_key(at);
+        let aside = |at| self.aside.lock().expect("aside keys").contains(at);
+        let standing = if at.as_ref().is_some_and(failed) {
+            Standing::Failed
+        } else if at.as_ref().is_some_and(aside)
+            || self.unreadable.lock().expect("unreadable").contains(frame)
+        {
+            Standing::Aside
+        } else {
+            Standing::Coming
+        };
+        self.said
+            .lock()
+            .expect("standings said")
+            .insert(frame.clone(), standing);
+        standing
+    }
+
+    /// Whether `frame`'s current edit is recorded as failed. Waits for
+    /// `edited`'s lock, so not for a draw.
+    pub fn failed_now(&self, edited: &Edited, frame: &Key) -> bool {
+        edited.key_held(frame).flatten().is_some_and(|key| {
+            let unmade = self.unmade.lock().expect("unmade keys");
+            unmade.contains_key(&(frame.clone(), key))
+        })
+    }
+
+    /// Record the last [`TileWants`] result for [`Reducer::standing`].
+    fn found(&self, frame: &Key, wants: TileWants) {
+        let mut keys = self.tile_keys.lock().expect("tile keys");
+        match wants {
+            TileWants::Made(key) => keys.insert(frame.clone(), key),
+            _ => keys.remove(frame),
+        };
+        drop(keys);
+        let mut unreadable = self.unreadable.lock().expect("unreadable");
+        if wants == TileWants::Unreadable {
+            unreadable.insert(frame.clone());
+        } else {
+            unreadable.remove(frame);
+        }
+    }
+
+    /// Clear prior failures and aside markers for `frame` once its
+    /// pictures are cached, so it can be retried if evicted later.
+    fn kept(&self, frame: &Key) {
+        let mut over = std::collections::HashSet::new();
+        self.unmade
+            .lock()
+            .expect("unmade keys")
+            .retain(|at, _| at.0 != *frame || !over.insert(at.clone()));
+        self.aside
+            .lock()
+            .expect("aside keys")
+            .retain(|at| at.0 != *frame || !over.insert(at.clone()));
+        if !over.is_empty() {
+            self.tried
+                .lock()
+                .expect("tried keys")
+                .retain(|at| !over.contains(at));
         }
     }
 
@@ -1102,6 +1240,15 @@ impl Reducer {
                     .insert((frame.clone(), key), Left::Missing);
             }
             self.waiting.lock().expect("waiting").insert(frame.clone());
+            // Clear tried entries for newer keys that only waited on these
+            // masks so the current edit can run.
+            if let Some(key) = key {
+                let unmade = self.unmade.lock().expect("unmade keys");
+                let aside = self.aside.lock().expect("aside keys");
+                self.tried.lock().expect("tried keys").retain(|at| {
+                    at.0 != *frame || at.1 == key || unmade.contains_key(at) || aside.contains(at)
+                });
+            }
         }
     }
 
@@ -1143,14 +1290,35 @@ impl Reducer {
     /// are kept already are left alone.
     pub fn make(&self, edited: &Edited, frame: &Key) -> Result<bool, Why> {
         let mut key = None;
-        let mut made = self.make_under(edited, frame, &mut key);
+        // Record a panic as a failure so the tile shows the warning badge
+        // and is not retried on every request.
+        let mut made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.make_under(edited, frame, &mut key)
+        }))
+        .unwrap_or_else(|payload| {
+            let said = greycard_gpu::panic_message(payload.as_ref());
+            tracing::warn!(
+                "the edit's pictures of {}: the making panicked: {said}",
+                frame.said()
+            );
+            Err(Why::Failed(format!("the making panicked: {said}")))
+        });
+        // Without a key we cannot record the failure per key, which would
+        // cause the tile to retry and fail in a loop.
+        if key.is_none() && matches!(made, Err(Why::Failed(_))) {
+            self.found(frame, TileWants::Unreadable);
+            return Err(Why::NotWanted);
+        }
         // The quiet the next waits for: longer after a give-way, as it
         // was once one is made.
         {
             let mut quiet = self.quiet.lock().expect("reduced quiet");
             match &made {
                 Err(Why::GaveWay) => *quiet = (*quiet * 2).min(IDLE_MOST),
-                Ok(_) => *quiet = IDLE,
+                Ok(_) => {
+                    *quiet = IDLE;
+                    self.kept(frame);
+                }
                 Err(_) => {}
             }
         }
@@ -1246,6 +1414,10 @@ impl Reducer {
             return Err(Why::NotWanted);
         };
         *tried = Some(held);
+        #[cfg(test)]
+        if self.panics.swap(false, Ordering::SeqCst) {
+            panic!("asked to by a test");
+        }
         let path = frame.path.as_path();
         let name = frame.said();
         let hash = greycard_library::hash_file(path).map_err(|e| Why::Unread(e.to_string()))?;
@@ -1254,7 +1426,7 @@ impl Reducer {
         // view's edit. A held tile is any held frame.
         let tile = edited.tile_fresh(frame).filter(|_| !edited.holds(frame));
         let (mut sidecar, trouble) =
-            crate::edited_pictures::read_line(frame, tile.unwrap_or_default());
+            crate::edited_pictures::read_line(frame, &tile.clone().unwrap_or_default());
         // A tile's default starts from no sidecar at all, as its open
         // would; an edited frame's sidecar missing is a read that failed.
         match trouble {
@@ -1265,11 +1437,13 @@ impl Reducer {
         // The frame's own line: a version gone from the sidecar since
         // the frame was listed (deleted, or taken out by a join) has no
         // edit to make pictures of.
+        let start = sidecar.noted_start(frame.version()).cloned();
         let Some(mut line) = sidecar.line_mut(frame.version()) else {
             edited.reset(frame, Some(&hash));
             return Err(Why::Failed("no such version in its sidecar".into()));
         };
         let line = std::mem::take(&mut *line);
+        let start = start.as_ref();
         // A state whose masks wait where they were placed under another
         // turn is not the picture (§724): nothing is made of it.
         if line.ready().is_none() {
@@ -1283,7 +1457,7 @@ impl Reducer {
         // that is what is made.
         let iso = edited.iso_of(frame);
         let key = edited.key_of(path, line.current());
-        let edited_line = crate::edited_pictures::is_edited(path, line.current(), iso);
+        let edited_line = crate::edited_pictures::is_edited(path, line.current(), start, iso);
         if key != held && !edited_line && tile.is_some() {
             // A tile with no edit, its default's key moved since it was
             // asked (a lens database read meanwhile): made under the new.
@@ -1370,6 +1544,14 @@ impl Reducer {
             )
         })?;
         drop(room);
+        // The corners past the picture's edge are made on the open frame
+        // alone, as its fills are.
+        let (w, h) = (developed.full.0 as usize, developed.full.1 as usize);
+        if let Ok(Some(_)) =
+            greycard_render::edges::Reach::of(&edit.geometry, w, h, developed.camera)
+        {
+            return Err(Why::OnOpen(vec!["the corners".into()]));
+        }
         let rasters = rasters(&mut self.ai(), path, edit, turn, developed.full)?;
         // The edit may have moved while the develop ran. A frame opened
         // meanwhile keeps this picture all the same, its key read from
@@ -1390,6 +1572,7 @@ impl Reducer {
             white: developed.white.clone(),
             detail: developed.detail.clone(),
             camera: developed.camera,
+            edges: None,
             own_curve: developed.own_curve.clone(),
         };
         aside.now();
@@ -1593,6 +1776,30 @@ mod tests {
             reduced.err()
         );
         assert!(develop_as(&path, &edit, 0, None, &crate::stages::Purpose::ModelsSee).is_ok());
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame whose crop's corners are to be filled is left to its open,
+    /// and one whose are written black is made.
+    #[test]
+    fn the_corners_refuse_the_reduced_develop() {
+        let dir = scratch("corners-refused");
+        let reducer = Reducer::with_ai(Ai::for_test_on_disk(greycard_ai::Store::at(dir.join("m"))));
+        for fill in [true, false] {
+            let mut edit = Edit::for_picture();
+            edit.geometry.angle = 8.0;
+            edit.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0]));
+            edit.geometry.past_edge = true;
+            edit.geometry.fill_edge = fill;
+            let name = format!("corners-{fill}.png");
+            let (frame, edited) = frame(&dir, &name, &edit, None);
+            let made = reducer.make(&edited, &frame);
+            if fill {
+                assert!(matches!(made, Err(Why::OnOpen(ref w)) if w == &["the corners"]));
+            } else {
+                assert!(matches!(made, Ok(true)), "{made:?}");
+            }
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -1891,11 +2098,11 @@ mod tests {
         let reducer = Reducer::new();
         assert!(!reducer.wanted(&edited, &plain).develop, "not a tile");
         let fresh = greycard_edit_io::on_disk::Fresh::default();
-        edited.set_tiles([(plain.clone(), fresh)]);
+        edited.set_tiles([(plain.clone(), fresh.clone())]);
         // What the window's open reads for it.
         let opens = greycard_library::held::from_nothing(
             &path,
-            fresh,
+            &fresh,
             greycard_edit_io::on_disk::Lift::Read,
         )
         .sidecar
@@ -1936,7 +2143,10 @@ mod tests {
         .save(&edited_frame.path)
         .unwrap();
         edited.note(&edited_frame, true, None, None);
-        edited.set_tiles([(plain.clone(), fresh), (edited_frame.clone(), fresh)]);
+        edited.set_tiles([
+            (plain.clone(), fresh.clone()),
+            (edited_frame.clone(), fresh),
+        ]);
         let own = edited.key_of(&edited_frame.path, &bright);
         assert_eq!(edited.shows_tile(&edited_frame), Shows::Edit(own));
         assert_eq!(edited.shows(&edited_frame), Shows::Edit(own));
@@ -2002,7 +2212,7 @@ mod tests {
             ))));
         let edited = Edited::new(cache);
         let raw = Key::file(&path);
-        let opens = |fresh| {
+        let opens = |fresh: &_| {
             greycard_library::held::from_nothing(
                 &path,
                 fresh,
@@ -2014,16 +2224,16 @@ mod tests {
             .clone()
         };
         for lens in [true, false] {
-            let fresh = greycard_edit_io::on_disk::Fresh { lens };
-            edited.set_tiles([(raw.clone(), fresh)]);
-            let key = edited.key_of(&path, &opens(fresh));
+            let fresh = greycard_edit_io::on_disk::Fresh::lens(lens);
+            edited.set_tiles([(raw.clone(), fresh.clone())]);
+            let key = edited.key_of(&path, &opens(&fresh));
             assert_eq!(edited.shows_tile(&raw), Shows::Edit(key), "lens {lens}");
         }
-        let on = greycard_edit_io::on_disk::Fresh { lens: true };
-        let off = greycard_edit_io::on_disk::Fresh { lens: false };
+        let on = greycard_edit_io::on_disk::Fresh::lens(true);
+        let off = greycard_edit_io::on_disk::Fresh::lens(false);
         assert_ne!(
-            edited.key_of(&path, &opens(on)),
-            edited.key_of(&path, &opens(off)),
+            edited.key_of(&path, &opens(&on)),
+            edited.key_of(&path, &opens(&off)),
             "the two starts key apart"
         );
         crate::testing::remove_dir_retry(&dir);
@@ -2229,6 +2439,194 @@ mod tests {
         reducer.retry_failed();
         std::fs::write(&frame.path, b"changed again").unwrap();
         assert_eq!(state(later), (false, Picture::Unmade), "stands");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Write `edit` to `frame`'s sidecar and record its key in `edited`.
+    fn save_as(edited: &Edited, frame: &Key, edit: &Edit) -> u64 {
+        greycard_edit::Sidecar {
+            line: greycard_edit::Line::of(edit.clone(), 0).unwrap(),
+            ..Default::default()
+        }
+        .save(&frame.path)
+        .unwrap();
+        let key = edited.key_of(&frame.path, edit);
+        edited.note(frame, true, None, Some(key));
+        key
+    }
+
+    /// A failure applies only to the key that failed. Changing the edit
+    /// clears the failure, and aside states are not failures.
+    #[test]
+    fn a_frame_stands_by_the_key_it_shows_now() {
+        let dir = scratch("standing");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let mut lost = bright.clone();
+        lost.look_lut = greycard_edit::LookLut {
+            enabled: true,
+            lut: greycard_edit::look::LutChoice::Named("Not here at all".into()),
+            strength: 1.0,
+        };
+        let (frame, edited) = frame(&dir, "f.png", &lost, None);
+        let reducer = Reducer::new();
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Coming);
+        assert!(reducer.wanted(&edited, &frame).develop);
+        assert!(matches!(
+            reducer.make(&edited, &frame),
+            Err(Why::Without(_))
+        ));
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Failed);
+        let key = save_as(&edited, &frame, &bright);
+        assert_eq!(
+            reducer.standing(&edited, &frame),
+            Standing::Coming,
+            "changed since: developing"
+        );
+        reducer.left(&frame, key, &Why::OnOpen(vec!["Fill 1".into()]));
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Aside);
+        reducer.aside.lock().unwrap().clear();
+        assert!(matches!(reducer.make(&edited, &frame), Ok(true)));
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Coming, "made");
+        save_as(&edited, &frame, &lost);
+        assert!(reducer.wanted(&edited, &frame).develop, "tried again");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Caching pictures from another develop clears a failure or aside
+    /// state under the same key.
+    #[test]
+    fn pictures_kept_from_develop_end_a_failure() {
+        for why in [
+            Why::Without(vec!["a look".into()]),
+            Why::OnOpen(vec!["Fill 1".into()]),
+        ] {
+            let dir = scratch("standing-kept");
+            let mut bright = Edit::for_picture();
+            bright.light.exposure = 1.0;
+            let (frame, edited) = frame(&dir, "f.png", &bright, None);
+            let key = save_as(&edited, &frame, &bright);
+            let reducer = Reducer::new();
+            reducer.left(&frame, key, &why);
+            assert_ne!(reducer.standing(&edited, &frame), Standing::Coming);
+            // Cached by a separate develop.
+            assert!(matches!(Reducer::new().make(&edited, &frame), Ok(true)));
+            assert_eq!(reducer.wanted(&edited, &frame).picture, Picture::Edit);
+            assert_eq!(reducer.standing(&edited, &frame), Standing::Coming);
+            crate::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// An unedited tile tracks its default key, and a panicking develop
+    /// fails once until `retry_failed` runs.
+    #[test]
+    fn a_making_that_panics_fails_its_tile_once() {
+        let dir = scratch("standing-panic");
+        let (other, edited) = frame(&dir, "edited.png", &Edit::for_picture(), None);
+        let path = dir.join("plain.png");
+        std::fs::copy(&other.path, &path).unwrap();
+        let plain = Key::file(&path);
+        edited.set_tiles([(plain.clone(), greycard_edit_io::on_disk::Fresh::default())]);
+        let reducer = Reducer::new();
+        assert!(reducer.wanted(&edited, &plain).develop);
+        reducer.panics.store(true, Ordering::SeqCst);
+        assert!(matches!(reducer.make(&edited, &plain), Err(Why::Failed(_))));
+        assert_eq!(reducer.standing(&edited, &plain), Standing::Failed);
+        assert!(!reducer.wanted(&edited, &plain).develop, "not again");
+        reducer.retry_failed();
+        assert_eq!(reducer.standing(&edited, &plain), Standing::Coming);
+        assert!(matches!(reducer.make(&edited, &plain), Ok(true)));
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// When mask generation fails for an older edit, the newer edit is
+    /// retried while the older one stays failed.
+    #[test]
+    fn an_edit_changed_while_its_masks_are_made_asks_for_its_own() {
+        let dir = scratch("standing-masks");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let (frame, edited) = frame(&dir, "f.png", &bright, None);
+        let was = save_as(&edited, &frame, &bright);
+        let reducer = Reducer::new();
+        assert!(reducer.ask_masks(&frame, was));
+        reducer.tried.lock().unwrap().insert((frame.clone(), was));
+        bright.light.exposure = 2.0;
+        let now = save_as(&edited, &frame, &bright);
+        assert!(!reducer.ask_masks(&frame, now), "one ask at a time");
+        reducer.tried.lock().unwrap().insert((frame.clone(), now));
+        assert!(!reducer.wanted(&edited, &frame).develop, "waiting");
+        reducer.masks_done(&frame, false);
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Coming);
+        assert!(!reducer.failed_now(&edited, &frame), "the older edit's");
+        assert!(reducer.wanted(&edited, &frame).develop, "its own turn");
+        bright.light.exposure = 1.0;
+        save_as(&edited, &frame, &bright);
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Failed);
+        assert!(reducer.failed_now(&edited, &frame));
+        assert!(!reducer.wanted(&edited, &frame).develop, "not again");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// `standing` returns the last known status instead of blocking while
+    /// `edited` is locked.
+    #[test]
+    fn standing_does_not_wait_on_the_map() {
+        let dir = scratch("standing-busy");
+        let (frame, edited) = frame(&dir, "f.png", &Edit::for_picture(), None);
+        let key = save_as(&edited, &frame, &Edit::for_picture());
+        let reducer = Reducer::new();
+        reducer.left(&frame, key, &Why::Without(vec!["a look".into()]));
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Failed);
+        edited.while_held(|| {
+            assert_eq!(reducer.standing(&edited, &frame), Standing::Failed);
+        });
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Unreadable sidecars and missing files report `Standing::Aside` and
+    /// recover once readable.
+    #[test]
+    fn a_tile_that_does_not_read_is_not_on_its_way() {
+        let dir = scratch("standing-unread");
+        let mut bright = Edit::for_picture();
+        bright.light.exposure = 1.0;
+        let (held, edited) = frame(&dir, "held.png", &bright, None);
+        save_as(&edited, &held, &bright);
+        let path = dir.join("plain.png");
+        std::fs::copy(&held.path, &path).unwrap();
+        let plain = Key::file(&path);
+        edited.set_tiles([(plain.clone(), greycard_edit_io::on_disk::Fresh::default())]);
+        let sidecar = greycard_edit::Sidecar::path_for(&path);
+        std::fs::write(&sidecar, b"not a sidecar").unwrap();
+        let away = dir.join("away.png");
+        std::fs::rename(&held.path, &away).unwrap();
+        let reducer = Reducer::new();
+        for f in [&plain, &held] {
+            assert!(!reducer.wanted(&edited, f).develop);
+            assert_eq!(reducer.standing(&edited, f), Standing::Aside, "{f:?}");
+        }
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::rename(&away, &held.path).unwrap();
+        for f in [&plain, &held] {
+            assert!(reducer.wanted(&edited, f).develop);
+            assert_eq!(reducer.standing(&edited, f), Standing::Coming, "{f:?}");
+        }
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An edited frame with an unreadable sidecar and no row key does not
+    /// start a develop.
+    #[test]
+    fn a_frame_with_no_key_to_read_is_not_on_its_way() {
+        let dir = scratch("standing-keyless");
+        let (frame, edited) = frame(&dir, "f.png", &Edit::for_picture(), None);
+        let sidecar = greycard_edit::Sidecar::path_for(&frame.path);
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::create_dir(&sidecar).unwrap();
+        let reducer = Reducer::new();
+        assert!(!reducer.wanted(&edited, &frame).develop);
+        assert_eq!(reducer.standing(&edited, &frame), Standing::Aside);
         crate::testing::remove_dir_retry(&dir);
     }
 

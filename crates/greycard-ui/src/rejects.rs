@@ -768,6 +768,46 @@ mod tests {
         greycard_render::testing::remove_dir_retry(&root);
     }
 
+    /// An export retouched in a program that drops our mark stays in the
+    /// shoot when its raw goes to the rejects, and one made in the
+    /// rejects folder stays there when its raw comes back, with the
+    /// index's rows and without; the camera's JPEGs go both ways.
+    #[test]
+    fn a_retouched_export_stays_when_its_raw_goes_to_the_rejects_or_comes_back() {
+        use crate::delete::known::*;
+        let root = shoot("retouched");
+        for by_index in [false, true] {
+            let at = root.join(if by_index { "known" } else { "blind" });
+            let (out, back) = (at.join("out"), at.join("back"));
+            let there = back.join(REJECTS);
+            std::fs::create_dir_all(&out).unwrap();
+            std::fs::create_dir_all(&there).unwrap();
+            let (out_raws, back_raws) = (retouched_shoot(&out), retouched_shoot(&there));
+            let (lib, marks) = indexed(&at.join("library.sqlite"), &[&out, &there]);
+            let marks = by_index.then_some(&marks);
+            let all = [0, 1, 2];
+            let moved =
+                move_rejects_known(&out_raws, &all, Orphans::WriteOver, false, marks).unwrap();
+            assert_eq!(moved.files, all);
+            let moved = move_back_known(&back_raws, &all, false, marks);
+            assert_eq!(moved.files, all);
+            for (dir, stayed, went) in [
+                (&out, out.clone(), out.join(REJECTS)),
+                (&back, there.clone(), back.clone()),
+            ] {
+                let names = names_under(dir);
+                assert!(stayed.join("P.jpg").is_file(), "{by_index}: {names:?}");
+                assert!(!went.join("P.jpg").exists(), "{by_index}: {names:?}");
+                for name in ["P.CR3", "Q.JPG", "R.JPG"] {
+                    assert!(went.join(name).is_file(), "{by_index}: {names:?}");
+                    assert!(!stayed.join(name).exists(), "{by_index}: {names:?}");
+                }
+            }
+            drop(lib);
+        }
+        greycard_render::testing::remove_dir_retry(&root);
+    }
+
     /// A companion whose rename fails for a reason other than being gone
     /// is "stayed": it goes into `left`, so its own sidecars stay with
     /// it. A directory at its destination name fails the rename that

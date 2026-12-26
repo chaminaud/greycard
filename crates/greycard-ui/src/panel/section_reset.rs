@@ -146,6 +146,7 @@ pub(crate) fn reset_section(
             g.aspect = o.aspect;
             g.portrait = o.portrait;
             g.past_edge = o.past_edge;
+            g.fill_edge = o.fill_edge;
         }
         // The quarter turns and the mirror taken back by the very moves
         // that made them, which carry the crop and the keystone with
@@ -237,6 +238,7 @@ pub(crate) fn section_at_reset(
                 && g.aspect == o.aspect
                 && g.portrait == o.portrait
                 && g.past_edge == o.past_edge
+                && g.fill_edge == o.fill_edge
         }
         "rotate" => g.turns == o.turns && g.flip == o.flip && g.angle == o.angle,
         "perspective" => {
@@ -405,6 +407,10 @@ pub(crate) fn reset_on_screen(st: &mut State, app: &App, worker: &Worker, name: 
     }
     tracing::info!("section reset: {name}");
     st.develop.status_kept = None;
+    // Another section's reset is a control of that section.
+    if name != "curves" {
+        crate::panel::curve::put_dropper_down(st, app);
+    }
     take_current(st, app, worker);
 }
 

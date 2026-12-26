@@ -146,6 +146,9 @@ pub trait Elsewhere: Send + Sync {
     /// Whether it holds a WebGPU session; its lock held (a run in
     /// flight) counts as holding.
     fn holds_webgpu(&self) -> bool;
+    /// Whether it holds one that a run has now, so that
+    /// [`Elsewhere::let_go_webgpu`] would let nothing go.
+    fn webgpu_in_use(&self) -> bool;
     /// Its WebGPU sessions let go where its lock is free; false, and
     /// nothing let go, while a run holds it.
     fn let_go_webgpu(&self) -> bool;
@@ -158,6 +161,10 @@ impl Elsewhere for std::sync::Mutex<Ai> {
             Err(std::sync::TryLockError::WouldBlock) => true,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().holds_webgpu(),
         }
+    }
+
+    fn webgpu_in_use(&self) -> bool {
+        matches!(self.try_lock(), Err(std::sync::TryLockError::WouldBlock))
     }
 
     fn let_go_webgpu(&self) -> bool {
@@ -647,25 +654,36 @@ impl Ai {
     /// model's, or the depth model's, on WebGPU. Core ML's and the
     /// CPU's are not in it.
     pub fn holds_other_webgpu_sessions(&self) -> bool {
+        self.other_webgpu_sessions().next().is_some()
+    }
+
+    /// Those sessions by name, the denoiser's by its tier's.
+    pub(super) fn other_webgpu_sessions(&self) -> impl Iterator<Item = &'static str> {
         let web = |p: Provider| p == Provider::WebGpu;
         let pair = |(a, b): (Provider, Provider)| web(a) || web(b);
-        let held = self.subject.as_ref().is_some_and(|m| web(m.provider()))
-            || self.sky.as_ref().is_some_and(|m| web(m.provider()))
-            || self.fill.as_ref().is_some_and(|m| web(m.provider()))
-            || self
-                .denoiser
-                .as_ref()
-                .is_some_and(|(_, d)| web(d.provider()))
-            || self.sam.as_ref().is_some_and(|m| pair(m.providers()))
-            || self.sam3.as_ref().is_some_and(|m| pair(m.providers()))
-            || self
-                .depth_session
-                .as_ref()
-                .is_some_and(|d| web(d.provider()));
+        let held = |name: &'static str, on: Option<bool>| on.unwrap_or(false).then_some(name);
         // A test's sessions holding the card back are WebGPU's.
         #[cfg(any(test, feature = "testing"))]
-        let held = held || self.freed_by_test > 0;
-        held
+        let by_test = held("a test's", Some(self.freed_by_test > 0));
+        #[cfg(not(any(test, feature = "testing")))]
+        let by_test = None;
+        [
+            held("subject", self.subject.as_ref().map(|m| web(m.provider()))),
+            held("sky", self.sky.as_ref().map(|m| web(m.provider()))),
+            held("fill", self.fill.as_ref().map(|m| web(m.provider()))),
+            self.denoiser
+                .as_ref()
+                .and_then(|(tier, d)| web(d.provider()).then_some(*tier)),
+            held("sam", self.sam.as_ref().map(|m| pair(m.providers()))),
+            held("sam3", self.sam3.as_ref().map(|m| pair(m.providers()))),
+            held(
+                "depth",
+                self.depth_session.as_ref().map(|d| web(d.provider())),
+            ),
+            by_test,
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// Every WebGPU session but the remove's dropped

@@ -63,12 +63,17 @@ pub(crate) fn write_file_now(st: &mut State, file: usize) {
     if st.window.xmp_sidecars {
         crate::panel::saves::xmp_paid(st, file);
     }
+    let mark = st.sidecars[file].xmp.clone();
     // The save took or joined another writer's, whose meta the XMP
-    // written above did not have: it goes again, and the sidecar with
+    // written above did not have: it goes again, known by the mark it
+    // was written with and not the other writer's, and the sidecar with
     // its mark.
     if save_file_checked(st, file).is_some_and(|c| matches!(c, Checked::Took | Checked::Joined))
         && st.window.xmp_sidecars
     {
+        if wrote {
+            st.sidecars[file].xmp = mark;
+        }
         wrote = write_xmp(st, file);
         save_file_now(st, file);
     }
@@ -83,6 +88,9 @@ fn write_xmp(st: &mut State, file: usize) -> bool {
     // A frame followed to an archive's copy has its XMP written there
     // by the archive write, from the sidecar, off the window's thread.
     if st.window.xmp_sidecars && !crate::sync::followed(st, file) {
+        // What a writer's save not landed yet left in the XMP is ours,
+        // not another program's.
+        crate::panel::saves::carry_into(st, file);
         // `tiff:Orientation` is the camera's tag and the frame's
         // quarter turns composed; with no tag to compose onto,
         // whatever the file says about the orientation is left
@@ -95,15 +103,22 @@ fn write_xmp(st: &mut State, file: usize) -> bool {
         // only when a shift moves them.
         let (path, meta) = (st.files[file].clone(), st.sidecars[file].meta.clone());
         let had = st.sidecars[file].xmp.clone();
+        let base = st.sidecars[file].xmp_base();
         let taken = || crate::panel::time_shift::camera_time(st, file);
         // Said in the log only, whatever the failure: the edit is in
         // the `.gcd`, which says for itself when it is not saved
         // ([`Unsaved`]), and the XMP goes again at the next save.
-        match xmp::save_dated(&path, &meta, turn, taken, had.as_ref()) {
-            Ok(Some(mark)) => st.sidecars[file].xmp = Some(mark),
+        match xmp::save_merged(&path, &meta, turn, taken, had.as_ref(), base.as_ref()) {
+            Ok(Some((mark, took))) => {
+                let theirs = took.is_some();
+                st.sidecars[file].xmp_written(mark, took);
+                if theirs {
+                    took_xmp(st, file);
+                }
+            }
             Ok(None) => {}
             Err(e) => {
-                tracing::warn!("{}: xmp not written: {e}", file_name(&path));
+                xmp::not_written(&path, &e);
                 return false;
             }
         }
@@ -266,6 +281,26 @@ pub(crate) fn taken_from_disk(st: &mut State, file: usize) {
     crate::edited::refresh_file(st, file);
     if st.current.is_some_and(|c| st.file_at(c) == Some(file)) {
         crate::panel::history::show_settled_later(&app);
+    }
+}
+
+/// File `file`'s sidecar in memory has what its XMP's save took of
+/// another program's: a turn of its made, and the rest shown
+/// ([`taken_from_disk`]). The panel's own frame is turned when it is next
+/// opened, or with a turn made here, and so is one whose shape must be
+/// measured first (`browser::migrate_frame`).
+pub(crate) fn took_xmp(st: &mut State, file: usize) {
+    let panel = st.current.filter(|_| st.culling.cull.is_none());
+    let held = panel.is_some_and(|c| st.file_at(c) == Some(file));
+    let made = !held
+        && st.sidecars[file]
+            .make_owed_turn(|_| None)
+            .is_some_and(|by| by != 0);
+    taken_from_disk(st, file);
+    if made && let Some(app) = st.window.app.upgrade() {
+        for c in st.cells_of_file(file) {
+            crate::panel::browser::show_turned(st, &app, c);
+        }
     }
 }
 
@@ -1020,7 +1055,7 @@ pub(crate) mod tests {
         let held = |files: &[PathBuf]| -> Vec<crate::rows::Held> {
             files
                 .iter()
-                .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), Default::default()))
+                .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &Default::default()))
                 .collect()
         };
         crate::panel::browser::open_loaded(

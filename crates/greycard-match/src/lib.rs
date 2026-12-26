@@ -66,6 +66,9 @@ pub const LUT_SIZE: usize = 33;
 /// 4. A lifted frame (a Fujifilm DR200, DR400, or D-Range Priority
 ///    frame) measured with its capture lift (`Edit::lift`), as the
 ///    editor opens it, not darker with the stops on the exposure.
+/// 5. A Fujifilm white balance shift counted as a setting of the look,
+///    on every body but those whose raw has it: frames at different
+///    shifts are no longer fitted as one look.
 ///
 /// The hold on greys no pair reaches is not a bump: on sets from
 /// several folders it moves no table by more than a few thousandths,
@@ -73,14 +76,15 @@ pub const LUT_SIZE: usize = 33;
 /// monochrome set fitted as a grey ([`mono`]): a color set's table is
 /// the same to the bit, and a monochrome table fitted before keeps the
 /// develop's color where its frames had none until it is refitted.
-pub const FIT_VERSION: u32 = 4;
+pub const FIT_VERSION: u32 = 5;
 
 /// The fit a table must be from for the Look section not to ask for it
 /// to be refitted: 2, since fit 3 changed only the finish the frames
 /// went through (the gamut op for the clamp), and a fit-2 table read at
 /// its cube (`gamut::look_kept`) moves pictures by nothing measurable
 /// inside it (four tables, 2026-11-21), where fit 1's tables can turn
-/// color noise into blotches. Fit 4 changed only lifted frames, so it
-/// asks no table to be refitted either. A refit replaces any table
-/// from before [`FIT_VERSION`] whatever its frames.
+/// color noise into blotches. Fit 4 changed only lifted frames, and
+/// fit 5 only which Fujifilm frames are fitted together, so neither
+/// asks a table to be refitted. A refit replaces any table from before
+/// [`FIT_VERSION`] whatever its frames.
 pub const STALE_FIT: u32 = 2;

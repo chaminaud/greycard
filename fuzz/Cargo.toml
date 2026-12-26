@@ -185,3 +185,10 @@ path = "fuzz_targets/half_copy.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "jxl_picture"
+path = "fuzz_targets/jxl_picture.rs"
+test = false
+doc = false
+bench = false

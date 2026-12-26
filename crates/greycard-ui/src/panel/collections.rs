@@ -658,7 +658,7 @@ fn landing(st: &State, id: &str, pairs: &HashSet<Pair<'_>>) -> crate::roots::On 
 /// of the indexer not yet done. A file moved is missing at its old path
 /// until the pass reaches the folder it went to, and a rebuilt index has
 /// every file missing until its passes are done.
-fn indexing(st: &State) -> bool {
+pub(crate) fn indexing(st: &State) -> bool {
     st.views.library.starting
         || st.views.library.launch_left > 0
         || st.views.index.as_ref().is_some_and(|i| {

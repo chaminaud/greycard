@@ -104,7 +104,7 @@ fn folder(dir: &Path, apart: bool, heads: bool) -> Result<crate::pairs::Paired> 
             }
             _ => false,
         })
-        .filter(|p| !heads || !greycard_core::picture::is_hdr_heif_file(p))
+        .filter(|p| !heads || !greycard_core::picture::is_hdr_file(p))
         .collect();
     files.sort();
     if !heads {
@@ -184,8 +184,8 @@ fn input(path: &Path, apart: bool) -> Result<Input> {
         // A HEIF in PQ or HLG named on its own is refused, as a
         // folder's listing leaves it out: the one file's head read.
         anyhow::ensure!(
-            opens(&mapped) && !greycard_core::picture::is_hdr_heif_file(&mapped),
-            "{} is not a RAW, JPEG, PNG or TIFF file (or a .gcd sidecar for one)",
+            opens(&mapped) && !greycard_core::picture::is_hdr_file(&mapped),
+            "{} is not a RAW, JPEG, PNG, TIFF, or JPEG XL file (or a .gcd sidecar for one)",
             path.display()
         );
         // If it was a .gcd, verify the raw exists.

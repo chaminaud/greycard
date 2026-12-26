@@ -4,9 +4,13 @@
 //!
 //! MODEL is `sky`, `subject`, `sam`, `sam3` (the People model),
 //! `depth`, or `lama` (a Fill's, run on a window made up of its largest
-//! tile, or of `GREYCARD_PEAK_SIDES`, a list of `WxH`, in turn);
-//! `lama-load` loads it and runs nothing. With none named, each the
-//! store has. With
+//! tile). `GREYCARD_PEAK_SIDES`, a list of `WxH`, has the last two run
+//! on windows, or pictures made up, of those sizes in turn, and each run
+//! says what it adds. `lama-load`, `depth-load`, and a learned
+//! denoiser's `denoise-fast`, `denoise-balanced`, or `denoise-best`,
+//! `-xtrans` after it for the tier's X-Trans network, load the model,
+//! its warm-up in it, and run nothing (`denoise_tiles` measures a
+//! denoiser's runs). With none named, each mask's the store has. With
 //! `GREYCARD_PEAK_ON=cpu` each runs on the CPU instead and the figure is
 //! the process's resident memory over what it held before the load
 //! (Linux's `VmRSS`, read as the card's figure is), for a model whose
@@ -31,7 +35,8 @@ use std::time::{Duration, Instant};
 
 use greycard_ai::runtime::{self, webgpu_free_memory};
 use greycard_ai::{
-    DEPTH, Depth, FILL, Fill, Provider, Rgb8, Rgbf, SAM, SAM3, SKY, Sam, Sam3, Sky, Store, Subject,
+    DEPTH, Denoiser, Depth, FILL, Fill, Provider, Rgb8, Rgbf, SAM, SAM3, SKY, Sam, Sam3, Sky,
+    Store, Subject,
 };
 
 const GIB: f64 = (1u64 << 30) as f64;
@@ -66,15 +71,14 @@ fn gib(b: u64) -> f64 {
 
 /// A picture the size of the editor's preview, with edges and smooth
 /// ground for the models to find something in.
-fn made_up() -> Rgb8 {
-    let (w, h) = (2048usize, 1365usize);
+fn made_up((w, h): (usize, usize)) -> Rgb8 {
     let mut data = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         for x in 0..w {
             let sky = y < h / 2 - (x * 80 / w);
             let disc = {
-                let (dx, dy) = (x as f32 - 1300.0, y as f32 - 900.0);
-                dx * dx + dy * dy < 260.0 * 260.0
+                let (dx, dy) = (x as f32 - w as f32 * 0.63, y as f32 - h as f32 * 0.66);
+                dx * dx + dy * dy < (h * h) as f32 * 0.036
             };
             let px = if disc {
                 [180, 120, 90]
@@ -120,19 +124,46 @@ fn settle() {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-/// The windows LaMa is run on: its largest tile, or those named.
-fn lama_sides() -> Vec<(usize, usize)> {
-    let max = greycard_ai::fill::MAX;
-    let Ok(named) = std::env::var("GREYCARD_PEAK_SIDES") else {
-        return vec![(max, max)];
-    };
-    named
+/// The sizes named to run on, if any.
+fn named_sides() -> Option<Vec<(usize, usize)>> {
+    let named = std::env::var("GREYCARD_PEAK_SIDES").ok()?;
+    let sides = named
         .split(',')
         .map(|s| {
             let (w, h) = s.split_once('x').expect("WxH");
             (w.parse().expect("a width"), h.parse().expect("a height"))
         })
-        .collect()
+        .collect();
+    Some(sides)
+}
+
+/// The windows LaMa is run on: its largest tile, or those named.
+fn lama_sides() -> Vec<(usize, usize)> {
+    let max = greycard_ai::fill::MAX;
+    named_sides().unwrap_or_else(|| vec![(max, max)])
+}
+
+/// One run of a session held, what it adds to the card said.
+fn said_run<T>(what: &str, run: impl FnOnce() -> T) -> T {
+    let before = free().unwrap_or(0);
+    let t = Instant::now();
+    let (made, least) = least_while(run);
+    println!(
+        "{what} in {:.2} s, {:.2} GiB over the session held",
+        t.elapsed().as_secs_f64(),
+        gib(before.saturating_sub(least.unwrap_or(before)))
+    );
+    made
+}
+
+/// The denoiser's tier `name` (`denoise-best`) names, `-xtrans` for its
+/// X-Trans network.
+fn denoiser_named(name: &str) -> Option<&'static greycard_ai::Model> {
+    let tier = name.strip_prefix("denoise-")?;
+    match tier.strip_suffix("-xtrans") {
+        Some(tier) => greycard_ai::denoiser_for(tier, true),
+        None => greycard_ai::denoiser_for(tier, false),
+    }
 }
 
 /// A picture of `w` × `h` and a hole 128 across in its middle.
@@ -197,15 +228,30 @@ fn model(name: &str) -> Option<Run> {
             let p = m.providers().0.label().to_string();
             Ok((Box::new(m) as Box<dyn std::any::Any>, p))
         }),
-        "depth" => Box::new(move |store: &Store, rgb: &Rgb8| {
-            let size = greycard_ai::depth::input_size(rgb.width, rgb.height);
-            let mut m = Depth::load(store, &on, size).map_err(|e| e.to_string())?;
-            for _ in 0..2 {
-                m.raw(rgb).map_err(|e| e.to_string())?;
-            }
-            let p = m.provider().label().to_string();
-            Ok((Box::new(m) as Box<dyn std::any::Any>, p))
-        }),
+        "depth" | "depth-load" => {
+            let sides = named_sides();
+            let loads = name == "depth-load";
+            Box::new(move |store: &Store, rgb: &Rgb8| {
+                let pictures = match sides {
+                    _ if loads => Vec::new(),
+                    Some(sides) => sides.into_iter().map(made_up).collect(),
+                    None => vec![Rgb8::new(rgb.width, rgb.height, rgb.data.clone())],
+                };
+                let first = pictures.first().unwrap_or(rgb);
+                let size = greycard_ai::depth::input_size(first.width, first.height);
+                let mut m = said_run("depth: loaded", || Depth::load(store, &on, size))
+                    .map_err(|e| e.to_string())?;
+                for picture in &pictures {
+                    let (w, h) = greycard_ai::depth::input_size(picture.width, picture.height);
+                    for _ in 0..2 {
+                        said_run(&format!("depth: {w}x{h}"), || m.raw(picture))
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                let p = m.provider().label().to_string();
+                Ok((Box::new(m) as Box<dyn std::any::Any>, p))
+            })
+        }
         "lama" | "lama-load" => {
             let sides = if name == "lama" {
                 lama_sides()
@@ -219,22 +265,22 @@ fn model(name: &str) -> Option<Run> {
                 for (w, h) in sides {
                     let (image, hole) = holed(w, h);
                     for _ in 0..2 {
-                        let before = free().unwrap_or(0);
-                        let t = Instant::now();
-                        let (made, least) = least_while(|| m.fill(&image, &hole));
-                        made.map_err(|e| e.to_string())?;
-                        println!(
-                            "lama: {w}x{h} in {:.2} s, {:.2} GiB over the session held",
-                            t.elapsed().as_secs_f64(),
-                            gib(before.saturating_sub(least.unwrap_or(before)))
-                        );
+                        said_run(&format!("lama: {w}x{h}"), || m.fill(&image, &hole))
+                            .map_err(|e| e.to_string())?;
                     }
                 }
                 let p = m.provider().label().to_string();
                 Ok((Box::new(m) as Box<dyn std::any::Any>, p))
             })
         }
-        _ => return None,
+        _ => {
+            let model = denoiser_named(name)?;
+            Box::new(move |store: &Store, _: &Rgb8| {
+                let m = Denoiser::from_store(store, model, &on).map_err(|e| e.to_string())?;
+                let p = format!("{} ({})", m.provider().label(), model.id);
+                Ok((Box::new(m) as Box<dyn std::any::Any>, p))
+            })
+        }
     })
 }
 
@@ -249,9 +295,10 @@ fn main() {
         "depth",
         "lama",
         "lama-load",
+        "depth-load",
     ];
     let (picture, mut names): (Option<&String>, Vec<&str>) = match a.first() {
-        Some(first) if !known.contains(&first.as_str()) => {
+        Some(first) if !known.contains(&first.as_str()) && denoiser_named(first).is_none() => {
             (Some(first), a[1..].iter().map(String::as_str).collect())
         }
         _ => (None, a.iter().map(String::as_str).collect()),
@@ -265,7 +312,7 @@ fn main() {
             "sam" => store.have(&SAM),
             "depth" => store.have(&DEPTH),
             "lama" => store.have(&FILL),
-            "lama-load" => false,
+            "lama-load" | "depth-load" => false,
             _ => store.have(&SAM3),
         };
         names = known.into_iter().filter(|n| have(n)).collect();
@@ -275,7 +322,7 @@ fn main() {
             let img = image::open(path).expect("the picture").to_rgb8();
             Rgb8::new(img.width() as usize, img.height() as usize, img.into_raw())
         }
-        None => made_up(),
+        None => made_up((2048, 1365)),
     };
     if let Err(why) = runtime::status() {
         eprintln!("ONNX Runtime is not to be had here: {why}");

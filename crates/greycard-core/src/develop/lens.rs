@@ -301,7 +301,7 @@ impl LensCorrection {
     /// sensor, and the gain past it is held at its value there.
     pub fn vignetting_edge(&self) -> Option<f32> {
         (self.vignetting.is_some() && self.vignetting_scale > Vignetting::CALIBRATED_RADIUS)
-            .then(|| Vignetting::CALIBRATED_RADIUS / self.vignetting_scale)
+            .then_some(Vignetting::CALIBRATED_RADIUS / self.vignetting_scale)
     }
 
     /// Whether the geometry changes: the distortion or the CA moves

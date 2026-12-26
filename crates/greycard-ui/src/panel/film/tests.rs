@@ -23,10 +23,13 @@ fn a_film_shown_reads_back_as_itself() {
         exposure: 0.45,
         halation: false,
         grain: true,
+        grain_amount: 1.35,
         filter: greycard_edit::LensFilter::Orange,
+        ..Film::default()
     };
     show_edit(&state.borrow(), &edit, &app, None);
-    assert!(app.get_film_enabled() && !app.get_film_halation());
+    assert!(app.get_film_enabled());
+    assert_eq!((app.get_film_halation(), app.get_film_grain()), (0.0, 1.35));
     assert_eq!(app.get_film_filter(), "orange");
     assert_eq!(app.get_film_negative(), "agfa_vista_200");
     assert_eq!(read_edit(&app, &edit, None).film, edit.film);
@@ -38,6 +41,96 @@ fn a_film_shown_reads_back_as_itself() {
     assert_eq!(moved.exposure, 0.7);
     // The recorded base stays through a move that is not the pair's.
     assert_eq!(moved.base, Some(-0.31));
+}
+
+/// The Halation and Grain sliders reach the edit in the one form each
+/// amount has: none is the switch off, the film's own the switch alone,
+/// and any other the number beside it. A hand-written amount the
+/// sliders cannot write is shown as it acts and kept as it is.
+#[test]
+fn the_amounts_read_in_one_form() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "agfa_vista_200".into(),
+        paper: "kodak_portra_endura".into(),
+        base: Some(-0.31),
+        ..Film::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, None);
+    assert_eq!((app.get_film_halation(), app.get_film_grain()), (1.0, 1.0));
+    for (shown, switch, amount) in [
+        (0.0, false, 1.0),
+        (0.004, false, 1.0),
+        (0.5004, true, 0.5),
+        (1.0, true, 1.0),
+        (2.0, true, 2.0),
+    ] {
+        app.set_film_halation(shown);
+        app.set_film_grain(shown);
+        let f = read_edit(&app, &edit, None).film;
+        assert_eq!((f.halation, f.halation_amount), (switch, amount), "{shown}");
+        assert_eq!((f.grain, f.grain_amount), (switch, amount), "{shown}");
+    }
+    let mut odd = edit.clone();
+    odd.film.halation = false;
+    odd.film.halation_amount = 1.5;
+    odd.film.grain_amount = 0.0;
+    show_edit(&state.borrow(), &odd, &app, None);
+    assert_eq!((app.get_film_halation(), app.get_film_grain()), (0.0, 0.0));
+    assert_eq!(read_edit(&app, &odd, None).film, odd.film);
+}
+
+/// The sliders by hand: a double-click puts each back at the film's
+/// own, from none and from past it.
+#[test]
+fn the_amount_sliders_reset_to_the_films_own() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 3000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_raw_input(true);
+    app.set_collapsed_film(false);
+    offer(&app, film::made_pack());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film = Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(0.0),
+        ..Film::default()
+    };
+    edit.film.set_halation(0.0);
+    edit.film.set_grain(1.6);
+    show_edit(&state.borrow(), &edit, &app, None);
+    state.borrow_mut().develop.edit = edit.clone();
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    let shown = |id: &str| {
+        ElementHandle::find_by_element_id(&app, id)
+            .find_map(|e| e.accessible_value())
+            .unwrap_or_else(|| panic!("{id} is drawn"))
+    };
+    for (id, was) in [
+        ("FilmSection::film-halation-slider", "0%"),
+        ("FilmSection::film-grain-slider", "160%"),
+    ] {
+        assert_eq!(shown(id), was);
+        let (at, size) = crate::testing::by_id(&app, id);
+        let (x, y) = (at.x + 30.0, at.y + size.height / 2.0);
+        crate::testing::click(&app, x, y);
+        crate::testing::click(&app, x, y);
+        crate::testing::settle(&app);
+        assert_eq!(shown(id), "100%");
+    }
+    let read = read_edit(&app, &edit, None).film;
+    assert_eq!((read.halation_held(), read.grain_held()), (1.0, 1.0));
+    assert_eq!((read.halation_amount, read.grain_amount), (1.0, 1.0));
 }
 
 /// The timers on until `done`, the match's thread given real time to
@@ -389,8 +482,8 @@ fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
         "film-paper-menu",
         "film-filter-menu",
         "film-exposure-slider",
-        "film-halation-toggle",
-        "film-grain-toggle",
+        "film-halation-slider",
+        "film-grain-slider",
     ] {
         let e = find(id).unwrap_or_else(|| panic!("{id} is drawn"));
         let y = e.absolute_position().y;

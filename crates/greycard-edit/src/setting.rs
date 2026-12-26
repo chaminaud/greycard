@@ -10,10 +10,14 @@
 //! is a setting of its own with nothing to list. Where the path stops:
 //!
 //! - At a value that is no object or list: a number, a switch, a name.
-//! - At an object whose keys differ between the two edits, or whose
-//!   `kind` or `mode` does (a tagged enum's variant, a field left out
-//!   at its default): the object is one setting, since its fields mean
-//!   nothing apart.
+//! - At an object whose `kind` or `mode` differs between the two edits
+//!   and whose keys do too: a tagged enum's variant changed, the object
+//!   one setting, since its fields mean nothing apart. A key on one
+//!   side only, the tag the same, is a field left out at its default
+//!   and moved off it, or back: a setting of its own like any other,
+//!   so how a field is written decides nothing of what is one setting.
+//!   Nor does a tag whose variants carry the same keys, or a field of
+//!   that name that is no tag (the grain's Type).
 //! - At a list, unless both are lists of the same items by `id` (the
 //!   masks, the repair patches), which are looked into item by item. A
 //!   list of those whose ids differ (an item added, removed or moved)
@@ -212,7 +216,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
 /// Shapes that differ are one setting, `mask/components`, as [`diff`]
 /// would find them: a shape carries no id, so their list is never
 /// looked into. Unless what moved with them is already one setting
-/// that holds them (the mask whose keys differ, or the adjustment).
+/// that holds them.
 fn adjustment(
     x: &crate::Adjustment,
     y: &crate::Adjustment,
@@ -248,8 +252,8 @@ fn adjustment(
 }
 
 /// `settings` with any one another of them holds left out, so each
-/// part of the edit is in one of them: a mask's opacity left out at
-/// its default makes the mask one setting, which holds its Exposure.
+/// part of the edit is in one of them: a white balance moved off As
+/// shot is one setting, which holds its Temperature moved after.
 pub fn outermost(settings: impl IntoIterator<Item = Setting>) -> Vec<Setting> {
     let all: BTreeSet<Setting> = settings.into_iter().collect();
     all.iter()
@@ -297,11 +301,20 @@ fn diff(a: &Value, b: &Value, path: Vec<Seg>, out: &mut BTreeSet<Setting>) {
         structural,
     };
     match (a, b) {
-        (Value::Object(x), Value::Object(y)) if same_shape(x, y) => {
-            for (k, v) in x {
+        (Value::Object(x), Value::Object(y)) if !variant_moved(x, y) => {
+            for k in x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))) {
                 let mut p = path.clone();
                 p.push(Seg::Key(k.clone()));
-                diff(v, &y[k], p, out);
+                match (x.get(k), y.get(k)) {
+                    (Some(v), Some(w)) => diff(v, w, p, out),
+                    // Left out at its default on one side.
+                    _ => {
+                        out.insert(Setting {
+                            path: p,
+                            structural: false,
+                        });
+                    }
+                }
             }
         }
         (Value::Array(x), Value::Array(y)) => match (ids(x), ids(y)) {
@@ -325,12 +338,16 @@ fn diff(a: &Value, b: &Value, path: Vec<Seg>, out: &mut BTreeSet<Setting>) {
     }
 }
 
-/// Whether two objects are the same kind of thing, to be looked into
-/// key by key: the same keys, and the same tag where they carry one.
-fn same_shape(x: &Map<String, Value>, y: &Map<String, Value>) -> bool {
-    x.len() == y.len()
-        && x.keys().all(|k| y.contains_key(k))
-        && ["kind", "mode"].iter().all(|t| x.get(*t) == y.get(*t))
+/// Whether two objects are two variants of a tagged enum, not to be
+/// looked into: their tag differs, and their keys with it, as each
+/// variant writes the fields it has. The same keys under another tag
+/// are looked into, the tag a setting like the rest: a field named so
+/// that is no tag (the grain's Type), or a switch between two variants
+/// of the same fields (a mask's white balance turned off, its light
+/// kept), each a control of its own.
+fn variant_moved(x: &Map<String, Value>, y: &Map<String, Value>) -> bool {
+    let same_keys = x.len() == y.len() && x.keys().all(|k| y.contains_key(k));
+    !same_keys && ["kind", "mode"].iter().any(|t| x.get(*t) != y.get(*t))
 }
 
 /// The ids of a list's items, when every item is an object with one,

@@ -1,8 +1,9 @@
 # Catches a comment, issue, discussion, or review that pastes a command
 # fetching a script from the web and running it (a "ClickFix" lure, as
 # on #756 and #760). A comment or review is minimized as spam, which a
-# maintainer undoes from its menu, and its issue or pull request is
-# labeled; a new issue, which cannot be minimized, is labeled; a new
+# maintainer undoes from its menu, its issue or pull request is labeled,
+# and the thread is warned, once a day at most, with
+# scripts/comment-guard-warning.md; a new issue, which cannot be minimized, is labeled; a new
 # discussion is only logged. Never deleted, never a block. From an
 # owner, member, or collaborator it is only logged. The rules are
 # scripts/comment-guard-rules.txt; see #766.
@@ -53,6 +54,7 @@ jobs:
         run: python3 scripts/comment-guard.py
 
       - name: Hide or label it
+        id: act
         if: steps.match.outputs.action == 'hide' || steps.match.outputs.action == 'label'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,6 +76,7 @@ jobs:
             gh api graphql \
               -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } } }' \
               -f id="$NODE_ID" > /dev/null
+            echo "hidden=true" >> "$GITHUB_OUTPUT"
             echo "Hidden as spam." >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ -n "$NUMBER" ]; then
@@ -82,3 +85,13 @@ jobs:
             gh api "repos/$GH_REPO/issues/$NUMBER/labels" -f "labels[]=$LABEL" > /dev/null
             echo "Labeled \`$LABEL\`." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Everyone watching was emailed the comment when it was posted;
+      # this reaches them the same way. Only once it is really hidden,
+      # so never in a dry run, and even if labeling it failed.
+      - name: Warn the thread
+        if: ${{ !cancelled() && steps.act.outputs.hidden == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          THREAD_ID: ${{ steps.match.outputs.thread_id }}
+        run: python3 scripts/comment-guard.py --warn

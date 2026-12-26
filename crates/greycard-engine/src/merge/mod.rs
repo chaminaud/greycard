@@ -1677,6 +1677,7 @@ fn no_learned(
     match e {
         crate::ai::NoDenoiser::Missing => crate::walk::NoLearned::Missing(model),
         crate::ai::NoDenoiser::Failed(why) => crate::walk::NoLearned::Failed(why),
+        crate::ai::NoDenoiser::Short(short) => crate::walk::NoLearned::Short(short.0),
     }
 }
 

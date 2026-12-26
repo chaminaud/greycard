@@ -79,6 +79,23 @@ pub fn found() -> Option<&'static Npu> {
         .as_ref()
 }
 
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    /// Whether this thread's machine has an NPU with Intel's provider in
+    /// every store, as a test has it; none for the machine itself.
+    static BY_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn set_by_test(npu: Option<bool>) {
+    BY_TEST.with(|b| b.set(npu));
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn by_test() -> Option<bool> {
+    BY_TEST.with(|b| b.get())
+}
+
 /// Whether [`OFF_VAR`] keeps the NPU off this run.
 pub fn off() -> bool {
     crate::runtime::switched_on(std::env::var_os(OFF_VAR).as_deref())
@@ -90,6 +107,10 @@ pub fn off() -> bool {
 /// register ([`register`]), and the NPU has not failed a tile
 /// ([`let_go`]).
 pub fn usable() -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(npu) = by_test() {
+        return npu;
+    }
     found().is_some()
         && !off()
         && !LET_GO.load(Ordering::Relaxed)
@@ -118,6 +139,10 @@ static IN_STORE: Mutex<Option<(PathBuf, Option<PathBuf>)>> = Mutex::new(None);
 /// ([`found`]), [`OFF_VAR`] does not keep it off, and `store` holds
 /// Intel's provider whole ([`Store::have_runtime_whole`]).
 pub fn offered(store: &Store) -> Option<PathBuf> {
+    #[cfg(any(test, feature = "testing"))]
+    if let Some(npu) = by_test() {
+        return npu.then(|| store.root().join("npu-by-test"));
+    }
     let plugin = crate::registry::openvino_npu()?;
     if off() || found().is_none() {
         return None;
@@ -185,6 +210,10 @@ static LET_GO: AtomicBool = AtomicBool::new(false);
 /// registered it ends through [`crate::runtime::end`], or lets it go
 /// first ([`unregister`]).
 pub fn register(library: &Path) -> Result<(), String> {
+    #[cfg(any(test, feature = "testing"))]
+    if by_test().is_some() {
+        return Ok(());
+    }
     // ONNX Runtime loaded first, as a session's build loads it: the
     // environment the plugin joins is its.
     crate::runtime::init().map_err(|why| why.to_string())?;

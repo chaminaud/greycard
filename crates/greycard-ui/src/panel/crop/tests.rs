@@ -1083,6 +1083,25 @@ fn release_at(app: &App, q: (f32, f32)) {
         });
 }
 
+/// Holding Alt during a crop rotation does not show the previous slider's
+/// clipping overlay.
+#[test]
+fn alt_in_a_turn_shows_no_clipping() {
+    let (app, _state, _worker, base) = turn_setup(1);
+    let hold = app.global::<crate::SliderHold>();
+    hold.invoke_hold(crate::AltView::Highlights);
+    hold.set_held(false);
+    let path = arc(crop_middle(&app, base), 165.0, 10.0);
+    press_through(&app, &path);
+    assert!(hold.get_held(), "turning");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: slint::platform::Key::Alt.into(),
+        });
+    assert_eq!(app.get_alt_view(), crate::AltView::None);
+    release_at(&app, *path.last().unwrap());
+}
+
 /// Culling entered in the middle of a turn puts the turn down with
 /// the other tools, the grid and the hold with it: the release after
 /// it neither ends culling nor turns anything.

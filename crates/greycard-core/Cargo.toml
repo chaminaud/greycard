@@ -36,6 +36,10 @@ tiff.workspace = true
 # file's own XMP packet keeps for it.
 flate2.workspace = true
 jxl-oxide.workspace = true
+# A JPEG XL opened as a picture (`picture/jxl.rs`), and the Brotli its
+# metadata may be under, which jxl-oxide already brings.
+jxl.workspace = true
+brotli-decompressor.workspace = true
 roxmltree.workspace = true
 
 # A HEIF read by the Mac's own decoder, ImageIO (`picture/imageio.rs`),
@@ -62,6 +66,8 @@ libc.workspace = true
 [dev-dependencies]
 # The layering test reads `cargo metadata`'s JSON.
 serde_json.workspace = true
+# JPEG XLs to read back, made in the tests.
+jixel.workspace = true
 
 [features]
 # Nikon High Efficiency (HE and HE*) raws, through rawler's JPEG XS

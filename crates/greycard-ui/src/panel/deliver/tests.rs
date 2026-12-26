@@ -1235,6 +1235,7 @@ fn the_name_line_is_the_first_frame_s_file_under_the_pattern() {
             app.get_export_name(),
             app.get_export_subfolder(),
             app.get_export_format(),
+            app.get_export_metadata(),
             "".into(),
             0,
             10,
@@ -1262,11 +1263,25 @@ fn the_name_line_is_the_first_frame_s_file_under_the_pattern() {
     assert_eq!(line(), "101.png");
     app.set_export_subfolder("".into());
     state.borrow_mut().work.export_last_folder = None;
-    assert_eq!(line(), "101.greycard.png");
+    assert_eq!(line(), "101.png");
+
+    // Under Metadata None too: only a JPEG of a raw's own name is told
+    // from the camera's by it.
+    app.set_export_metadata("None".into());
+    assert_eq!(line(), "101.png");
+    assert_eq!(shown(), "101.png");
+    app.set_export_metadata("All".into());
+
+    // The frame's title, and the file's name for one it has not got.
+    app.set_export_name("{title}".into());
+    assert_eq!(line(), "IMG_0002.png");
+    assert!(!app.invoke_export_name_refused(app.get_export_name()));
+    state.borrow_mut().sidecars[2].meta.title = "Dusk".into();
+    assert_eq!(line(), "Dusk.png");
 
     // A pattern that names no file: the frame's own name, flagged.
     app.set_export_name("{name}-{lens}".into());
-    assert_eq!(line(), "IMG_0002.greycard.png");
+    assert_eq!(line(), "IMG_0002.png");
     assert!(app.invoke_export_name_refused(app.get_export_name()));
 
     // Kept with the last settings.
@@ -1319,6 +1334,10 @@ fn a_set_is_written_under_the_name_pattern() {
     send("shoot {seq:7}-{name}", &["shoot 7-a.jpg", "shoot 8-b.jpg"]);
     send("shoot", &["shoot.jpg", "shoot-1.jpg"]);
     send("{nmae}", &["a.jpg", "b.jpg"]);
+    // Neither has a title, then one does.
+    send("{title}", &["a.jpg", "b.jpg"]);
+    state.borrow_mut().sidecars[1].meta.title = "Dusk".into();
+    send("{title} {seq:40}", &["a 40.jpg", "Dusk 41.jpg"]);
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -1861,6 +1880,55 @@ fn overwrite_names_every_file_there_and_waits_for_an_answer() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Into the frames' own folder: a file there greycard did not write is
+/// not even asked about, and one that was ours and has other bytes of
+/// the same size now stays though the question is answered Overwrite.
+/// Each export goes beside.
+#[test]
+fn in_the_own_folder_overwrite_answered_leaves_what_we_did_not_write() {
+    let app = crate::testing::window(2);
+    let dir = crate::testing::scratch_dir("overwrite-own");
+    let sources = vec![dir.join("a.png"), dir.join("b.png")];
+    for s in &sources {
+        picture(s);
+    }
+    let (theirs, retouched) = (dir.join("a.jpg"), dir.join("b.jpg"));
+    std::fs::write(&theirs, b"camera").unwrap();
+    std::fs::write(&retouched, b"ours, at first").unwrap();
+    let (state, worker) = crate::testing::state_for(&app, sources);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.picked = vec![0, 1];
+        st.work.export_last_folder = Some(dir.to_path_buf());
+        let (bytes, hash) = queue::hash_file(&retouched).unwrap();
+        let proof = queue::Proof {
+            fingerprint: None,
+            bytes: Some(bytes),
+            hash: Some(hash),
+        };
+        let edit = st.sidecars[1].current().clone();
+        assert!(st.sidecars[1].record_export(&edit, proof.record(&retouched, None, 1)));
+    }
+    std::fs::write(&retouched, b"theirs by now!").unwrap();
+    app.set_export_on_exists("Overwrite".into());
+    app.invoke_export();
+    assert!(app.get_overwrite_open());
+    assert_eq!(app.get_overwrite_title(), "b.jpg is there already");
+    app.invoke_overwrite_answered(2);
+    let start = Instant::now();
+    for name in ["a-1.jpg", "b-1.jpg"] {
+        while !dir.join(name).exists() {
+            assert!(start.elapsed() < Duration::from_secs(60), "{name} written");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"camera");
+    assert_eq!(std::fs::read(&retouched).unwrap(), b"theirs by now!");
+    assert!(worker.stop_all(Duration::from_secs(20)), "the worker stops");
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// Overwrite asks about the files the set will write, a version's
 /// included: the version's file there is asked about, and a name
 /// the set does not write is not.
@@ -2150,7 +2218,7 @@ fn the_name_line_reads_a_file_only_when_the_index_has_no_row() {
     forget_shots();
     let read = || SHOTS_READ.with(|n| *n.borrow());
     let before = read();
-    let line = |pattern: &str| name_example(&state.borrow(), pattern, "", "JPEG");
+    let line = |pattern: &str| name_example(&state.borrow(), pattern, "", "JPEG", "All");
     assert_eq!(line("{date} {camera}"), "2024-08-25 Canon EOS R5.jpg");
     // The line shows the path as the system writes it.
     assert_eq!(
@@ -2201,7 +2269,7 @@ fn an_offline_frames_name_with_ms_keeps_the_index_rows_date() {
     forget_shots();
     let read = || SHOTS_READ.with(|n| *n.borrow());
     let before = read();
-    let line = || name_example(&state.borrow(), "{date}-{ms}", "", "JPEG");
+    let line = || name_example(&state.borrow(), "{date}-{ms}", "", "JPEG", "All");
     assert_eq!(line(), "2024-08-25-000.jpg");
     assert_eq!(line(), "2024-08-25-000.jpg");
     assert_eq!(read(), before + 1, "the offline frame is read once");
@@ -2232,7 +2300,7 @@ fn time_tokens_read_milliseconds_for_indexed_and_unindexed_frames() {
     }
     forget_shots();
     let pattern = "{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}";
-    let line = || name_example(&state.borrow(), pattern, "", "JPEG");
+    let line = || name_example(&state.borrow(), pattern, "", "JPEG", "All");
     assert_eq!(line(), "20240825-003239-007.jpg");
     state.borrow_mut().current = Some(1);
     assert_eq!(line(), "20240825-003239-007.jpg");
@@ -3044,9 +3112,10 @@ fn the_embed_switch_shows_what_is_written() {
         }
     }
     // Four wide spaces in every format, grey in all but a WebP, the
-    // file in every format, and the one that does not serve: a stale
-    // name is sRGB's, and free.
-    assert_eq!(forced, 4 * 5 + 4 + 5 + 5);
+    // file in every format, and the one that does not serve; a stale
+    // name is sRGB's, and both are free but in a JPEG XL, which names
+    // its color always.
+    assert_eq!(forced, 4 * 6 + 5 + 6 + 6 + 2);
     app.set_export_format("JPEG".into());
     app.set_export_space("sRGB".into());
     app.invoke_export_sheet_changed();
@@ -5602,7 +5671,14 @@ fn choosing_a_format_moves_no_other_option_of_the_row() {
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 1400.0));
     app.set_export_open(true);
-    let formats = ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"];
+    let formats = [
+        "JPEG",
+        "PNG",
+        "TIFF 8-bit",
+        "TIFF 16-bit",
+        "WebP",
+        "JPEG XL",
+    ];
     let places = || {
         crate::testing::settle(&app);
         formats.map(|f| {
@@ -6029,7 +6105,7 @@ fn an_unlisted_frame_exports_the_words_an_open_of_it_shows() {
     let (opened, _) = greycard_edit_io::on_disk::load_sidecar_said(
         &source,
         Some(greycard_edit::Placement::Beside),
-        Default::default(),
+        &Default::default(),
         greycard_edit_io::on_disk::frame_shape,
         greycard_edit_io::on_disk::Lift::Read,
     );
@@ -6095,7 +6171,7 @@ fn an_unlisted_frames_read_for_its_words_never_opens_the_raw() {
     let before = reads_of(&raw);
     let (opened, _) = greycard_edit_io::on_disk::read_sidecar_fresh(
         &raw,
-        Default::default(),
+        &Default::default(),
         greycard_edit_io::on_disk::frame_shape,
         greycard_edit_io::on_disk::Lift::Left,
     );
@@ -6221,7 +6297,7 @@ fn an_unread_frame_exports_the_words_inside_its_file() {
     {
         let mut st = state.borrow_mut();
         st.window.write_sidecars = true;
-        let held = crate::rows::from_row(&source, &row, true, Default::default());
+        let held = crate::rows::from_row(&source, &row, true, &Default::default());
         st.sidecars[0] = held.sidecar;
         st.from_row[0] = held.from_row;
     }

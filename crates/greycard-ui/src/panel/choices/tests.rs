@@ -192,7 +192,7 @@ fn edit_in_past_the_window_opens_all_apps() {
     // The export written: handed to the app found.
     let set = state.borrow().work.exporting.clone().expect("the set");
     let source = state.borrow().files[0].clone();
-    let out = PathBuf::from("/nowhere/IMG_0000-edit.greycard.tif");
+    let out = PathBuf::from("/nowhere/IMG_0000-edit.tif");
     crate::panel::edit_in::LAUNCHED.with(|l| l.borrow_mut().clear());
     crate::panel::deliver::deliver(
         &app,

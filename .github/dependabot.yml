@@ -5,7 +5,9 @@ updates:
   # major we chose only: a major is a step taken on purpose, with the
   # artifact pair moved together.
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/signpath
     schedule:
       interval: weekly
     ignore:

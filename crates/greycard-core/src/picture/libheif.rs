@@ -1913,7 +1913,7 @@ mod made_here {
             };
             assert!(super::super::is_picture_path(&path), "{name}");
             assert!(crate::decode::is_frame_path(&path), "{name}");
-            assert_eq!(super::super::is_hdr_heif_file(&path), !opens, "{name}");
+            assert_eq!(super::super::is_hdr_file(&path), !opens, "{name}");
             let by_bytes = super::super::decode_picture(&bytes);
             let by_path = super::super::decode_picture_path(&path);
             let stance = super::super::stance_path(&path);

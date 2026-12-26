@@ -165,7 +165,8 @@ fn reflect(i: isize, n: usize) -> usize {
 /// Separable convolution with `k` along rows and then columns,
 /// reflect-101 borders. Each output sums its taps in index order.
 fn lowpass(src: &Plane, k: &[f64]) -> Plane {
-    let rows = lowpass_rows(src, k);
+    let mut rows = Plane::zeros(src.width, src.height);
+    lowpass_rows(src, k, &mut rows);
     let mut out = Plane::zeros(src.width, src.height);
     out.data
         .par_chunks_mut(src.width)
@@ -174,11 +175,11 @@ fn lowpass(src: &Plane, k: &[f64]) -> Plane {
     out
 }
 
-/// The first half of [`lowpass`]: along the rows.
-fn lowpass_rows(src: &Plane, k: &[f64]) -> Plane {
-    let (w, h) = (src.width, src.height);
+/// The first half of [`lowpass`]: along the rows, into `rows`, whatever
+/// it held.
+fn lowpass_rows(src: &Plane, k: &[f64], rows: &mut Plane) {
+    let w = src.width;
     let half = k.len() / 2;
-    let mut rows = Plane::zeros(w, h);
     rows.data
         .par_chunks_mut(w)
         .enumerate()
@@ -187,11 +188,16 @@ fn lowpass_rows(src: &Plane, k: &[f64]) -> Plane {
             let pad: Vec<f64> = (0..w + 2 * half)
                 .map(|i| row[reflect(i as isize - half as isize, w)])
                 .collect();
-            for (x, o) in out.iter_mut().enumerate() {
-                *o = k.iter().zip(&pad[x..]).map(|(kv, v)| kv * v).sum();
+            // A tap at a time over the whole row, which the compiler can
+            // vectorize: a pixel's sum still takes its taps in index order.
+            // It starts at -0.0, the zero that changes no term's sign.
+            out.fill(-0.0);
+            for (t, &kv) in k.iter().enumerate() {
+                for (o, v) in out.iter_mut().zip(&pad[t..]) {
+                    *o += kv * v;
+                }
             }
         });
-    rows
 }
 
 /// The second half of [`lowpass`] for row `y` alone, from what
@@ -1460,12 +1466,38 @@ impl Windows {
     }
 }
 
-/// What one prior makes of the whole frame.
+/// What one prior makes of the whole frame, and the scratch it is made
+/// in: a prior writes it over the last one's, so the bank asks for it
+/// once. Every value is written before it is read, so nothing is cleared
+/// in between.
 struct Hypothesis {
     c1: Plane,
     c2: Plane,
-    /// When asked for: `m·(G⁻¹m)` per pixel, and `log det G` per pixel.
-    energy: Option<(Plane, f64)>,
+    /// When asked for: `m·(G⁻¹m)` per pixel, and room for its lowpass
+    /// along the rows.
+    energy: Option<[Plane; 2]>,
+    /// Two windows solved ([`Ready::solve_window`]).
+    solved: [Vec<(CB, CB, CB)>; 2],
+    /// A window's spectrum and then its picture, and the transform's
+    /// columns.
+    z: Vec<CB>,
+    cols: Vec<CB>,
+}
+
+impl Hypothesis {
+    /// Room for a frame of `w × h` in the windows `win`.
+    fn room(win: &Windows, w: usize, h: usize, energy: bool) -> Hypothesis {
+        let held = win.each.first().map_or(0, |(_, s)| s.len()) * 36;
+        let window = win.tw * win.th;
+        Hypothesis {
+            c1: Plane::zeros(w, h),
+            c2: Plane::zeros(w, h),
+            energy: energy.then(|| [Plane::zeros(w, h), Plane::zeros(w, h)]),
+            solved: [vec![(ZB, ZB, ZB); held], vec![(ZB, ZB, ZB); held]],
+            z: vec![ZB; window],
+            cols: vec![ZB; window],
+        }
+    }
 }
 
 /// Copies a window's core, `(x0, y0)` in the frame, from the picture
@@ -1541,44 +1573,42 @@ fn kept(
 }
 
 /// The least-squares estimate under `prior`, window by window, two
-/// windows at a time so their `G⁻¹m` go back in one transform.
-fn hypothesis(m: &Plane, tile: &Tile, prior: &Prior, win: &Windows, energy: bool) -> Hypothesis {
+/// windows at a time so their `G⁻¹m` go back in one transform, into
+/// `out`. The return is `log det G` per pixel.
+fn hypothesis(m: &Plane, tile: &Tile, prior: &Prior, win: &Windows, out: &mut Hypothesis) -> f64 {
     let (w, h) = (m.width, m.height);
     let (sx, sy, tw, th) = (win.sx, win.sy, win.tw, win.th);
     let mg = MARGIN as isize;
     let ready = Ready::new(prior, &tile.shifted(-mg, -mg), tw, th);
-    let mut c1 = Plane::zeros(w, h);
-    let mut c2 = Plane::zeros(w, h);
-    let mut e = energy.then(|| Plane::zeros(w, h));
-    let held = win.each.first().map_or(0, |(_, s)| s.len()) * 36;
-    let mut solved = [vec![(ZB, ZB, ZB); held], vec![(ZB, ZB, ZB); held]];
-    let mut z = vec![ZB; tw * th];
-    let mut cols = vec![ZB; tw * th];
+    let Hypothesis {
+        c1,
+        c2,
+        energy,
+        solved,
+        z,
+        cols,
+    } = out;
     for pair in win.each.chunks(2) {
-        for ((at, sets), out) in pair.iter().zip(&mut solved) {
+        for ((at, sets), out) in pair.iter().zip(solved.iter_mut()) {
             ready.solve_window(sets, out);
-            ready.chroma(out, &mut z);
+            ready.chroma(out, z);
             let keep = kept(std::iter::once(*at), (w, h), (sx, sy));
-            win.fft.run_with(&mut z, &mut cols, true, Some(keep));
-            put_chroma(&mut c1, &mut c2, *at, (sx, sy, tw), &z);
+            win.fft.run_with(z, cols, true, Some(keep));
+            put_chroma(c1, c2, *at, (sx, sy, tw), z);
         }
-        if let Some(e) = &mut e {
-            let [first, second] = &solved;
+        if let Some([e, _]) = energy {
+            let [first, second] = &*solved;
             let second = (pair.len() == 2).then_some(second.as_slice());
-            ready.energies(first, second, &mut z);
+            ready.energies(first, second, z);
             let keep = kept(pair.iter().map(|(at, _)| *at), (w, h), (sx, sy));
-            win.fft.run_with(&mut z, &mut cols, true, Some(keep));
+            win.fft.run_with(z, cols, true, Some(keep));
             let part: [fn(CB) -> f64; 2] = [|v| f64::from(v.re), |v| f64::from(v.im)];
             for ((at, _), part) in pair.iter().zip(part) {
-                put(e, *at, (sx, sy, tw), &z, |v, i| part(v) * m.data[i]);
+                put(e, *at, (sx, sy, tw), z, |v, i| part(v) * m.data[i]);
             }
         }
     }
-    Hypothesis {
-        c1,
-        c2,
-        energy: e.map(|e| (e, ready.logdet)),
-    }
+    ready.logdet
 }
 
 /// The separation's two chrominances under several priors at once,
@@ -1594,28 +1624,43 @@ fn separate_bank(
     sel: &Selection,
     give_way: &dyn Fn() -> bool,
 ) -> Option<(Plane, Plane)> {
-    let (w, h) = (m.width, m.height);
     let win = Windows::of(m);
     if let [only] = priors {
-        let Hypothesis { c1, c2, .. } = hypothesis(m, tile, only, &win, false);
-        return Some((c1, c2));
+        let mut held = Hypothesis::room(&win, m.width, m.height, false);
+        hypothesis(m, tile, only, &win, &mut held);
+        return Some((held.c1, held.c2));
     }
+    weighed(m, tile, priors, sel, &win, |_| give_way())
+}
+
+/// [`separate_bank`] for more than one prior. `give_way` is handed what
+/// the prior before left, which the next writes over.
+fn weighed(
+    m: &Plane,
+    tile: &Tile,
+    priors: &[Prior],
+    sel: &Selection,
+    win: &Windows,
+    mut give_way: impl FnMut(&mut Hypothesis) -> bool,
+) -> Option<(Plane, Plane)> {
+    let (w, h) = (m.width, m.height);
     let kernel = gaussian_kernel(sel.sigma);
     let n = w * h;
     // Per pixel: the best score, and the weighted sums of C1, C2 and
     // the weights against it.
     let mut best = vec![f64::INFINITY; n];
     let mut sums = vec![[0.0f64; 3]; n];
+    let mut held = Hypothesis::room(win, w, h, true);
     for prior in priors {
-        if give_way() {
+        if give_way(&mut held) {
             return None;
         }
-        let Hypothesis { c1, c2, energy } = hypothesis(m, tile, prior, &win, true);
-        let (e, logdet) = energy.expect("energy was asked for");
+        let logdet = hypothesis(m, tile, prior, win, &mut held);
+        let Hypothesis { c1, c2, energy, .. } = &mut held;
+        let [e, rows] = energy.as_mut().expect("energy was asked for");
         // The lowpass along the columns is taken a row at a time and
         // weighed at once, so the level is never a plane of its own.
-        let rows = lowpass_rows(&e, &kernel);
-        drop(e);
+        lowpass_rows(e, &kernel, rows);
         let half = 0.5 * sel.sharp;
         best.par_chunks_mut(w)
             .zip(sums.par_chunks_mut(w))
@@ -1623,7 +1668,7 @@ fn separate_bank(
             .for_each_init(
                 || vec![0.0; w],
                 |level, (y, (best, sums))| {
-                    lowpass_column(&rows, &kernel, y, level);
+                    lowpass_column(rows, &kernel, y, level);
                     let (c1, c2) = (c1.row(y), c2.row(y));
                     for (x, (best, sum)) in best.iter_mut().zip(sums).enumerate() {
                         let s = level[x].max(1e-30).ln() + logdet;
@@ -1654,8 +1699,8 @@ fn separate_bank(
                 },
             );
     }
-    let mut c1 = Plane::zeros(w, h);
-    let mut c2 = Plane::zeros(w, h);
+    // The result goes where the last prior's chroma was.
+    let Hypothesis { mut c1, mut c2, .. } = held;
     c1.data
         .par_iter_mut()
         .zip(c2.data.par_iter_mut())
@@ -2998,6 +3043,55 @@ mod tests {
         assert_eq!(reflect(0, 1), 0);
     }
 
+    /// The rows' lowpass, a tap at a time over the row, is the sum of a
+    /// pixel's taps in index order to the last bit, a zero's sign with it.
+    #[test]
+    fn the_rows_lowpass_sums_each_pixel_s_taps_in_order() {
+        let one_at_a_time = |src: &Plane, k: &[f64]| -> Vec<u64> {
+            let half = k.len() as isize / 2;
+            let mut out = Vec::new();
+            for y in 0..src.height {
+                let row = src.row(y);
+                for x in 0..src.width as isize {
+                    let taps = k.iter().zip(x - half..);
+                    let sum: f64 = taps.map(|(kv, i)| kv * row[reflect(i, src.width)]).sum();
+                    out.push(sum.to_bits());
+                }
+            }
+            out
+        };
+        for sigma in [1.0, 2.0, 6.0, SLOW] {
+            let k = gaussian_kernel(sigma);
+            // Shorter than every kernel, than the longer ones, and longer
+            // than all of them.
+            for width in [1, 5, 31, 1031] {
+                // Magnitudes far apart and both signs, so a sum taken in
+                // another order rounds to other bits. The last row is all
+                // negative zeros.
+                let height = 4;
+                let mut data: Vec<f64> = (0..width * height)
+                    .map(|i| (i as f64 * 1.7).sin() * 10f64.powi((i * 7 % 13) as i32 - 6))
+                    .collect();
+                data[width * (height - 1)..].fill(-0.0);
+                let src = Plane {
+                    width,
+                    height,
+                    data,
+                };
+                // Whatever the plane held is written over.
+                let mut rows = Plane {
+                    width,
+                    height,
+                    data: vec![f64::NAN; width * height],
+                };
+                lowpass_rows(&src, &k, &mut rows);
+                let bits: Vec<u64> = rows.data.iter().map(|v| v.to_bits()).collect();
+                assert_eq!(bits, one_at_a_time(&src, &k), "sigma {sigma}, {width} wide");
+                assert_eq!(bits[width * (height - 1)], (-0.0f64).to_bits());
+            }
+        }
+    }
+
     #[test]
     fn the_search_finds_a_prior_at_least_as_probable_as_its_start() {
         let tile = xtrans_tile();
@@ -3159,6 +3253,63 @@ mod tests {
         assert_eq!(asks, bank(Prior::default()).len() + 3);
         let whole = demosaic_mimizan(&mosaic, w, h, &pattern, gains).expect("whole");
         assert_eq!(out, Some(whole));
+    }
+
+    /// What a prior leaves in the bank's buffers does not reach the next:
+    /// filled with NaN between the priors, or asked for anew for each,
+    /// they give the bank's result to the bit.
+    #[test]
+    fn a_prior_reads_nothing_the_one_before_left() {
+        let tile = xtrans_tile();
+        let priors: Vec<Prior> = bank(Prior::default()).into_iter().step_by(7).collect();
+        assert_eq!(priors.len(), 3);
+        let sel = Selection::default();
+        // An odd number of windows, whose last goes back without a second,
+        // and an even one, each with a last window cut by the frame. One
+        // window alone never writes the second's room.
+        for (w, h, count) in [(2 * TILE + 34, 42, 3), (42, TILE + 34, 2), (44, 38, 1)] {
+            let m = Plane {
+                width: w,
+                height: h,
+                data: (0..w * h)
+                    .map(|i| 0.4 + 0.2 * (i as f64 * 0.7).sin() + (i % 13) as f64 * 0.01)
+                    .collect(),
+            };
+            let win = Windows::of(&m);
+            assert_eq!(win.each.len(), count);
+            let bits = |planes: Option<(Plane, Plane)>| -> Vec<u64> {
+                let (c1, c2) = planes.expect("never told to give way");
+                c1.data
+                    .iter()
+                    .chain(&c2.data)
+                    .map(|v| v.to_bits())
+                    .collect()
+            };
+            let kept = bits(separate_bank(&m, &tile, &priors, &sel, &|| false));
+            let fresh = weighed(&m, &tile, &priors, &sel, &win, |held| {
+                *held = Hypothesis::room(&win, w, h, true);
+                false
+            });
+            assert!(
+                kept == bits(fresh),
+                "{count} windows, buffers asked for anew"
+            );
+            let fouled = weighed(&m, &tile, &priors, &sel, &win, |held| {
+                let nan = CB::new(B::NAN, B::NAN);
+                let [e, rows] = held.energy.as_mut().expect("energy");
+                for plane in [&mut held.c1, &mut held.c2, e, rows] {
+                    plane.data.fill(f64::NAN);
+                }
+                for solved in &mut held.solved {
+                    solved.fill((nan, nan, nan));
+                }
+                held.z.fill(nan);
+                held.cols.fill(nan);
+                false
+            });
+            assert!(kept == bits(fouled), "{count} windows, buffers of NaN");
+            assert!(kept.iter().all(|v| f64::from_bits(*v).is_finite()));
+        }
     }
 
     #[test]

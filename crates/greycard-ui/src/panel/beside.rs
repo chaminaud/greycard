@@ -751,6 +751,8 @@ fn original_view(
         source: kind.lifted(original),
         profile_tone: tone,
         source_turn: 0,
+        // A fill is the edit's: the Original's corners are empty.
+        past: crate::render::PastEdge::Empty,
         ..view.clone()
     }
 }
@@ -1079,6 +1081,7 @@ mod tests {
         view.canvas = [0.2, 0.2, 0.2];
         view.show_mask = Some(0);
         view.show_sharpen = true;
+        view.past = crate::render::PastEdge::Filled;
         view.white = [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let white = [[1.1, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.9]];
         let original = original_view(&view, &Edit::default(), finish::Source::SCENE, None, white);
@@ -1092,6 +1095,7 @@ mod tests {
         assert_eq!(original.show_mask, None);
         assert!(!original.show_sharpen);
         assert!(original.locals.is_empty());
+        assert_eq!(original.past, crate::render::PastEdge::Empty);
     }
 
     /// A tool on the picture, or another view, turns the view off; Y
@@ -1547,6 +1551,7 @@ mod tests {
                 kind: finish::Source::SCENE,
                 tone: None,
                 lag: 0,
+                past: Default::default(),
             },
         );
         tweak(&mut view);

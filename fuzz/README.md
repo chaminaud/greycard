@@ -1,7 +1,7 @@
 # Fuzzing
 
-libFuzzer targets, through cargo-fuzz, over the text (and two binary
-formats) greycard reads from files it did not write. Each target asserts
+libFuzzer targets, through cargo-fuzz, over the text (and a few
+binary formats) greycard reads from files it did not write. Each target asserts
 more than "never panics": whatever a reader accepts writes as JSON (or
 XMP, or filter text) and reads back the same, so a value the editor
 can read but not write again, such as a float that is not finite, is a
@@ -30,6 +30,7 @@ crash.
 | `dng_shape`          | a DNG's tags to its raw image's size, the read held to a cap |
 | `dng_preview_pieces` | a DNG's preview from its pieces, matched to the whole file's |
 | `half_copy`          | a raw's bytes to whether it looks half-copied, never a panic |
+| `jxl_picture`        | a JPEG XL opened as a picture, its samples finite            |
 
 The seeds in `corpus/<target>/seed-*` are taken from the crates' own
 tests and fixtures (`canon_modes`'s notes by the core's ignored

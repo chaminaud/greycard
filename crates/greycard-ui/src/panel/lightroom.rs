@@ -109,6 +109,8 @@ fn options(st: &State, app: &App, write: bool) -> Option<lrcat::Options> {
         library: st.views.index_path.clone()?,
         sidecars_in_folder: st.window.placement == greycard_edit::Placement::Folder,
         no_creations: !app.get_lr_creations(),
+        // Asked on the import's thread, of the folders it finds.
+        on_own_disks: Some(greycard_ui::mounts::on_own_disks),
     })
 }
 
@@ -809,11 +811,12 @@ pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, 
         whose: whose.to_string(),
     };
     let (write, fresh) = (st.window.sidecars(), st.window.fresh());
+    let xmp = st.window.xmp_sidecars;
     drop(st);
     #[cfg(test)]
     {
         let _ = app;
-        REREADS.with(|q| q.borrow_mut().push((reread, paths, write, fresh)));
+        REREADS.with(|q| q.borrow_mut().push((reread, paths, write, fresh, xmp)));
     }
     #[cfg(not(test))]
     {
@@ -821,7 +824,7 @@ pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, 
         let spawned = std::thread::Builder::new()
             .name("greycard written sidecars read".into())
             .spawn(move || {
-                let results = read_written(paths, write, fresh);
+                let results = read_written(paths, write, &fresh, xmp);
                 let _ = weak.upgrade_in_event_loop(move |app| {
                     let Some(state) = STATE.with(|s| s.borrow().clone()) else {
                         return;
@@ -861,7 +864,8 @@ pub(crate) struct Reread {
 fn read_written(
     paths: Vec<PathBuf>,
     write: Option<greycard_edit::Placement>,
-    fresh: greycard_edit_io::on_disk::Fresh,
+    fresh: &greycard_edit_io::on_disk::Fresh,
+    xmp: bool,
 ) -> Vec<(PathBuf, crate::rows::Held)> {
     let started = Instant::now();
     let none = vec![None; paths.len()];
@@ -872,6 +876,7 @@ fn read_written(
         fresh,
         None,
         greycard_edit_io::on_disk::frame_shape,
+        xmp,
     );
     tracing::debug!(
         "{} written sidecar(s) read on the pool in {:.1} ms",
@@ -954,6 +959,7 @@ type QueuedReread = (
     Vec<PathBuf>,
     Option<greycard_edit::Placement>,
     greycard_edit_io::on_disk::Fresh,
+    bool,
 );
 
 #[cfg(test)]
@@ -968,8 +974,8 @@ thread_local! {
 pub(crate) fn land_rereads(state: &Rc<Shared>, app: &App) -> usize {
     let queued: Vec<QueuedReread> = REREADS.with(|q| q.borrow_mut().drain(..).collect());
     let n = queued.len();
-    for (reread, paths, write, fresh) in queued {
-        let results = read_written(paths, write, fresh);
+    for (reread, paths, write, fresh, xmp) in queued {
+        let results = read_written(paths, write, &fresh, xmp);
         reread_landed(state, app, reread, results);
     }
     n
@@ -1603,6 +1609,7 @@ mod tests {
         land_now(&state, &app);
         // The write as Write runs it, landed.
         let opts = write_options(&mut state.borrow_mut(), &app).unwrap();
+        assert!(opts.on_own_disks.is_some(), "the disks are asked");
         let report = lrcat::import_with(&catalog, &opts, &mut |_| {}).map_err(|e| e.to_string());
         let keys = keys_of(&report);
         wrote(&state, &app, report, keys);

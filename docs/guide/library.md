@@ -91,7 +91,9 @@ In the grid:
   to two frames across. greycard remembers the size. To type one, or to
   stop the wheel resizing, see [Settings](settings.md#cell-size).
 - A color label tints the whole cell, in the grid and in the
-  filmstrip.
+  filmstrip. A filmstrip cell with no lines (see
+  [The filmstrip's layout](#the-filmstrips-layout)) shows it as a thin
+  colored line under the thumbnail.
 - Every row of the grid is the same height. A picture sits in the
   middle of its square, so the rows stay where they are while the
   pictures come in.
@@ -139,8 +141,10 @@ the window's green button does.
 
 ### Thumbnails show the edit
 
-An edited frame shows its edit in the filmstrip, the grid, the Loupe
-and Compare, not the camera's JPEG. Reset a frame's edit and the
+An edited frame shows its edit in the filmstrip and the grid, not the
+camera's JPEG. Library's Loupe and Compare show the camera's JPEG
+until **Picture** is set to **Developed**
+([Culling](culling.md#the-picture)). Reset a frame's edit and the
 camera's picture comes back. To reset several at once, select them,
 right-click one and choose **Reset to original**: each edited frame
 goes back to its Original in one step, which its history can undo.
@@ -158,7 +162,9 @@ left.
 ### What a thumbnail shows
 
 A thumbnail is the same in the grid and the filmstrip, three lines
-deep:
+deep. The filmstrip can hide its two lines of text, or drop the tiles
+for the frames alone (see
+[The filmstrip's layout](#the-filmstrips-layout)).
 
 - **Above the picture,** the file's name without its extension, cut
   short to the cell, and at its right the file's kind from its
@@ -219,8 +225,8 @@ Moving rejects, Move back and deleting take the JPEG with its raw, and
 the delete menu counts the JPEGs. An export writes the raw's develop.
 
 Culling shows the camera's JPEG when it is at least as large as the
-preview inside the raw, and the status line says "the camera's JPEG
-beside the raw". A JPEG with no raw of its name beside it is a frame
+preview inside the raw, and a label on it says "JPEG beside the raw".
+A JPEG with no raw of its name beside it is a frame
 of its own. An Olympus or OM System High Res Shot saves its merge as
 `.ORF` and one single frame as `.ORI`: both are frames, and the
 camera's JPEG goes with the `.ORF`.
@@ -445,7 +451,7 @@ they change as you tick values elsewhere.
 
 Click a column's name to show another facet in it: **Camera**,
 **Lens**, **File type** (**Raw**, **JPEG**, **PNG**, **TIFF**,
-or **HEIF** where greycard can open one, from the file's name), **Style** (the camera's picture style), **ISO**,
+**JPEG XL**, or **HEIF** where greycard can open one, from the file's name), **Style** (the camera's picture style), **ISO**,
 **Focal length**, **Date**, or **Keyword**. The same menu has
 **Remove column**. **+** after the last column adds one, up to six.
 greycard remembers the columns you chose.
@@ -504,6 +510,20 @@ row.
 and its bar together. Click the handle along the bottom edge or press
 **F6** to bring them back.
 
+### The filmstrip's layout
+
+**Right-click** the filmstrip's bar (outside its buttons), empty space in the strip, or a thumbnail (under **Filmstrip**) to choose the filmstrip layout and what each thumbnail displays. **View › Filmstrip** in the menu bar and [Settings › Filmstrip](settings.md#filmstrip) offer the same options.
+
+- **Flexible-width tiles** (default) adapts each tile's width to its frame's aspect ratio, with the file name above and stars and flags below. Narrow frames keep a minimum width so text and controls still fit.
+- **Fixed-width tiles** gives every frame the same tile width so the row aligns evenly. It fits slightly fewer frames.
+- **Edge-to-edge** places frames side by side at their own aspect ratios with no text rows above or below. It fits the most frames in the least height.
+- **File names** shows or hides the top line on tile layouts. Hiding it makes the filmstrip shorter and gives more room to the viewport. Under Edge-to-edge it is off and greyed out, and your previous setting returns when you switch back to tiles.
+- **Ratings and flags** chooses where stars and flags appear: **Below the frame**, **On the frame**, or **Hidden**. Choosing On the frame or Hidden makes a tile filmstrip shorter. Under Edge-to-edge, Below the frame is greyed out because there is no space below the thumbnail, so ratings and flags appear on the frame instead. Your previous setting returns when you switch back to tiles.
+- **Edit badges** shows or hides the status icons in each thumbnail's top-right corner (edits, crops, denoising, and collections) in every layout.
+- **Divider lines** shows or hides the thin 1 px divider between neighboring thumbnails.
+
+When placed on the frame, ratings and flags appear in the bottom-left corner as a compact count and star (**4★**) for display only. Use keyboard shortcuts, the right-click menu, or the filmstrip bar controls to change ratings and flags (including while hidden). Whenever there is no row below the frame, a stack's button moves to the bottom-right corner of the thumbnail so stacks remain clickable.
+
 ### The filmstrip filter
 
 The filter button at the right end of the filmstrip bar opens a menu
@@ -540,7 +560,7 @@ You can also type tests, with no spaces inside them:
 | `date` | A year, month or day: `date:2026-09`, `date<=2026-09-21` |
 | `flag` | `pick`, `reject` or `none` |
 | `label` | `red`, `yellow`, `green`, `blue`, `purple` or `none` |
-| `kind` | `raw`, `jpeg`, `png`, `tiff`, or, where greycard can open one, `heif`: `kind:raw`, `kind!=jpeg` |
+| `kind` | `raw`, `jpeg`, `png`, `tiff`, `jxl`, or, where greycard can open one, `heif`: `kind:raw`, `kind!=jpeg` |
 | `has:versions` | Frames with at least one version |
 
 The tests are:
@@ -689,6 +709,10 @@ that is offline or not answering, or one in a folder the library has
 not finished reading. The item is not offered while the library is
 being indexed.
 
+That lets them go from the collection alone. To clear every missing
+frame out of the library's records, see
+[Settings](settings.md#missing-frames).
+
 ### Versions in a collection
 
 A [version of a frame](presets-and-history.md#versions-of-a-frame)
@@ -775,7 +799,7 @@ read either way. A reject with no stars is written as a rating of -1, as
 Bridge and darktable spell it; a pick is written in a field of
 greycard's own that other apps do not read.
 
-A JPEG, TIFF, or DNG that another program saved its title, caption,
+A JPEG, TIFF, JPEG XL, or DNG that another program saved its title, caption,
 keywords, rating, or label inside shows them too. An `.xmp` beside the
 file is read in their place, and what you set in greycard stays.
 

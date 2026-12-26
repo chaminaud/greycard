@@ -215,6 +215,12 @@ pub(crate) fn released(st: &mut State, app: &App) -> bool {
     true
 }
 
+/// Another frame opens under a held stroke: it ends where it was, still
+/// waiting on its own frame, and the pointer paints nothing on the next.
+pub(crate) fn stroke_dropped(st: &mut State) {
+    st.develop.painted.under_way = false;
+}
+
 /// Esc: what is painted on the open frame let go, the stroke under way
 /// with it, and kept for an undo right after; the tool stays in hand.
 pub(crate) fn discard(st: &mut State, app: &App) {

@@ -294,6 +294,27 @@ impl Clipping {
         }
         Some(chans.map(|c| if c { 0xff } else { 0x00 }))
     }
+
+    /// Convert an encoded RGB color to its per-channel clipping view
+    /// (`View::clipping`). Highlights render on black (each clipped channel is
+    /// lit: white when all three clip, red when only R clips). Shadows render on
+    /// white (each clipped channel is zeroed: black when all three clip, cyan
+    /// when only R clips).
+    pub fn view(c: [f32; 3], end: ClipEnd) -> [u8; 3] {
+        c.map(|v| match end {
+            ClipEnd::Highlights if level(v) == LEVELS - 1 => 0xff,
+            ClipEnd::Highlights => 0,
+            ClipEnd::Shadows if level(v) == 0 => 0,
+            ClipEnd::Shadows => 0xff,
+        })
+    }
+}
+
+/// Output range endpoint shown by [`Clipping::view`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipEnd {
+    Highlights,
+    Shadows,
 }
 
 /// The Rec.709 luma of an encoded color, the Y the vectorscope's Cb
@@ -434,6 +455,24 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn the_clipping_view_shows_each_channel_at_its_end() {
+        let view = |c, end| Clipping::view(c, end);
+        use ClipEnd::{Highlights, Shadows};
+        // Highlights: clipped channels lit on black.
+        assert_eq!(view([1.0; 3], Highlights), [0xff; 3]);
+        assert_eq!(view([1.0, 0.5, 0.0], Highlights), [0xff, 0, 0]);
+        assert_eq!(view([1.0, 1.0, 0.99], Highlights), [0xff, 0xff, 0]);
+        assert_eq!(view([0.0; 3], Highlights), [0; 3]);
+        // Shadows: clipped channels zeroed on white.
+        assert_eq!(view([0.0; 3], Shadows), [0; 3]);
+        assert_eq!(view([0.0, 0.5, 1.0], Shadows), [0, 0xff, 0xff]);
+        assert_eq!(view([1.0; 3], Shadows), [0xff; 3]);
+        // Matches 8-bit histogram bin rounding.
+        assert_eq!(view([254.6 / 255.0; 3], Highlights), [0xff; 3]);
+        assert_eq!(view([0.4 / 255.0; 3], Shadows), [0; 3]);
     }
 
     #[test]

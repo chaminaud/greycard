@@ -446,7 +446,7 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, id: &str, was: Option<usize
     cull.versions_of = None;
     cull.stack_of = Some(id.to_string());
     cull.set = Some(set);
-    cull.status.clear();
+    cull.line_for = None;
     app.set_compare(up as i32);
     if changed {
         st.develop.zoom = 0.0;

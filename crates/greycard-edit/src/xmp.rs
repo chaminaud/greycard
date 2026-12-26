@@ -5,6 +5,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use greycard_core::raw::Orientation;
+
+use crate::meta::Meta;
+
 /// What was last taken from the XMP beside a frame: which file it
 /// was, how long it was, and a hash of its bytes.
 ///
@@ -17,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// XMP that happens to be newer, and a folder copied without `-p`
 /// would have neither. A hash compares the XMP to itself, and
 /// survives the copy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Adopted {
     /// The name, not the path: a folder that moves keeps its mark.
     pub file: String,
@@ -41,7 +45,87 @@ pub struct Adopted {
     /// once, while the frame's are still what that build read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paths: bool,
+    /// The packet says how the frame stands, and the camera's own tag could
+    /// not be read to take the turn out of it: the frame's quarter turns
+    /// then. Its turn is still to be taken, by the first read or save that
+    /// has the tag, unless the frame was turned here since. An earlier
+    /// build drops the key, and leaves the turn untaken as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unturned: Option<u8>,
+    /// What the packet said, laid over the frame's own meta where it was
+    /// silent, so a field it says later is a change there: what a save
+    /// that finds the file changed since tells its own changes by
+    /// ([`Meta::rebased`]). Not written, not part of equality; none in a
+    /// mark only read from a sidecar.
+    #[serde(skip)]
+    pub said: Option<Box<Meta>>,
+    /// How the packet said the frame stands (`tiff:Orientation`), kept
+    /// as [`Self::said`] is and for the same: none where it was silent.
+    #[serde(skip)]
+    pub stood: Option<Orientation>,
 }
+
+/// What a frame and the XMP beside it last agreed on, which a save that
+/// finds the file changed since tells its own changes from the other
+/// program's by.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Base {
+    pub meta: Meta,
+    /// How the packet said the frame stands, where that is known.
+    pub stood: Option<Orientation>,
+    /// The frame's quarter turns as the file was last looked at, for
+    /// where it is not.
+    pub quarters: u8,
+}
+
+impl Base {
+    /// `read`, the frame as the file was last looked at, with what the
+    /// file's `mark` says it said over it; none when neither says.
+    pub fn of(mark: Option<&Adopted>, read: Option<&Base>) -> Option<Base> {
+        let said = mark.and_then(|m| m.said.as_deref());
+        let stood = mark.and_then(|m| m.stood);
+        let unturned = mark.and_then(|m| m.unturned);
+        if said.is_none() && stood.is_none() && unturned.is_none() {
+            return read.cloned();
+        }
+        let mut base = read.cloned().unwrap_or_default();
+        if let Some(said) = said {
+            base.meta.clone_from(said);
+        }
+        match unturned {
+            Some(quarters) => (base.stood, base.quarters) = (stood, quarters % 4),
+            None => base.stood = stood.or(base.stood),
+        }
+        Some(base)
+    }
+}
+
+/// What a save of the XMP took of another program's: the meta written,
+/// and the frame's quarter turns where that program turned it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Taken {
+    pub meta: Meta,
+    pub quarters: Option<u8>,
+}
+
+impl PartialEq for Adopted {
+    fn eq(&self, other: &Self) -> bool {
+        let Adopted {
+            file: _,
+            len: _,
+            hash: _,
+            place,
+            paths,
+            unturned,
+            said: _,
+            stood: _,
+        } = self;
+        self.same_file(other)
+            && (*place, *paths, *unturned) == (other.place, other.paths, other.unturned)
+    }
+}
+
+impl Eq for Adopted {}
 
 impl Adopted {
     /// The mark for the packet `bytes` read from or written to `path`.
@@ -60,6 +144,23 @@ impl Adopted {
             hash: format!("{hash:016x}"),
             place: true,
             paths: true,
+            unturned: None,
+            said: None,
+            stood: None,
+        }
+    }
+
+    /// A mark no file matches, of a frame whose meta was `meta`, and which
+    /// stood as `stood` says, when it was written into the packet at
+    /// `path`: the packet has more to say than the frame took, so the next
+    /// read takes it, and the next save tells its own changes from these.
+    pub fn behind(path: &Path, meta: &Meta, stood: Option<Orientation>) -> Adopted {
+        Adopted {
+            len: 0,
+            hash: String::new(),
+            said: Some(Box::new(meta.clone())),
+            stood,
+            ..Adopted::of(path, &[])
         }
     }
 

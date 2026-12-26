@@ -28,9 +28,10 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use slint::{Model, ModelNotify, ModelRc, ModelTracker};
+use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker};
 
-use crate::{App, Thumb, ThumbCell, grid, strip};
+use crate::panel::strip_look::look as strip_look;
+use crate::{App, FrameDrag, Thumb, ThumbCell, grid, strip};
 
 /// The views that draw the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,10 +92,10 @@ struct Shape {
     pending: Vec<(usize, f32)>,
     serial: i32,
     cache: Option<(Key, Rc<grid::Layout>)>,
-    strip: Option<((i32, u32), Rc<strip::Layout>)>,
-    /// The strip's pictures' height as last seen, to lay the strip out
-    /// at when the height changes and hold it still against.
-    strip_photo: Option<f32>,
+    strip: Option<((i32, u32, strip::Look), Rc<strip::Layout>)>,
+    /// Last seen filmstrip image height and look, used as the baseline when
+    /// preserving scroll position across a resize or layout change.
+    strip_made: Option<(f32, strip::Look)>,
 }
 
 /// What a layout is made from.
@@ -222,6 +223,8 @@ pub(crate) fn set_rows(app: &App, thumbs: Vec<Thumb>) {
         view.fit(count);
         view.notify.reset();
     }
+    put_back_drag(app, View::Strip, |_| false);
+    put_back_drag(app, View::Grid, |_| false);
     // A new list until the caller says it is the old one changed in
     // place (`drop_files`, `stacks::settle`).
     app.set_rows_held(false);
@@ -231,6 +234,27 @@ pub(crate) fn set_rows(app: &App, thumbs: Vec<Thumb>) {
         shared,
         notify: ModelNotify::default(),
     }));
+}
+
+/// A frame drag held by a cell of `view` that is gone, put back as Esc
+/// puts it: nothing moves. Only the cell with the press hears it
+/// released, so once the cell is made afresh, or gives its slot to
+/// another row, nothing else would end the drag. `kept` says whether
+/// the drag's row still has the cell it had.
+fn put_back_drag(app: &App, view: View, kept: impl Fn(usize) -> bool) {
+    let drag = app.global::<FrameDrag>();
+    if !drag.get_active()
+        || drag.get_from_grid() != (view == View::Grid)
+        || usize::try_from(drag.get_source_row()).is_ok_and(kept)
+    {
+        return;
+    }
+    drag.set_active(false);
+    drag.set_target_row(-1);
+    drag.set_target_root("".into());
+    drag.set_target_name("".into());
+    drag.set_source_row(-1);
+    drag.set_cancels(drag.get_cancels().wrapping_add(1));
 }
 
 /// Give `view` cells for `wanted` rows from `first`, held to the list.
@@ -251,6 +275,7 @@ pub(crate) fn show(app: &App, view: View, first: usize, wanted: usize) -> bool {
         window.first.set(first);
         window.slots.set(slots);
         window.notify.reset();
+        put_back_drag(app, view, |_| false);
         return true;
     }
     let was = window.first.get();
@@ -258,6 +283,7 @@ pub(crate) fn show(app: &App, view: View, first: usize, wanted: usize) -> bool {
         return false;
     }
     window.first.set(first);
+    put_back_drag(app, view, |row| (first..first + slots).contains(&row));
     // The rows come into the window take the slots of those gone, each
     // as a cell made afresh: a cell kept and handed another row would
     // carry over what the old row left in it, its background fading
@@ -407,44 +433,47 @@ pub(crate) fn layout(
     made
 }
 
-/// The strip's layout of the rows by their shapes, at the pictures'
-/// height the window has now: the one last made when neither has
-/// changed since, else made now.
+/// Return the cached filmstrip layout for the current shapes, image height,
+/// and look, rebuilding it if any of those inputs changed.
 pub(crate) fn strip_layout(app: &App) -> Rc<strip::Layout> {
-    let photo = app.get_strip_photo();
+    let (photo, look) = (app.get_strip_photo(), strip_look(app));
     let shared = shared(app);
     let mut store = shared.shape.borrow_mut();
-    let key = (store.serial, photo.to_bits());
+    let key = (store.serial, photo.to_bits(), look);
     if let Some((made_at, l)) = &store.strip
         && *made_at == key
     {
         return l.clone();
     }
-    // The first layout's height is the one a first resize holds the
-    // strip still against.
-    store.strip_photo.get_or_insert(photo);
+    // The first layout's height and look are the ones a first change
+    // holds the strip still against.
+    store.strip_made.get_or_insert((photo, look));
     let aspects = &store.aspects;
-    let made = Rc::new(strip::Layout::new(aspects.len(), photo, |i| aspects[i]));
+    let made = Rc::new(strip::Layout::new(aspects.len(), photo, look, |i| {
+        aspects[i]
+    }));
     store.strip = Some((key, made.clone()));
     made
 }
 
-/// The strip's pictures took another height: the layout at the height
-/// they had, to hold the strip still against, none at the first or
-/// when the height is the one already seen. The height now is noted
-/// for the next.
+/// Return the previous filmstrip layout when image height or look has changed
+/// so scroll position can be preserved against it, or `None` on first layout
+/// or when neither changed. Updates the recorded `(height, look)` for next time.
 pub(crate) fn strip_resized(app: &App) -> Option<Rc<strip::Layout>> {
-    let photo = app.get_strip_photo();
+    let now = (app.get_strip_photo(), strip_look(app));
     let shared = shared(app);
     let mut store = shared.shape.borrow_mut();
-    let was = store.strip_photo.replace(photo)?;
-    if was == photo {
+    let was = store.strip_made.replace(now)?;
+    if was == now {
         return None;
     }
     let aspects = &store.aspects;
-    Some(Rc::new(strip::Layout::new(aspects.len(), was, |i| {
-        aspects[i]
-    })))
+    Some(Rc::new(strip::Layout::new(
+        aspects.len(),
+        was.0,
+        was.1,
+        |i| aspects[i],
+    )))
 }
 
 /// The layout's number moved on with no shape changed: the strip's

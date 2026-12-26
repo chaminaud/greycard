@@ -18,6 +18,8 @@ struct Fake {
     /// Files that do not say how they stand.
     mute: RefCell<HashSet<PathBuf>>,
     links: RefCell<HashSet<PathBuf>>,
+    /// The exports of ours, by their packets.
+    marked: RefCell<HashSet<PathBuf>>,
     lists: Cell<usize>,
     stats: Cell<usize>,
 }
@@ -133,6 +135,10 @@ impl Disk for Fake {
         (*kind == Kind::File && stamp.size == size)
             .then(|| self.heads.borrow().get(path).cloned())?
             .map(|id| (id, self.hash(path)))
+    }
+
+    fn ours(&self, path: &Path) -> bool {
+        self.marked.borrow().contains(path)
     }
 
     fn hash(&self, path: &Path) -> Option<String> {
@@ -335,7 +341,8 @@ fn a_file_taken_too_soon_is_taken_again() {
 }
 
 /// What is not a result: another raw of a longer name, a JPEG, a name
-/// greycard writes, a file this session wrote, the raw itself, a link
+/// greycard writes, a file this session wrote, an export of ours the app
+/// saved over, whose packet still says so, the raw itself, a link
 /// or anything that is not a regular file, a TIFF that is not one, a
 /// `.dng` that is no DNG, and greycard's own DNG.
 #[test]
@@ -343,6 +350,7 @@ fn what_is_not_a_result_is_left() {
     let (d, mut a, now) = handed(&["IMG_0001.dng"]);
     looks(&mut a, &d, now, 2);
     let written: HashSet<PathBuf> = [PathBuf::from("/p/IMG_0001 export.tif")].into();
+    d.marked.borrow_mut().insert("/p/IMG_0001.tif".into());
     let ours = TiffIdentity {
         dng: true,
         software: Some("greycard 0.13.0".into()),
@@ -355,6 +363,9 @@ fn what_is_not_a_result_is_left() {
         ("IMG_00012.dng", Kind::File, Some(pureraw())),
         ("IMG_0001-x.jpg", Kind::File, None),
         ("IMG_0001-edit.greycard.tif", Kind::File, Some(tiff.clone())),
+        ("IMG_0001-edit.tif", Kind::File, Some(tiff.clone())),
+        ("IMG_0001-edit-1.tif", Kind::File, Some(tiff.clone())),
+        ("IMG_0001.tif", Kind::File, Some(tiff.clone())),
         ("IMG_0001 export.tif", Kind::File, Some(tiff.clone())),
         ("IMG_0001-link.dng", Kind::Other, Some(pureraw())),
         ("IMG_0001-noise.tif", Kind::File, None),

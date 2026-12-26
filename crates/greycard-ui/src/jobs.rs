@@ -408,7 +408,7 @@ impl Jobs {
             sum += j.done as f32 / j.total as f32;
             count += 1;
         }
-        (count > 0).then(|| sum / count as f32)
+        (count > 0).then_some(sum / count as f32)
     }
 
     /// The list shown: its rows, the words beside the ring, the count

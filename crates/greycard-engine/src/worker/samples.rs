@@ -62,6 +62,7 @@ fn the_edit_s_pictures_of_the_samples() {
             white: b.white_shift(),
             detail: None,
             camera: None,
+            edges: None,
             own_curve: b.meta.own_curve.clone(),
         };
         let cache: ThumbCache = Arc::new(Mutex::new(Some(

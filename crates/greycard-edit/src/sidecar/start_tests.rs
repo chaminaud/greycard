@@ -427,3 +427,219 @@ fn a_history_with_no_current_state_is_not_held() {
     assert_eq!(back.to_json(), written, "the round trip is stable");
     assert_eq!(back, s);
 }
+
+/// A start with a default preset in it: no start a frame has of itself.
+fn preset_start() -> Edit {
+    let mut e = Edit::default();
+    e.sharpen.iterations = 7;
+    e.light.tone.contrast = 0.3;
+    e
+}
+
+/// `edit` with its Exposure moved.
+fn exposed(edit: &Edit, stops: f32) -> Edit {
+    let mut e = edit.clone();
+    e.light.exposure = stops;
+    e
+}
+
+/// The first change records the whole start as the root and notes it as
+/// the start, across a write; the file then holds the start's level, so
+/// a build that would drop the note refuses to write it.
+#[test]
+fn a_preset_s_start_is_noted_with_the_first_change() {
+    let start = preset_start();
+    let mut s = Sidecar::starting_at(&start);
+    assert_eq!(s.noted_start(None), Some(&start), "nobody developed it");
+    assert!(!keys(&s).contains(&"start".to_string()));
+    s.line.seed(|e| e.noise.learned_strength = 0.4);
+    let seeded = s.current().clone();
+    assert!(s.record(exposed(&seeded, 1.0)));
+    assert_eq!(s.history[0].edit, seeded);
+    ids_hold(&s.line);
+    let file: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+    assert_eq!(file["start"].as_str(), s.history[0].id.as_deref());
+    assert_eq!(file["floors"]["write"], crate::levels::START_LEVEL);
+    // Read under another setting, it is what the file says.
+    let back = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+    assert_eq!(back.line, s.line);
+    assert_eq!(back.noted_start(None), Some(&seeded));
+}
+
+/// A frame started with no default preset writes no note, and no level.
+#[test]
+fn a_plain_start_is_not_noted() {
+    let mut without = Edit::raw_without_lens();
+    without.noise.learned_strength = 0.4;
+    for start in [Edit::default(), without, Edit::for_picture()] {
+        let mut s = Sidecar::starting_at(&start);
+        assert!(s.record(exposed(&start, 1.0)));
+        assert_eq!(s.start_id, None);
+        assert!(!keys(&s).contains(&"start".to_string()));
+        assert_eq!(s.floors(), Floors::OURS);
+    }
+}
+
+/// A line whose first state is not the noted one knows no start.
+#[test]
+fn a_first_state_that_is_not_the_noted_one_is_no_start() {
+    let mut s = Sidecar::starting_at(&preset_start());
+    s.record(exposed(&preset_start(), 1.0));
+    assert!(s.line.noted_start().is_some());
+    s.line.start_id = Some("another".into());
+    assert_eq!(s.line.noted_start(), None);
+    s.line.start_id = None;
+    assert_eq!(s.line.noted_start(), None);
+}
+
+/// A join keeps the start either copy noted, from either side: an
+/// undeveloped copy met by a developed one, and two that both went on.
+#[test]
+fn a_join_keeps_the_noted_start() {
+    let at = |at: u64, host: &str| sync::Stamp {
+        at,
+        host: host.into(),
+    };
+    let start = preset_start();
+    let fresh = Sidecar::starting_at(&start);
+    let mut a = fresh.clone();
+    a.record(exposed(&start, 1.0));
+    a.advance(&at(10, "a"));
+    let mut b = Sidecar::from_json(&a.to_json(), &Edit::default()).unwrap();
+    b.record(exposed(&start, 2.0));
+    b.advance(&at(20, "b"));
+    a.record(exposed(&start, -1.0));
+    a.advance(&at(30, "a"));
+    let none = Sidecar::starting_at(&Edit::default());
+    for (x, y) in [(&a, &b), (&b, &a), (&a, &none), (&none, &a), (&fresh, &b)] {
+        let j = sync::join(x, y);
+        assert_eq!(j.noted_start(None), Some(&start));
+        assert!(j.line.recorded());
+    }
+}
+
+/// A version copied from the edit is judged by the start the file's own
+/// line noted; one from the Original by its own.
+#[test]
+fn a_version_goes_by_the_frame_s_start() {
+    let start = preset_start();
+    let mut s = Sidecar::starting_at(&start);
+    s.record(exposed(&start, 1.0));
+    let copy = s.new_version(None, None).unwrap();
+    assert_eq!(s.noted_start(Some(&copy)), Some(&start));
+    assert_eq!(s.noted_start(Some("none such")), None);
+    let fresh = s.new_version_from_original(start.clone(), None).unwrap();
+    assert_eq!(s.noted_start(Some(&fresh)), Some(&start));
+    let brighter = exposed(&start, 2.0);
+    s.line_mut(Some(&fresh)).unwrap().record(brighter);
+    assert_eq!(s.noted_start(Some(&fresh)), Some(&start));
+}
+
+/// An old file's one state is judged by the start a frame has with no
+/// default preset: one that comes to the preset's start was made, and
+/// keeps every value of it with the preset and without; one at the plain
+/// start, its blend seeded or not, is at the preset's from here.
+#[test]
+fn a_version_nine_line_is_judged_by_the_plain_start() {
+    let over = |start: Edit| Start::over(Edit::default(), start);
+    // The state as that build wrote it, and a start equal to it but for
+    // the sharpen's iterations, which such a state leaves out.
+    let mut made = Edit::default();
+    made.light.tone.contrast = 0.3;
+    let old = version_nine(&made);
+    let kept = made.clone().with_left_out();
+    assert_ne!(kept.sharpen.iterations, made.sharpen.iterations);
+    let read = Sidecar::from_json(&old, &over(made.clone())).unwrap();
+    assert!(read.line.recorded(), "an edit, whatever the preset");
+    assert_eq!(*read.current(), kept);
+    let cleared = Sidecar::from_json(&read.to_json(), &Edit::default()).unwrap();
+    assert_eq!(*cleared.current(), kept, "the preset taken off");
+
+    let start = preset_start();
+    let mut seeded = Edit::default();
+    seeded.noise.learned_strength = 0.4;
+    let read = Sidecar::from_json(&version_nine(&seeded), &over(start.clone())).unwrap();
+    assert!(!read.line.recorded());
+    let mut want = start.clone();
+    want.noise.learned_strength = 0.4;
+    assert_eq!(*read.current(), want, "the preset's, the blend kept");
+    // Read again at the start it holds, as a save reads the disk.
+    let again = Sidecar::from_json(&version_nine(&seeded), &read.start).unwrap();
+    assert!(!again.line.recorded());
+    let joined = sync::join(&read, &again);
+    assert!(!joined.line.recorded());
+    assert_eq!(*joined.current(), want);
+    let again = Sidecar::from_json(&version_nine(&seeded), &joined.start).unwrap();
+    assert!(!again.line.recorded(), "a join keeps the plain start");
+}
+
+/// A start made afresh on a line that knew none is noted where it
+/// stands, through a write and a join; a plain one is not.
+#[test]
+fn a_start_come_back_to_is_noted_where_it_stands() {
+    let start = preset_start();
+    let mut s = Sidecar {
+        line: Line::of(exposed(&Edit::default(), 1.0), 0).unwrap(),
+        ..Sidecar::default()
+    };
+    assert_eq!(s.noted_start(None), None);
+    s.record(start.clone());
+    s.line.note_start();
+    assert_eq!(s.noted_start(None), Some(&start));
+    let stamp = |at: u64, host: &str| sync::Stamp {
+        at,
+        host: host.into(),
+    };
+    s.advance(&stamp(10, "a"));
+    let mut b = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+    assert_eq!(b.noted_start(None), Some(&start));
+    b.record(exposed(&start, 2.0));
+    b.advance(&stamp(20, "b"));
+    s.record(exposed(&start, -1.0));
+    s.advance(&stamp(30, "a"));
+    assert_eq!(sync::join(&s, &b).noted_start(None), Some(&start));
+    assert!(s.undo() && s.undo());
+    assert_eq!(s.noted_start(None), Some(&start), "undone, known still");
+
+    s.record(Edit::default());
+    s.line.start_id = None;
+    s.line.note_start();
+    assert_eq!(s.line.start_id, None);
+}
+
+/// A version of a frame whose learned blend alone was moved is no start:
+/// it goes by the frame's, the blend moved from it.
+#[test]
+fn a_version_with_the_blend_moved_is_not_at_the_start() {
+    let start = preset_start();
+    let mut s = Sidecar::starting_at(&start);
+    let mut moved = start.clone();
+    moved.noise.learned_strength = 0.4;
+    s.record(moved);
+    assert!(!s.at_preset_start(None));
+    let copy = s.new_version(None, None).unwrap();
+    assert_eq!(s.noted_start(Some(&copy)), Some(&start));
+}
+
+/// A version made at the frame's start, made the original, is at its
+/// start still, the line it came from there or gone; and an edit's copy
+/// made the original goes by the start the other line noted.
+#[test]
+fn a_version_made_the_original_keeps_the_start() {
+    let start = preset_start();
+    let mut s = Sidecar::starting_at(&start);
+    s.record(exposed(&start, 1.0));
+    let edited = s.new_version(None, None).unwrap();
+    s.record(start.clone());
+    let at_start = s.new_version(None, None).unwrap();
+    let mut swapped = s.clone();
+    assert!(swapped.swap_with_original(&edited));
+    assert_eq!(swapped.noted_start(None), Some(&start));
+    assert!(s.swap_with_original(&at_start));
+    assert_eq!(s.noted_start(None), Some(&start));
+    s.delete_version(&at_start).unwrap();
+    s.delete_version(&edited).unwrap();
+    let back = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+    assert_eq!(back.noted_start(None), Some(&start));
+    assert!(back.at_preset_start(None));
+}

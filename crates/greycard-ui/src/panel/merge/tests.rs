@@ -43,12 +43,12 @@ fn a_merge_that_went_without_the_tier_says_why() {
 /// rating and no state (§724), and its own when one is recorded.
 #[test]
 fn a_frame_merged_unread_starts_as_the_setting_says() {
-    let off = Fresh { lens: false };
+    let off = Fresh::lens(false);
     let none = Path::new("/nowhere/IMG_0001.CR3");
-    assert!(!edit_on_disk(none, true, off).unwrap().lens.enabled);
-    assert!(!edit_on_disk(none, false, off).unwrap().lens.enabled);
+    assert!(!edit_on_disk(none, true, &off).unwrap().edit.lens.enabled);
+    assert!(!edit_on_disk(none, false, &off).unwrap().edit.lens.enabled);
     assert_eq!(
-        edit_on_disk(none, true, Fresh::default()).unwrap(),
+        edit_on_disk(none, true, &Fresh::default()).unwrap().edit,
         Edit::default()
     );
     let dir = crate::testing::scratch_dir("merge-fresh");
@@ -58,13 +58,13 @@ fn a_frame_merged_unread_starts_as_the_setting_says() {
     written.meta.rating = 2;
     written.save(&raw).unwrap();
     assert!(
-        !edit_on_disk(&raw, true, off).unwrap().lens.enabled,
+        !edit_on_disk(&raw, true, &off).unwrap().edit.lens.enabled,
         "a rating and no state: the setting's"
     );
     written.line = greycard_edit::Line::of(Edit::default(), 0).unwrap();
     written.save(&raw).unwrap();
     assert!(
-        edit_on_disk(&raw, true, off).unwrap().lens.enabled,
+        edit_on_disk(&raw, true, &off).unwrap().edit.lens.enabled,
         "the file's own"
     );
     crate::testing::remove_dir_retry(&dir);
@@ -1297,7 +1297,7 @@ fn a_merge_from_a_frame_whose_masks_wait_says_why_it_was_not_merged() {
     std::fs::write(&raw, b"not a raw").unwrap();
     let mut s = crate::testing::waiting_sidecar();
     s.save(&raw).unwrap();
-    let e = edit_on_disk(&raw, true, Fresh::default()).unwrap_err();
+    let e = edit_on_disk(&raw, true, &Fresh::default()).unwrap_err();
     assert_eq!(
         tr!("not merged: {why}", why = format!("{e:#}")),
         format!(
@@ -1326,9 +1326,9 @@ fn a_never_opened_dr400_anchor_merges_as_an_opened_one() {
         st.sidecars[0].ready().cloned().unwrap()
     };
     assert_eq!(opened.lift, Some(2.0));
-    let never = edit_on_disk(&raf, true, Fresh::default()).unwrap();
+    let never = edit_on_disk(&raf, true, &Fresh::default()).unwrap().edit;
     assert_eq!(never, opened);
-    let off = edit_on_disk(&raf, false, Fresh::default()).unwrap();
+    let off = edit_on_disk(&raf, false, &Fresh::default()).unwrap().edit;
     assert_eq!(off.lift, Some(2.0));
     crate::testing::remove_scratch(state, &dir);
 }
@@ -1471,4 +1471,79 @@ fn an_old_focus_stack_is_made_again_in_its_recorded_order() {
     assert_eq!(made.out, first.out);
     assert_eq!(recipe_frames(&made.out), recorded);
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// A bracket nobody edited, merged under a default preset, gives a file
+/// nobody edited: the preset's start is its start, written beside it or
+/// held in memory; one whose reference was edited gives an edited file,
+/// and with no default preset nothing is noted.
+#[test]
+fn a_merge_of_unedited_frames_is_unedited() {
+    use greycard_edit::{Preset, Section};
+    let dir = crate::testing::scratch_dir("merge-default-preset");
+    let (w, h) = (192, 128);
+    let files: Vec<PathBuf> = [(1.0 / 3.8, (1, 400)), (1.0, (1, 100)), (3.8, (1, 25))]
+        .into_iter()
+        .enumerate()
+        .map(|(k, (gain, shutter))| {
+            let p = dir.join(format!("IMG_{k}.dng"));
+            let samples = mosaic(w, h, gain, Noise::ASSUMED, 9 + k as u64);
+            write_dng(&p, samples, w, h, shutter, "Bracket");
+            p
+        })
+        .collect();
+    let mut look = Edit::default();
+    look.light.tone.contrast = 1.3;
+    let soft = Fresh::with_preset(true, &Preset::from_edit("Soft", &look, &[Section::Light]));
+    let merged = |fresh: &Fresh, write_sidecars: bool, edits: Vec<Option<HeldEdit>>| {
+        let done = Merge {
+            kind: Kind::Hdr,
+            files: files.clone(),
+            edits,
+            waiting: vec![false; 3],
+            stack: None,
+            placement: Placement::Beside,
+            write_sidecars,
+            fresh: fresh.clone(),
+        }
+        .run(&|_| {});
+        done.made.unwrap()
+    };
+    let edited = |s: &Sidecar, f: &Path| greycard_library::develop_marks(s, f, None).0;
+
+    let made = merged(&soft, true, vec![None; 3]);
+    let written = Sidecar::load_as_file(&made.out).unwrap().unwrap();
+    assert_eq!(written.current().light.tone.contrast, 1.3);
+    assert!(written.at_preset_start(None));
+    assert!(!edited(&written, &made.out));
+
+    // In a session that writes none, given to the file once listed.
+    let made = merged(&soft, false, vec![None; 3]);
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![made.out.clone()]);
+    {
+        let mut st = state.borrow_mut();
+        st.work
+            .merge_edits
+            .insert(made.out.clone(), made.edit.unwrap());
+        held(&mut st);
+        assert!(st.work.merge_edits.is_empty());
+        assert_eq!(st.sidecars[0].current().light.tone.contrast, 1.3);
+        assert!(!edited(&st.sidecars[0], &made.out));
+    }
+
+    // Edited, as the window holds it.
+    let mut frame = greycard_edit_io::on_disk::fresh_sidecar(&files[1], &soft);
+    let mut warmer = frame.current().clone();
+    warmer.light.tone.contrast = 1.5;
+    frame.record(warmer);
+    let edits = vec![None, HeldEdit::of(&frame), None];
+    let made = merged(&soft, true, edits);
+    let written = Sidecar::load_as_file(&made.out).unwrap().unwrap();
+    assert!(edited(&written, &made.out));
+
+    let made = merged(&Fresh::default(), true, vec![None; 3]);
+    let text = std::fs::read_to_string(Sidecar::path_for(&made.out)).unwrap();
+    assert!(!text.contains("\"start\""));
+    crate::testing::remove_scratch(state, &dir);
 }

@@ -25,6 +25,7 @@ use super::scale::{to_linear, to_srgb};
 use super::seam::{Crop, PEDESTAL, solve};
 use crate::image::Rgbf;
 use rayon::prelude::*;
+use std::ops::Range;
 
 /// The band round the hole the surface is fitted on, in pixels out
 /// from the hole's edge: set back past a removed object's rim, and as
@@ -103,6 +104,19 @@ fn kernel() -> f64 {
     squares / (sum * sum) * (2 * PRE + 1) as f64
 }
 
+/// How far round the hole anything here reads: the hole's box grown by
+/// this is all the work is done over, and each [`Tile`] is grown by it.
+/// The band goes [`BAND`]'s 32 out; the field's two box passes over the
+/// band's carried departure go 36, and the textures 14.
+const REACH: usize = BAND.1 + PRE + LOCAL;
+
+/// The side of the tiles a large box is worked over in. The planes
+/// here come to hundreds of bytes a pixel, and a stroke along a
+/// panorama's edge has the whole panorama for its box, so the work is
+/// held to a tile at a time, and a tile with no hole near it is passed
+/// over. A box no larger either way is one tile.
+const TILE: usize = 2048;
+
 /// The most the fill is moved, in logs per channel.
 const LIMIT: f64 = 0.05;
 
@@ -139,24 +153,98 @@ pub struct Middle {
 /// is on it; `fill` as it was and `None` where the surround is
 /// textured, too little of it is smooth, or there is no hole.
 pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>) {
+    evened_in(image, hole, fill, TILE)
+}
+
+/// A part of the hole's box worked over at once: its own pixels, the
+/// `core`, and what they read round them.
+struct Tile {
+    /// The core grown by [`REACH`], held to the hole's box.
+    part: Crop,
+    /// Where `part` starts in the hole's box.
+    origin: (usize, usize),
+    /// The core's columns and rows, in `part`.
+    core: (Range<usize>, Range<usize>),
+}
+
+impl Tile {
+    /// `crop` cut into tiles whose cores are `side` a side at most.
+    fn cut(crop: &Crop, side: usize) -> Vec<Tile> {
+        let span = |from: usize, len: usize| {
+            let to = (from + side).min(len);
+            let (a, b) = (from.saturating_sub(REACH), (to + REACH).min(len));
+            (a, b - a, from - a..to - a)
+        };
+        (0..crop.height)
+            .step_by(side)
+            .flat_map(|y| (0..crop.width).step_by(side).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let ((x, w, columns), (y, h, rows)) = (span(x, crop.width), span(y, crop.height));
+                Tile {
+                    part: crop.part((x, y), w, h),
+                    origin: (x, y),
+                    core: (columns, rows),
+                }
+            })
+            .collect()
+    }
+
+    /// The core's pixels, as indices of `part`, by rows.
+    fn own(&self) -> impl Iterator<Item = usize> + '_ {
+        let (columns, rows) = &self.core;
+        rows.clone()
+            .flat_map(move |y| columns.clone().map(move |x| y * self.part.width + x))
+    }
+
+    /// Where `part`'s pixel `i` is in the hole's box.
+    fn place(&self, i: usize) -> (usize, usize) {
+        (
+            self.origin.0 + i % self.part.width,
+            self.origin.1 + i / self.part.width,
+        )
+    }
+}
+
+/// The fill's departure from the surface over a [`Tile`], read and
+/// smoothed.
+struct Field {
+    /// 1 under the hole.
+    inside: Vec<f64>,
+    /// The fill in linear light under the hole.
+    filled: [Vec<f64>; 3],
+    /// 1 where the departure was read, and what was.
+    on: Vec<f64>,
+    off: [Vec<f64>; 3],
+    /// Those and `inside` through the smoothing's boxes.
+    on_s: Vec<f64>,
+    hole_s: Vec<f64>,
+    off_s: [Vec<f64>; 3],
+}
+
+impl Field {
+    fn at(&self, k: usize, i: usize) -> f64 {
+        self.off_s[k][i] / self.on_s[i]
+    }
+}
+
+/// [`evened`], in tiles of `side`.
+fn evened_in(image: &Rgbf, hole: &[f32], fill: &Rgbf, side: usize) -> (Rgbf, Option<Middle>) {
     let (w, h) = (image.width, image.height);
     if fill.width != w || fill.height != h || hole.len() != w * h {
         return (fill.clone(), None);
     }
-    let Some(crop) = Crop::round(hole, w, h, BAND.1 + PRE + LOCAL) else {
+    let Some(crop) = Crop::round(hole, w, h, REACH) else {
         return (fill.clone(), None);
     };
     let (cw, ch) = (crop.width, crop.height);
-    let n = cw * ch;
-    let mask = crop.mask(hole);
-    let inside: Vec<f64> = mask.iter().map(|&m| f64::from(u8::from(m > 0.0))).collect();
-    let outside: Vec<f64> = inside.iter().map(|m| 1.0 - m).collect();
-    // Each side in linear light where it is that side's, 0 elsewhere.
-    let linear = |img: &Rgbf, weight: &[f64]| -> [Vec<f64>; 3] {
-        let pixels: Vec<[f64; 3]> = (0..n)
+    let mut tiles = Tile::cut(&crop, side);
+    tiles.retain(|t| (0..t.part.width * t.part.height).any(|i| hole[t.part.at(i)] > 0.0));
+    // A side in linear light where it is that side's, 0 elsewhere.
+    let linear = |img: &Rgbf, part: &Crop, weight: &[f64]| -> [Vec<f64>; 3] {
+        let pixels: Vec<[f64; 3]> = (0..weight.len())
             .into_par_iter()
             .map(|i| {
-                let j = crop.at(i) * 3;
+                let j = part.at(i) * 3;
                 if weight[i] > 0.0 {
                     std::array::from_fn(|k| f64::from(to_linear(img.data[j + k]) + PEDESTAL))
                 } else {
@@ -167,35 +255,49 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
         std::array::from_fn(|k| pixels.iter().map(|p| p[k]).collect())
     };
 
-    // Each side low-passed over its own pixels, and its texture; the
-    // two at once.
-    let ((picture, texture, band), (filled, low, fill_texture)) = rayon::join(
-        || {
-            let counts = Counts::of(&outside, cw, ch);
-            let picture = counts.means(&linear(image, &outside), PRE);
-            let texture = texture_of(&picture, &counts);
-            let near = super::ring(&mask, cw, ch, BAND.0 - 1);
-            let band: Vec<bool> = super::ring(&mask, cw, ch, BAND.1)
-                .into_iter()
-                .zip(&near)
-                .map(|(b, n)| b && !n)
-                .collect();
-            (picture, texture, band)
-        },
-        || {
-            let filled = linear(fill, &inside);
-            let counts = Counts::of(&inside, cw, ch);
-            let low = counts.means(&filled, PRE);
-            let texture = texture_of(&low, &counts);
-            (filled, low, texture)
-        },
-    );
-    let in_band = band.iter().filter(|&&b| b).count();
+    // The band's smooth pixels, by their index in the hole's box, and
+    // the logs of the picture there, low-passed over its own pixels.
+    let mut in_band = 0usize;
+    let mut smooth_band: Vec<(usize, [f64; 3])> = Vec::new();
+    for tile in &tiles {
+        let (tw, th) = (tile.part.width, tile.part.height);
+        let mask = tile.part.mask(hole);
+        let ((picture, texture), band) = rayon::join(
+            || {
+                let outside: Vec<f64> = mask
+                    .iter()
+                    .map(|&m| f64::from(u8::from(m <= 0.0)))
+                    .collect();
+                let counts = Counts::of(&outside, tw, th);
+                let picture = counts.means(&linear(image, &tile.part, &outside), PRE);
+                let texture = texture_of(&picture, &counts);
+                (picture, texture)
+            },
+            || {
+                let near = super::ring(&mask, tw, th, BAND.0 - 1);
+                super::ring(&mask, tw, th, BAND.1)
+                    .into_iter()
+                    .zip(&near)
+                    .map(|(b, n)| b && !n)
+                    .collect::<Vec<bool>>()
+            },
+        );
+        for i in tile.own().filter(|&i| band[i]) {
+            in_band += 1;
+            if texture[i] < SMOOTH {
+                let (x, y) = tile.place(i);
+                let logs = std::array::from_fn(|k| picture[k][i].max(1e-6).ln());
+                smooth_band.push((y * cw + x, logs));
+            }
+        }
+    }
+    // By rows, as one tile gives them.
+    smooth_band.sort_unstable_by_key(|p| p.0);
 
     // The hole's middle and size, for the surface's coordinates.
     let (mut mx, mut my, mut count) = (0.0f64, 0.0f64, 0.0f64);
     let (mut x0, mut x1, mut y0, mut y1) = (cw, 0, ch, 0);
-    for i in (0..n).filter(|&i| inside[i] > 0.0) {
+    for i in (0..cw * ch).filter(|&i| hole[crop.at(i)] > 0.0) {
         let (x, y) = (i % cw, i / cw);
         mx += x as f64;
         my += y as f64;
@@ -207,8 +309,9 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
     }
     let (mx, my) = (mx / count, my / count);
     let size = ((x1 - x0).max(y1 - y0) as f64 / 2.0 + BAND.1 as f64).max(1.0);
-    let terms = |i: usize| {
-        let (u, v) = (((i % cw) as f64 - mx) / size, ((i / cw) as f64 - my) / size);
+    // At a place in the hole's box.
+    let terms = |(x, y): (usize, usize)| {
+        let (u, v) = ((x as f64 - mx) / size, (y as f64 - my) / size);
         [1.0, u, v, u * u, u * v, v * v]
     };
 
@@ -217,7 +320,7 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
     // a hill along one side of the hole does not bend the first fit.
     // Every reading is per channel and takes the worst of the three: a
     // warm surface beside a blue sky can share its luma.
-    let points: Vec<usize> = (0..n).filter(|&i| band[i] && texture[i] < SMOOTH).collect();
+    let (points, logs): (Vec<usize>, Vec<[f64; 3]>) = smooth_band.into_iter().unzip();
     if points.len() < LEAST {
         log::info!(
             "remove: the fill's middle left as it is: {} smooth pixels round the hole",
@@ -225,19 +328,11 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
         );
         return (fill.clone(), None);
     }
-    let logs: Vec<[f64; 3]> = points
-        .iter()
-        .map(|&i| std::array::from_fn(|k| picture[k][i].max(1e-6).ln()))
-        .collect();
     let center: [f64; 3] = std::array::from_fn(|k| median(logs.iter().map(|l| l[k]).collect()));
     let mut weights: Vec<f64> = logs
         .iter()
         .map(|l| f64::from(u8::from((0..3).all(|k| (l[k] - center[k]).abs() < SAME))))
         .collect();
-    let mut at = vec![usize::MAX; n];
-    for (j, &i) in points.iter().enumerate() {
-        at[i] = j;
-    }
     let mut grain = [f64::INFINITY; 3];
     let mut surface = [[0.0f64; 6]; 3];
     let mut residuals = vec![[0.0f64; 3]; points.len()];
@@ -248,7 +343,7 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
             if wt <= 0.0 {
                 continue;
             }
-            let t = terms(i);
+            let t = terms((i % cw, i / cw));
             for a in 0..6 {
                 for b in 0..6 {
                     m[a * 6 + b] += wt * t[a] * t[b];
@@ -265,7 +360,7 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
             surface[k].copy_from_slice(&c);
         }
         for (res, (&i, l)) in residuals.iter_mut().zip(points.iter().zip(&logs)) {
-            let t = terms(i);
+            let t = terms((i % cw, i / cw));
             *res = std::array::from_fn(|k| l[k] - dot(&surface[k], &t));
         }
         // The band's grain at the fit's scale, per channel, from the
@@ -274,7 +369,7 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
         // much between them): a broad second surface inflates the
         // residuals' median, which would take it in, but not this.
         if grain[0].is_infinite() {
-            grain = grain_of(&points, &at, &residuals, cw, n);
+            grain = grain_of(&points, &residuals, cw, cw * ch);
         }
         let cutoff: [f64; 3] = std::array::from_fn(|k| {
             let spread = 1.4826 * median(residuals.iter().map(|r| r[k].abs()).collect());
@@ -331,82 +426,104 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
         return (fill.clone(), None);
     }
 
-    // What the band shows past the quadratic, carried a short way into
-    // the hole: a soft feature the hole cuts (a wisp across a mast)
-    // is the fill's to continue, not its drift. Deep in a wide hole
-    // nothing is carried and the quadratic stands.
-    let mut carry: [Vec<f64>; 4] = std::array::from_fn(|_| vec![0.0f64; n]);
-    for (&i, r) in points
-        .iter()
-        .zip(&residuals)
-        .filter(|(_, r)| near_surface(r))
-    {
-        for k in 0..3 {
-            carry[k][i] = r[k];
-        }
-        carry[3][i] = 1.0;
-    }
-    let reach = |a: &[f64]| box_sum(&box_sum(a, cw, ch, CARRY), cw, ch, CARRY);
-    let [c0, c1, c2, carried_n]: [Vec<f64>; 4] = carry
-        .par_iter()
-        .map(|a| reach(a))
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("four planes");
-    let carried = [c0, c1, c2];
     let enough = 0.25 * ((2 * CARRY + 1) as f64).powi(4);
-    let shown = |k: usize, i: usize| {
-        if carried_n[i] > 0.5 {
-            carried[k][i] / carried_n[i] * (carried_n[i] / enough).min(1.0)
-        } else {
-            0.0
-        }
-    };
-    // Past the carry's reach the band cannot show what the fill should
-    // be; there the fill's departure counts only as far as the band
-    // holds no second soft surface.
-    let trust = |i: usize| {
-        let reached = (carried_n[i] / enough).min(1.0);
-        reached + (1.0 - reached) * unshown
-    };
+    let field_of = |tile: &Tile| -> Field {
+        let part = &tile.part;
+        let (tw, th) = (part.width, part.height);
+        let n = tw * th;
+        let inside: Vec<f64> = (0..n)
+            .map(|i| f64::from(u8::from(hole[part.at(i)] > 0.0)))
+            .collect();
+        let filled = linear(fill, part, &inside);
+        let (low, fill_texture) = {
+            let counts = Counts::of(&inside, tw, th);
+            let low = counts.means(&filled, PRE);
+            let texture = texture_of(&low, &counts);
+            (low, texture)
+        };
 
-    // The fill's side: its low-pass over its own pixels against that
-    // reference, read where it is smooth and near it in every channel.
-    let read: Vec<Option<[f64; 3]>> = (0..n)
-        .into_par_iter()
-        .map(|i| {
-            if inside[i] <= 0.0 || fill_texture[i] >= SMOOTH {
-                return None;
+        // What the band shows past the quadratic, carried a short way
+        // into the hole: a soft feature the hole cuts (a wisp across a
+        // mast) is the fill's to continue, not its drift. Deep in a
+        // wide hole nothing is carried and the quadratic stands.
+        let mut carry: [Vec<f64>; 4] = std::array::from_fn(|_| vec![0.0f64; n]);
+        let (left, top) = tile.origin;
+        let first = points.partition_point(|&i| i < top * cw);
+        for (&i, r) in points[first..]
+            .iter()
+            .zip(&residuals[first..])
+            .take_while(|(i, _)| **i < (top + th) * cw)
+            .filter(|(i, r)| (left..left + tw).contains(&(**i % cw)) && near_surface(r))
+        {
+            let i = (i / cw - top) * tw + i % cw - left;
+            for k in 0..3 {
+                carry[k][i] = r[k];
             }
-            let t = terms(i);
-            let q: [f64; 3] = std::array::from_fn(|k| {
-                low[k][i].max(1e-6).ln() - dot(&surface[k], &t) - shown(k, i)
-            });
-            near_surface(&q).then(|| q.map(|q| q * trust(i)))
-        })
-        .collect();
-    let kept = read.iter().flatten().count();
-    if kept < LEAST {
-        log::info!(
-            "remove: the fill's middle left as it is: {kept} of its pixels on the surface round it"
-        );
-        return (fill.clone(), None);
-    }
-    let on: Vec<f64> = read
-        .iter()
-        .map(|q| f64::from(u8::from(q.is_some())))
-        .collect();
-    let off: [Vec<f64>; 3] =
-        std::array::from_fn(|k| read.iter().map(|q| q.map_or(0.0, |q| q[k])).collect());
-    let smooth = |a: &[f64]| box_sum(&box_sum(a, cw, ch, RADIUS), cw, ch, RADIUS);
-    let [on_s, hole_s, off_0, off_1, off_2]: [Vec<f64>; 5] =
-        [&on, &inside, &off[0], &off[1], &off[2]]
-            .into_par_iter()
-            .map(|a| smooth(a))
+            carry[3][i] = 1.0;
+        }
+        let reach = |a: &[f64]| box_sum(&box_sum(a, tw, th, CARRY), tw, th, CARRY);
+        let [c0, c1, c2, carried_n]: [Vec<f64>; 4] = carry
+            .par_iter()
+            .map(|a| reach(a))
             .collect::<Vec<_>>()
             .try_into()
-            .expect("five planes");
-    let off_s = [off_0, off_1, off_2];
+            .expect("four planes");
+        let carried = [c0, c1, c2];
+        let shown = |k: usize, i: usize| {
+            if carried_n[i] > 0.5 {
+                carried[k][i] / carried_n[i] * (carried_n[i] / enough).min(1.0)
+            } else {
+                0.0
+            }
+        };
+        // Past the carry's reach the band cannot show what the fill
+        // should be; there the fill's departure counts only as far as
+        // the band holds no second soft surface.
+        let trust = |i: usize| {
+            let reached = (carried_n[i] / enough).min(1.0);
+            reached + (1.0 - reached) * unshown
+        };
+
+        // The fill's side: its low-pass over its own pixels against
+        // that reference, read where it is smooth and near it in every
+        // channel.
+        let read: Vec<Option<[f64; 3]>> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if inside[i] <= 0.0 || fill_texture[i] >= SMOOTH {
+                    return None;
+                }
+                let t = terms(tile.place(i));
+                let q: [f64; 3] = std::array::from_fn(|k| {
+                    low[k][i].max(1e-6).ln() - dot(&surface[k], &t) - shown(k, i)
+                });
+                near_surface(&q).then(|| q.map(|q| q * trust(i)))
+            })
+            .collect();
+        let on: Vec<f64> = read
+            .iter()
+            .map(|q| f64::from(u8::from(q.is_some())))
+            .collect();
+        let off: [Vec<f64>; 3] =
+            std::array::from_fn(|k| read.iter().map(|q| q.map_or(0.0, |q| q[k])).collect());
+        let smooth = |a: &[f64]| box_sum(&box_sum(a, tw, th, RADIUS), tw, th, RADIUS);
+        let [on_s, hole_s, off_0, off_1, off_2]: [Vec<f64>; 5] =
+            [&on, &inside, &off[0], &off[1], &off[2]]
+                .into_par_iter()
+                .map(|a| smooth(a))
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("five planes");
+        Field {
+            inside,
+            filled,
+            on,
+            off,
+            on_s,
+            hole_s,
+            off_s: [off_0, off_1, off_2],
+        }
+    };
 
     // The field's own noise, from how the fill's low-pass scatters
     // round it, through the smoothing's kernel: a fill at the surface's
@@ -414,70 +531,74 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
     // channel's field is shrunk by it (a positive-part Wiener shrink),
     // so such a fill moves by a hair and a true drift is taken nearly
     // whole.
-    let field = |k: usize, i: usize| off_s[k][i] / on_s[i];
     let mut scatter = [0.0f64; 3];
-    let mut samples = 0.0f64;
-    for i in (0..n).filter(|&i| on[i] > 0.0 && on_s[i] > 0.5) {
-        samples += 1.0;
-        for (k, s) in scatter.iter_mut().enumerate() {
-            *s += (off[k][i] - field(k, i)).powi(2);
+    let (mut samples, mut kept) = (0.0f64, 0usize);
+    // One tile's field is held for the change below; of more, each is
+    // made again there rather than all held.
+    let mut held = None;
+    for tile in &tiles {
+        let f = field_of(tile);
+        for i in tile.own().filter(|&i| f.on[i] > 0.0) {
+            kept += 1;
+            if f.on_s[i] > 0.5 {
+                samples += 1.0;
+                for (k, s) in scatter.iter_mut().enumerate() {
+                    *s += (f.off[k][i] - f.at(k, i)).powi(2);
+                }
+            }
         }
+        held = (tiles.len() == 1).then_some(f);
+    }
+    if kept < LEAST {
+        log::info!(
+            "remove: the fill's middle left as it is: {kept} of its pixels on the surface round it"
+        );
+        return (fill.clone(), None);
     }
     let full = ((2 * RADIUS + 1) as f64).powi(4);
     let noise = scatter.map(|s| (s / samples.max(1.0)).sqrt() * kernel());
 
     // No fade toward the edge: the surface is the picture's own across
     // it, and a stroke a few pixels wide is nothing but edge.
-    let changes: Vec<Option<[f64; 3]>> = (0..n)
-        .into_par_iter()
-        .map(|i| {
+    let mut out = fill.clone();
+    let (mut sum, mut largest, mut moved) = ([0.0f64; 3], 0.0f64, 0usize);
+    for tile in &tiles {
+        let f = held.take().unwrap_or_else(|| field_of(tile));
+        let change = |i: usize| -> Option<[f64; 3]> {
             // A field read from a few pixels has no scatter to shrink
             // it by: a hole that small is left as it is.
-            if inside[i] <= 0.0 || on_s[i] < FEW * full {
+            if f.inside[i] <= 0.0 || f.on_s[i] < FEW * full {
                 return None;
             }
-            let cover = (2.0 * on_s[i] / hole_s[i].max(1.0)).min(1.0);
+            let cover = (2.0 * f.on_s[i] / f.hole_s[i].max(1.0)).min(1.0);
             // Near the hole's edge, or along a stroke, the boxes hold
             // fewer of the fill's pixels and the field is the noisier.
-            let thin = (full / on_s[i]).sqrt();
+            let thin = (full / f.on_s[i]).sqrt();
             let c: [f64; 3] = std::array::from_fn(|k| {
-                let f = field(k, i);
-                let kept = 1.0 - (SHRINK * noise[k] * thin / f.abs().max(1e-12)).powi(2);
-                (f * kept.max(0.0) * cover).clamp(-LIMIT, LIMIT) * strength
+                let v = f.at(k, i);
+                let kept = 1.0 - (SHRINK * noise[k] * thin / v.abs().max(1e-12)).powi(2);
+                (v * kept.max(0.0) * cover).clamp(-LIMIT, LIMIT) * strength
             });
             // A pixel shrunk to no change keeps its value to the bit.
             c.iter().any(|&c| c != 0.0).then_some(c)
-        })
-        .collect();
-    let (mut sum, mut largest, mut moved) = ([0.0f64; 3], 0.0f64, 0usize);
-    for c in changes.iter().flatten() {
-        moved += 1;
-        for k in 0..3 {
-            sum[k] += c[k];
-            largest = largest.max(c[k].abs());
+        };
+        for i in tile.own() {
+            let Some(c) = change(i) else {
+                continue;
+            };
+            moved += 1;
+            let o = tile.part.at(i) * 3;
+            for k in 0..3 {
+                sum[k] += c[k];
+                largest = largest.max(c[k].abs());
+                let v = f.filled[k][i] * (-c[k]).exp() - f64::from(PEDESTAL);
+                out.data[o + k] = to_srgb(v as f32);
+            }
         }
     }
     if moved == 0 {
-        return (fill.clone(), None);
+        return (out, None);
     }
-    let mut out = fill.clone();
-    let (ox, oy) = crop.origin;
-    out.data
-        .par_chunks_mut(w * 3)
-        .enumerate()
-        .skip(oy)
-        .take(ch)
-        .for_each(|(y, row)| {
-            for x in 0..cw {
-                let i = (y - oy) * cw + x;
-                if let Some(c) = changes[i] {
-                    for k in 0..3 {
-                        let v = filled[k][i] * (-c[k]).exp() - f64::from(PEDESTAL);
-                        row[(ox + x) * 3 + k] = to_srgb(v as f32);
-                    }
-                }
-            }
-        });
     let middle = Middle {
         mean: sum.map(|s| (-s / count).exp() as f32),
         largest: largest as f32,
@@ -496,16 +617,10 @@ fn dot(a: &[f64; 6], b: &[f64; 6]) -> f64 {
 }
 
 /// The median of `v`, 0 for none.
-/// The band's grain per channel from `residuals` (of `points`, whose
-/// place in `points` is `at`, or `usize::MAX`) at pixels [`LAG`] apart,
+/// The band's grain per channel from `residuals` (of `points`, in
+/// ascending order) at pixels [`LAG`] apart,
 /// in a picture `cw` wide and `n` pixels long.
-fn grain_of(
-    points: &[usize],
-    at: &[usize],
-    residuals: &[[f64; 3]],
-    cw: usize,
-    n: usize,
-) -> [f64; 3] {
+fn grain_of(points: &[usize], residuals: &[[f64; 3]], cw: usize, n: usize) -> [f64; 3] {
     std::array::from_fn(|k| {
         let mut d = Vec::with_capacity(2 * points.len());
         for (j, &i) in points.iter().enumerate() {
@@ -516,8 +631,8 @@ fn grain_of(
             let right = (i + LAG < n && (i + LAG) / cw == i / cw).then_some(i + LAG);
             let below = (i + LAG * cw < n).then_some(i + LAG * cw);
             for o in [right, below].into_iter().flatten() {
-                if at[o] != usize::MAX {
-                    d.push((residuals[j][k] - residuals[at[o]][k]).abs());
+                if let Ok(at) = points.binary_search(&o) {
+                    d.push((residuals[j][k] - residuals[at][k]).abs());
                 }
             }
         }
@@ -650,12 +765,8 @@ mod tests {
         // the one the first row gives with the second absent.
         let (cw, n) = (8, 16);
         let grain_of_points = |points: &[usize], values: &[f64]| {
-            let mut at = vec![usize::MAX; n];
-            for (j, &i) in points.iter().enumerate() {
-                at[i] = j;
-            }
             let residuals: Vec<[f64; 3]> = values.iter().map(|&v| [v; 3]).collect();
-            grain_of(points, &at, &residuals, cw, n)
+            grain_of(points, &residuals, cw, n)
         };
         let alone = grain_of_points(&[0, 6, 7], &[0.0, 0.1, 0.1]);
         let with_next = grain_of_points(&[0, 6, 7, 12, 13], &[0.0, 0.1, 0.1, 5.0, 5.0]);
@@ -707,6 +818,75 @@ mod tests {
                 f32::from(u8::from(x * x + y * y < r * r))
             })
             .collect()
+    }
+
+    #[test]
+    fn a_box_in_tiles_is_evened_as_one_is() {
+        // A bent stroke and a blob, light by a drift that changes along
+        // them, over tiles cut through both.
+        let truth = sky();
+        let hole: Vec<f32> = (0..W * H)
+            .map(|i| {
+                let (x, y) = ((i % W) as f32, (i / W) as f32);
+                let line = (y - (40.0 + 0.4 * x)).abs() < 5.0 && (10.0..246.0).contains(&x);
+                let blob = (x - 70.0).powi(2) + (y - 140.0).powi(2) < 24.0 * 24.0;
+                f32::from(u8::from(line || blob))
+            })
+            .collect();
+        let fill = fill_of(&truth, &hole, |v, i, k| {
+            v * (1.01 + 0.02 * (i % W) as f32 / W as f32 + 0.004 * k as f32)
+        });
+        let (whole, one) = evened_in(&truth, &hole, &fill, TILE);
+        let one = one.expect("evened");
+        for side in [47, 100, 200] {
+            let (tiled, many) = evened_in(&truth, &hole, &fill, side);
+            let many = many.expect("evened in tiles");
+            assert!(
+                (one.largest - many.largest).abs() < 1e-6,
+                "{one:?} {many:?}"
+            );
+            let off = whole
+                .data
+                .iter()
+                .zip(&tiled.data)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(off < 1e-6, "tiles of {side}: off by {off}");
+        }
+    }
+
+    #[test]
+    fn a_box_past_a_tile_is_evened_as_one_is() {
+        // A line longer than a tile, so its box is cut at the size the
+        // editor cuts at.
+        let (w, h) = (TILE + 300, 120);
+        let sky = |i: usize| {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            to_srgb(0.3 + 0.1 * y / h as f32 + 0.05 * x / w as f32)
+        };
+        let truth = Rgbf::new(w, h, (0..w * h * 3).map(|i| sky(i / 3)).collect());
+        let hole: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                f32::from(u8::from((52..68).contains(&y) && (20..w - 20).contains(&x)))
+            })
+            .collect();
+        let mut fill = truth.clone();
+        for (i, v) in fill.data.iter_mut().enumerate() {
+            if hole[i / 3] > 0.0 {
+                *v *= 1.01 + 0.01 * (i / 3 % w) as f32 / w as f32;
+            }
+        }
+        let (whole, one) = evened_in(&truth, &hole, &fill, w);
+        let (tiled, many) = evened(&truth, &hole, &fill);
+        assert!(one.is_some() && many.is_some(), "{one:?} {many:?}");
+        let off = whole
+            .data
+            .iter()
+            .zip(&tiled.data)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(off < 1e-6, "off by {off}");
     }
 
     /// The mean of `a` over `b` in linear light, per channel, over the

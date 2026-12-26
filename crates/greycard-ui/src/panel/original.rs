@@ -83,6 +83,15 @@ pub(crate) fn start_of(st: &mut State) -> Option<Edit> {
         .and_then(|(_, e)| e.clone())
 }
 
+/// Whether the start kept for the open frame ([`start_of`]) is not its
+/// Original any more: made afresh by settings that changed since.
+pub(crate) fn start_moved(st: &State) -> bool {
+    match (&st.develop.original.start, st.current) {
+        (Some((_, was)), Some(c)) => *was != crate::panel::reset::original_of(st, c),
+        _ => false,
+    }
+}
+
 /// The frame's Original: on show in place of the edit or not, and what
 /// it swaps; its picture, once developed, is the one the before and
 /// after view shows beside the edit too.
@@ -123,6 +132,8 @@ struct Shown {
     white: WhiteBase,
     size: (u32, u32),
     turn: u8,
+    /// The worker's develop it is.
+    generation: u64,
 }
 
 impl Shown {
@@ -140,6 +151,7 @@ impl Shown {
             white: st.develop.base_white?,
             size: st.develop.shown_size,
             turn: st.develop.shown_turn?.1,
+            generation: crate::panel::corners::generation(st),
         })
     }
 
@@ -156,6 +168,7 @@ impl Shown {
             white: landed.white,
             size: (landed.image.width(), landed.image.height()),
             turn,
+            generation: landed.generation,
         }
     }
 
@@ -165,6 +178,7 @@ impl Shown {
         let Some(texture) = &self.texture else {
             return false;
         };
+        crate::panel::corners::stands_for(st, generation, self.generation);
         st.develop.shown_size = self.size;
         st.develop.shown_turn = st.current.map(|c| (c, self.turn % 4));
         st.develop.planes_wants = self.planes.as_ref().map(|p| p.wants).unwrap_or_default();
@@ -196,6 +210,8 @@ pub(crate) fn shown(st: &State) -> Option<&Edit> {
 /// vignetting and CA are the Original's own.
 pub(crate) fn under_geometry(mut original: Edit, edit: &Edit) -> Edit {
     original.geometry = edit.geometry.clone();
+    // Its corners past the picture's edge are empty: a fill is the edit's.
+    original.geometry.fill_edge = false;
     let (from, to) = (&edit.lens, &mut original.lens);
     to.chosen = from.chosen.clone();
     to.auto_scale = from.auto_scale;
@@ -319,21 +335,34 @@ pub(crate) fn off(st: &mut State, app: &App, follows: bool) {
     if edited.is_some_and(|p| p.put_up(st, generation)) {
         app.set_busy(false);
     } else if !follows && crate::panel::edit::develops_here(st) {
-        app.set_busy(true);
-        let edit = edit_to_develop(app, &st.develop.edit);
-        let turn = current_turn(st);
-        WORKER.with(|w| {
-            if let Some(w) = &*w.borrow() {
-                w.send(Job::Develop {
-                    edit,
-                    generation,
-                    turn,
-                    of: crate::panel::edit::develop_of(st),
-                });
-            }
-        });
+        develop_edit(st, app);
     }
     app.window().request_redraw();
+}
+
+/// The edit developed again under the generation now current.
+fn develop_edit(st: &State, app: &App) {
+    app.set_busy(true);
+    let edit = edit_to_develop(app, &st.develop.edit);
+    let turn = current_turn(st);
+    WORKER.with(|w| {
+        if let Some(w) = &*w.borrow() {
+            w.send(Job::Develop {
+                edit,
+                generation: st.develop.generation,
+                turn,
+                of: crate::panel::edit::develop_of(st),
+            });
+        }
+    });
+}
+
+/// The edit's picture on screen was put back after the Original, whose
+/// develop is the worker's last: the edit's made its last again, for
+/// what is read from it there.
+pub(crate) fn develop_put_back(st: &mut State, app: &App) {
+    st.develop.generation += 1;
+    develop_edit(st, app);
 }
 
 /// The Original's picture kept of `frame` at `turn` under the lens
@@ -394,6 +423,8 @@ pub(crate) fn keep(
         white: landed.white,
         size,
         turn,
+        // Not the edit's: no corners are asked of it.
+        generation: 0,
     });
 }
 
@@ -479,6 +510,7 @@ pub(crate) fn keep_by_test(
         white: WhiteBase::IDENTITY,
         size: (texture.width(), texture.height()),
         turn: 0,
+        generation: 0,
         texture: Some(texture),
     };
     let (picture, edited) = (picture.map(shown), edited.map(shown));
@@ -862,6 +894,21 @@ mod tests {
         assert!(!original.lens.distortion);
         assert_eq!((original.lens.manual, original.lens.scale), (0.0, 1.0));
         assert!(original.lens.enabled && original.lens.vignetting);
+    }
+
+    /// The Original stands under the edit's crop, past the edge where that
+    /// is, with nothing filled there.
+    #[test]
+    fn the_originals_corners_are_empty() {
+        let mut edit = Edit::default();
+        edit.geometry.angle = 6.0;
+        edit.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0]));
+        edit.geometry.past_edge = true;
+        edit.geometry.fill_edge = true;
+        assert!(edit.geometry.fills_edge());
+        let original = under_geometry(Edit::default(), &edit).geometry;
+        assert!(original.past_edge && !original.fills_edge());
+        assert_eq!(original.crop, edit.geometry.crop);
     }
 
     /// The key is on the keys sheet, and may be bound to another.

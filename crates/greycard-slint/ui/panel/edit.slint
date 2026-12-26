@@ -3,7 +3,7 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, AltView, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 import { ModelLine } from "../structs.slint";
 
@@ -59,6 +59,7 @@ export component LightSection inherits Section {
     // Named so the tests find it.
     exposure := EditSlider {
         label: @tr("Exposure");
+        alt-shows: AltView.highlights;
         minimum: -5;
         maximum: 5;
         default: 0;
@@ -82,6 +83,7 @@ export component LightSection inherits Section {
     }
     highlights-slider := EditSlider {
         label: @tr("Highlights");
+        alt-shows: AltView.highlights;
         minimum: -2;
         maximum: 2;
         default: 0;
@@ -104,6 +106,7 @@ export component LightSection inherits Section {
     }
     shadows-slider := EditSlider {
         label: @tr("Shadows");
+        alt-shows: AltView.shadows;
         minimum: -2;
         maximum: 2;
         default: 0;
@@ -129,6 +132,7 @@ export component LightSection inherits Section {
     }
     whites-slider := EditSlider {
         label: @tr("Whites");
+        alt-shows: AltView.highlights;
         minimum: -2;
         maximum: 2;
         default: 0;
@@ -140,6 +144,7 @@ export component LightSection inherits Section {
     }
     blacks-slider := EditSlider {
         label: @tr("Blacks");
+        alt-shows: AltView.shadows;
         minimum: -0.3;
         maximum: 0.3;
         default: 0;
@@ -475,6 +480,7 @@ export component DetailSection inherits Section {
     }
     dehaze-slider := EditSlider {
         label: @tr("Dehaze");
+        alt-shows: AltView.shadows;
         enabled: root.detail-enabled;
         minimum: -1;
         maximum: 1;
@@ -622,6 +628,7 @@ export component SharpenSection inherits Section {
     threshold-slider := EditSlider {
         label: @tr("Threshold");
         enabled: root.sharpen && !root.sharpen-auto-threshold;
+        alt-shows: AltView.sharpen-mask;
         minimum: 0;
         maximum: 2;
         default: 0.1;
@@ -689,6 +696,7 @@ export component OutputSharpenSection inherits Section {
     threshold-slider := EditSlider {
         label: @tr("Threshold");
         enabled: root.output-sharpen-enabled;
+        alt-shows: AltView.output-sharpen-mask;
         minimum: 0;
         maximum: 0.1;
         default: 0.01;
@@ -1202,8 +1210,10 @@ export component FilmSection inherits Section {
     // A slide is scanned, printed on no paper: the paper stands down.
     in property <bool> film-scanned;
     in-out property <float> film-exposure;
-    in-out property <bool> film-halation;
-    in-out property <bool> film-grain;
+    // The film's own halation and grain, shares of it: 1 as it is, 0
+    // none.
+    in-out property <float> film-halation: 1;
+    in-out property <float> film-grain: 1;
     // The filter in front of the lens, by `greycard_edit::LensFilter`'s
     // names.
     in-out property <string> film-filter: "none";
@@ -1359,19 +1369,33 @@ export component FilmSection inherits Section {
         text: (root.film-exposure >= 0 ? "+" : "") + round(root.film-exposure * 100) / 100 + " EV";
         changed(v) => { root.develop-changed(); }
     }
-    if root.available: film-halation-toggle := Toggle {
+    if root.available: film-halation-slider := EditSlider {
         label: @tr("Halation");
-        column: LabelColumn.width;
         enabled: root.film-enabled;
-        checked <=> root.film-halation;
-        toggled => { root.develop-changed(); }
+        // greycard_edit::film::AMOUNT.
+        minimum: 0;
+        maximum: 2;
+        default: 1;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.film-halation;
+        scale: 100;
+        text: round(root.film-halation * 100) + "%";
+        changed(v) => { root.develop-changed(); }
     }
-    if root.available: film-grain-toggle := Toggle {
+    if root.available: film-grain-slider := EditSlider {
         label: @tr("Grain");
-        column: LabelColumn.width;
         enabled: root.film-enabled;
-        checked <=> root.film-grain;
-        toggled => { root.develop-changed(); }
+        // greycard_edit::film::AMOUNT.
+        minimum: 0;
+        maximum: 2;
+        default: 1;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.film-grain;
+        scale: 100;
+        text: round(root.film-grain * 100) + "%";
+        changed(v) => { root.develop-changed(); }
     }
 }
 

@@ -1034,9 +1034,7 @@ pub(crate) fn strip_cell(app: &App, i: usize) -> (f32, f32) {
         .height;
     (
         left + width / 2.0 - app.get_strip_scroll(),
-        // The room over the cells, a cell's top line and its gap, then
-        // the ring.
-        height - app.get_strip_h() + 6.0 + 18.0 + crate::strip::RING + app.get_strip_photo() / 2.0,
+        height - app.get_strip_h() + app.get_strip_photo_top() + app.get_strip_photo() / 2.0,
     )
 }
 

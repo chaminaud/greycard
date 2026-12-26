@@ -20,6 +20,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// What goes after a frame's name in the name of the TIFF Edit in writes.
+pub const SUFFIX: &str = "-edit";
+
 /// What an app on the Edit in list is handed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Takes {
@@ -812,7 +815,7 @@ mod tests {
 
     #[test]
     fn the_launch_is_built_per_platform() {
-        let file = Path::new("/p/IMG_0001-edit.greycard.tif");
+        let file = Path::new("/p/IMG_0001-edit.tif");
         // Handed over absolute, which on Windows puts the current
         // drive before a rooted path.
         let handed = std::path::absolute(file).unwrap();

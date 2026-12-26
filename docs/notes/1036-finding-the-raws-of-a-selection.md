@@ -1,4 +1,6 @@
-# Finding the raws of a selection
+# §1036. Finding the raws of a selection (2026-12-23)
+
+*2026-12-23*
 
 When the desktop hands the window a selection (§148), a camera JPEG
 opens its raw. Looking for that raw used to list the folder once per

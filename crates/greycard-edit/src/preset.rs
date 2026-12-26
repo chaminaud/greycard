@@ -274,6 +274,7 @@ impl Section {
                 onto.geometry.aspect = from.geometry.aspect;
                 onto.geometry.portrait = from.geometry.portrait;
                 onto.geometry.past_edge = from.geometry.past_edge;
+                onto.geometry.fill_edge = from.geometry.fill_edge;
                 onto.geometry.angle = from.geometry.angle;
             }
             Section::Adjustments => {
@@ -1141,6 +1142,7 @@ impl Preset {
                 out.edit.geometry.aspect = g.aspect;
                 out.edit.geometry.portrait = g.portrait;
                 out.edit.geometry.past_edge = g.past_edge;
+                out.edit.geometry.fill_edge = g.fill_edge;
                 out.edit.geometry.angle = g.angle;
             }
             None => out.sections.retain(|s| *s != Section::Crop),
@@ -1546,6 +1548,21 @@ impl Store {
             return Some(file.to_string());
         }
         Some(format!("{}/{file}", self.group_of(path)?))
+    }
+
+    /// The file `key` names ([`Store::key_of`]), there or not. None for
+    /// a key that is no preset file of the store's own folder or of one
+    /// group's: a settings file edited by hand names nothing outside it.
+    pub fn path_of(&self, key: &str) -> Option<PathBuf> {
+        let (group, file) = match key.split_once('/') {
+            Some((group, file)) => (Some(group), file),
+            None => (None, key),
+        };
+        let path = group.map_or_else(|| self.dir.clone(), |g| self.dir.join(g));
+        let path = path.join(file);
+        let preset = path.extension().is_some_and(|x| x == EXTENSION);
+        // Read back as the key it was, or it climbs out or names a drive.
+        (preset && self.key_of(&path).as_deref() == Some(key)).then_some(path)
     }
 
     /// A group of this name already there, case aside, or the name as
@@ -3027,6 +3044,21 @@ mod tests {
         laid.film = from.film.clone();
         laid.film.filter = crate::LensFilter::None;
         assert!(!back.is_applied(&laid), "the filter is the preset's");
+        // Its amounts too, and over a frame's own: a preset with none,
+        // as one from before them, lays the film's own.
+        from.film.set_halation(0.4);
+        from.film.set_grain(1.75);
+        let amounts = Preset::from_edit("Gold", &from, &[Section::Film]);
+        let back = Preset::from_json(&amounts.to_json()).unwrap();
+        assert_eq!(back, amounts);
+        let mut laid = back.applied(&onto);
+        assert_eq!(laid.film, from.film);
+        laid.film.set_grain(1.5);
+        assert!(!back.is_applied(&laid));
+        let json = whole.to_json();
+        assert!(!json.contains("halation_amount") && !json.contains("grain_amount"));
+        let old = whole.applied(&laid).film;
+        assert_eq!((old.halation_held(), old.grain_held()), (1.0, 0.0));
         assert!(Section::Film.by_default());
     }
 
@@ -3470,6 +3502,23 @@ mod tests {
             store.key_of(&store.find("Zed").unwrap().path).unwrap(),
             "zed.gcp"
         );
+        // And back, for a file there or not; a key out of the store, or
+        // of no preset file, names nothing.
+        assert_eq!(store.path_of(&key), Some(store.find("Tri-X").unwrap().path));
+        let gone = store.path_of("gone.gcp");
+        assert_eq!(gone, Some(store.dir().join("gone.gcp")));
+        let out = store.dir().join("zed.gcp");
+        for bad in [
+            "",
+            "..",
+            "../zed.gcp",
+            "film/../zed.gcp",
+            "film/deeper/zed.gcp",
+            "film/ektar.json",
+            out.to_str().unwrap(),
+        ] {
+            assert_eq!(store.path_of(bad), None, "{bad:?}");
+        }
         // A save of a grouped name is written where it is.
         let path = store.find("Portra").unwrap().path;
         let again = Preset::from_edit("portra", &Edit::default(), &[Section::Grain]);
@@ -3573,6 +3622,34 @@ mod tests {
         };
         e.light.exposure = 0.4;
         e
+    }
+
+    /// The fill of a crop's corners goes with the crop, on and off, as it
+    /// stands and fitted to the frame it lands on.
+    #[test]
+    fn a_crop_carries_whether_its_corners_are_filled() {
+        use crate::geometry::{Aspect, Stood};
+        let at = Stood {
+            shape: Some(1.5),
+            facing: None,
+        };
+        for fill in [true, false] {
+            let mut from = cropped([0.0, 0.0, 1.0, 1.0], Aspect::Free);
+            from.geometry.past_edge = true;
+            from.geometry.fill_edge = fill;
+            let mut onto = Edit::default();
+            onto.geometry.fill_edge = !fill;
+            let mut p = Preset::between_frames(&from, &Choice::whole(&[Section::Crop]));
+            assert!(!p.is_applied(&onto));
+            assert_eq!(p.applied(&onto).geometry.fill_edge, fill);
+            p.crop_from = Some((from.geometry.clone(), at));
+            // As it reaches the frame, whatever it stood at in hand.
+            p.edit.geometry.fill_edge = !fill;
+            let fitted = p.crop_onto(&onto.geometry, at);
+            assert_eq!(fitted.applied(&onto).geometry.fill_edge, fill);
+            let light = Preset::between_frames(&from, &Choice::whole(&[Section::Light]));
+            assert_eq!(light.applied(&onto).geometry.fill_edge, !fill);
+        }
     }
 
     #[test]

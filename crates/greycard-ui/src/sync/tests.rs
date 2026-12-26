@@ -443,6 +443,126 @@ fn a_copy_saved_elsewhere_is_joined_here_and_written_back() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// What the XMP beside `raw` says.
+fn xmp_says(raw: &Path) -> greycard_edit::meta::Meta {
+    let text = std::fs::read_to_string(raw.with_extension("xmp")).unwrap();
+    greycard_edit_io::xmp::read(&text).unwrap().meta
+}
+
+/// Frame 0 rated 2 and titled here, XMPs written, both in the archive.
+fn rated_here(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
+    {
+        let mut st = state.borrow_mut();
+        st.window.xmp_sidecars = true;
+        st.sidecars[0].meta.rating = 2;
+        st.sidecars[0].meta.set_title("Low tide");
+        crate::sidecars::write_file(&mut st, 0);
+    }
+    land_sent(state, app, worker);
+}
+
+/// The laptop changes the copy's meta and saves it, marked with the
+/// laptop's own XMP.
+fn laptop_marks(copy: &Path, f: impl FnOnce(&mut greycard_edit::meta::Meta)) -> Sidecar {
+    let mut theirs = Sidecar::load_as_file(copy).unwrap().unwrap();
+    f(&mut theirs.meta);
+    let was = std::fs::read_to_string(copy.with_extension("xmp")).unwrap();
+    let text = greycard_edit_io::xmp::write(&was, &theirs.meta, None).unwrap();
+    theirs.xmp = Some(greycard_edit::xmp::Adopted::of(
+        &copy.with_extension("xmp"),
+        text.as_bytes(),
+    ));
+    theirs
+        .save_unchecked_stamped(
+            copy,
+            Placement::Beside,
+            &greycard_edit::sync::Stamp {
+                at: 1 << 40,
+                host: "laptop".into(),
+            },
+        )
+        .unwrap();
+    Sidecar::load_as_file(copy).unwrap().unwrap()
+}
+
+/// A rating given on the laptop is taken whole, the XMP here still
+/// saying the old one: a label given here next writes the laptop's
+/// rating into it, and takes nothing back from it. Off screen and on,
+/// where showing the frame saves it.
+#[test]
+fn a_rating_taken_from_the_copy_stands_at_the_next_save() {
+    a_rating_taken(1);
+    a_rating_taken(0);
+}
+
+fn a_rating_taken(on_screen: usize) {
+    let dir = scratch(&format!("take-xmp-{on_screen}"));
+    let (local, nas, files, db) = two_places(&dir);
+    let app = window(2);
+    let (state, worker) = opened(&app, &dir, files.clone(), &local, &nas, &db);
+    rated_here(&state, &app, &worker);
+    state.borrow_mut().current = Some(on_screen);
+    let copy = nas.join("shoot").join("a.tif");
+    let theirs = laptop_marks(&copy, |m| m.rating = 5);
+    let revisions = theirs.revisions.clone();
+    settle(&state, &app, &worker, &files[0], &nas, &copy, theirs);
+    land_sent(&state, &app, &worker);
+    {
+        let mut st = state.borrow_mut();
+        assert_eq!(st.sidecars[0].meta.rating, 5);
+        if on_screen != 0 {
+            assert_eq!(st.sidecars[0].revisions, revisions, "no new revision");
+        }
+        assert!(st.sidecars[0].at_its_revision());
+        assert_eq!(xmp_says(&files[0]).rating, 2, "not written yet");
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+    }
+    land_sent(&state, &app, &worker);
+    let here = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+    let there = Sidecar::load_as_file(&copy).unwrap().unwrap();
+    let window = state.borrow().sidecars[0].meta.clone();
+    for meta in [&window, &here.meta, &there.meta, &xmp_says(&files[0])] {
+        assert_eq!(
+            (meta.rating, meta.label, meta.title.as_str()),
+            (5, greycard_edit::meta::Label::Red, "Low tide")
+        );
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A title cleared on the laptop while an edit was saved here: the join
+/// is without it, and the XMP here, which still has it, does not put it
+/// back.
+#[test]
+fn a_title_cleared_in_the_copy_stays_cleared_in_a_join() {
+    let dir = scratch("join-xmp");
+    let (local, nas, files, db) = two_places(&dir);
+    let app = window(2);
+    let (state, worker) = opened(&app, &dir, files.clone(), &local, &nas, &db);
+    rated_here(&state, &app, &worker);
+    let copy = nas.join("shoot").join("a.tif");
+    laptop_marks(&copy, |m| m.set_title(""));
+    save(&state, 2.0);
+    assert_eq!(xmp_says(&files[0]).title, "Low tide");
+    land_sent(&state, &app, &worker);
+    // And a save that writes the XMP, whether or not the join's did.
+    {
+        let mut st = state.borrow_mut();
+        assert!(exposures_of(&st.sidecars[0]).contains(&2.0));
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+    }
+    land_sent(&state, &app, &worker);
+    let here = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+    let there = Sidecar::load_as_file(&copy).unwrap().unwrap();
+    let window = state.borrow().sidecars[0].meta.clone();
+    for meta in [&window, &here.meta, &there.meta, &xmp_says(&files[0])] {
+        assert_eq!((meta.rating, meta.title.as_str()), (2, ""));
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The archive's copy saved by a newer greycard (§724): the sync
 /// writes neither copy, the newer one left as it is and the reason
 /// noted; the save here is the window's own.
@@ -456,7 +576,7 @@ fn a_copy_a_newer_build_saved_is_left_and_so_is_ours() {
     land_sent(&state, &app, &worker);
     let copy = nas.join("shoot").join("a.tif");
     let path = Sidecar::find(&copy).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35, "light": {"exposure": -1.0}}, "saved": 99}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 39}, "current": {"version": 39, "light": {"exposure": -1.0}}, "saved": 99}"#;
     std::fs::write(&path, newer).unwrap();
     save(&state, 2.0);
     land_sent(&state, &app, &worker);
@@ -1887,7 +2007,7 @@ fn an_archive_write_from_memory_carries_the_laid_stars() {
             st.sidecars[i] = greycard_edit_io::on_disk::load_sidecar_stars(
                 f,
                 Some(Placement::Beside),
-                Default::default(),
+                &Default::default(),
                 greycard_edit_io::on_disk::frame_shape,
                 greycard_edit_io::on_disk::Lift::Read,
                 greycard_edit_io::on_disk::CameraStars::Read,

@@ -1,0 +1,74 @@
+// Filmstrip layout and thumbnail display options: fixed-width tiles, flexible-width tiles,
+// or edge-to-edge frames, plus toggles for file names, ratings and flags,
+// edit badges, and divider lines. Configured from the filmstrip context menus,
+// View > Filmstrip, and Settings > Filmstrip. Rust computes row geometry from
+// these same choices (`strip::Look`) and persists them in settings.json.
+
+/// Filmstrip layout modes matching Rust's `strip::Tiling`: uniform-width tiles,
+/// aspect-adapted tiles, or frameless edge-to-edge thumbnails.
+export enum StripTiling { even, shaped, fitted }
+
+/// Placement for ratings and flags matching Rust's `strip::Ratings`: on the
+/// bottom tile row, overlaid on the thumbnail corner, or hidden.
+export enum StripRatings { below, photo, hidden }
+
+export global StripLook {
+    in-out property <StripTiling> tiling: StripTiling.shaped;
+    /// True when thumbnails sit edge-to-edge without tile chrome.
+    out property <bool> fitted: self.tiling == StripTiling.fitted;
+    /// Saved tile display preferences. Edge-to-edge hides text rows but
+    /// preserves these values for when the user switches back to tiles.
+    in-out property <bool> names: true;
+    in-out property <StripRatings> ratings: StripRatings.below;
+    /// Whether status badges (edits, crops, denoising, etc.) appear on the
+    /// top-right corner of each thumbnail.
+    in-out property <bool> marks: true;
+    /// Whether the 1 px divider separates adjacent thumbnails.
+    in-out property <bool> dividers: true;
+    /// Invoked after a user-initiated change so Rust persists the look.
+    callback chosen();
+
+    /// Effective visibility of the top and bottom tile text rows.
+    out property <bool> names-on: !self.fitted && self.names;
+    out property <bool> ratings-on: !self.fitted && self.ratings == StripRatings.below;
+    /// Effective ratings placement: `below` falls back to `photo` in
+    /// edge-to-edge mode because there is no bottom row.
+    out property <StripRatings> ratings-at: self.fitted && self.ratings == StripRatings.below
+        ? StripRatings.photo : self.ratings;
+    /// True when the cell has at least one text row and therefore a full tile
+    /// plate for color labels. Without a plate, color labels draw as a 3 px
+    /// band below the thumbnail.
+    out property <bool> plate: self.names-on || self.ratings-on;
+
+    /// Selection ring inset around a tile's image, set from Rust's `strip::RING`.
+    /// Edge-to-edge draws the ring over the image edge instead.
+    in property <length> tile-ring: 2px;
+    out property <length> ring: self.fitted ? 0px : self.tile-ring;
+    /// Divider width between adjacent cells, set from Rust's `strip::DIVIDER`,
+    /// or 0 when divider lines are disabled.
+    in property <length> divider: 1px;
+    out property <length> gap: self.dividers ? self.divider : 0px;
+    /// Text row height and spacing from the selection ring.
+    out property <length> line: 16px;
+    out property <length> line-gap: 2px;
+    out property <length> name-h: self.names-on ? self.line + self.line-gap : 0px;
+    out property <length> rating-h: self.ratings-on ? self.line + self.line-gap : 0px;
+    out property <length> band: 3px;
+    out property <length> band-h: self.plate ? 0px : self.band;
+    /// Vertical offset from the cell top to the image top, and total vertical
+    /// chrome outside the image height.
+    out property <length> photo-top: self.name-h + self.ring;
+    out property <length> rest: self.name-h + 2 * self.ring + self.rating-h + self.band-h;
+    /// Packed integer encoding all fields that affect row geometry, so a single
+    /// `changed` handler triggers relayout.
+    out property <int> layout: (self.tiling == StripTiling.even ? 0 : self.fitted ? 1 : 8)
+        + (self.names-on ? 2 : 0) + (self.ratings-on ? 4 : 0)
+        + (self.dividers ? 16 : 0);
+    /// Packed integer encoding every persisted field, used to keep menu bar
+    /// checkmarks synchronized without string allocations.
+    out property <int> state-key: (self.tiling == StripTiling.even ? 0 : self.fitted ? 1 : 2)
+        + (self.names ? 4 : 0)
+        + (self.ratings == StripRatings.below ? 0 : self.ratings == StripRatings.photo ? 8 : 16)
+        + (self.marks ? 32 : 0)
+        + (self.dividers ? 64 : 0);
+}

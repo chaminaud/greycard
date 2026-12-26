@@ -207,6 +207,48 @@ fn the_sliders_follow_the_chosen_wheel(app: &App, state: &Rc<Shared>, prefix: &s
     assert_eq!(sliders(app), enlarged[1]);
 }
 
+/// A wheel chosen by its name closes the number being typed for the
+/// last one: left open, it kept that wheel's number, and Enter or an
+/// arrow wrote it to the wheel chosen (issue 974).
+#[test]
+fn a_wheel_chosen_by_its_name_closes_the_number_typed_for_the_last() {
+    use crate::testing;
+    use slint::platform::Key;
+    for key in [Key::Return, Key::UpArrow] {
+        let app = testing::window(1);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 950.0));
+        let (_state, _worker) = testing::state_for(&app, testing::folder(1));
+        app.invoke_select(0);
+        app.set_panel_tab("Develop".into());
+        app.set_grade_hues(grade_model(&[10.0, 100.0, 200.0]));
+        app.set_grade_saturations(grade_model(&[0.1, 0.5, 0.9]));
+        choose_grade_range(&app, 0);
+        let hues = || grade_values(app.get_grade_hues());
+        let typing = || app.global::<greycard_slint::Typing>().get_editing();
+
+        let (at, size) = testing::slider_field(&app, "GradingSection::hue-slider");
+        testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        testing::press(&app, Key::UpArrow);
+        assert_eq!(hues(), [11.0, 100.0, 200.0]);
+        assert!(typing(), "an arrow leaves the field open");
+
+        let (x, y) = wheel_name(&app, 1);
+        testing::click(&app, x, y);
+        assert_eq!((app.get_grade_range(), app.get_grade_hue()), (1, 100.0));
+        assert!(!typing(), "closed with its wheel");
+        // The enlarged wheel's animation, run out.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+        slint::platform::update_timers_and_animations();
+        testing::press(&app, key);
+        assert_eq!(
+            hues(),
+            [11.0, 100.0, 200.0],
+            "the wheel chosen keeps its own"
+        );
+    }
+}
+
 #[test]
 fn the_global_gradings_sliders_follow_the_chosen_wheel() {
     use crate::testing;

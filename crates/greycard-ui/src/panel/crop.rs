@@ -32,6 +32,7 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
     app.set_geo_past_edge(geometry.past_edge);
+    app.set_geo_fill_edge(geometry.fill_edge);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
 }
 
@@ -1127,6 +1128,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         ),
         portrait: app.get_portrait(),
         past_edge: app.get_geo_past_edge(),
+        fill_edge: app.get_geo_fill_edge(),
         decided: false,
     }
 }
@@ -1415,7 +1417,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             );
             let turn = Turn::new(center, (x, y), app.get_geo_angle());
             app.set_angle_moving(true);
-            app.global::<crate::SliderHold>().set_held(true);
+            app.global::<crate::SliderHold>()
+                .invoke_hold(crate::AltView::None);
             state.borrow_mut().develop.crop_turn = Some(turn);
         });
     }
@@ -1555,6 +1558,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
+    // What the crop leaves empty past the edge filled, or black again.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_fill_edge_toggled(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if app.get_geo_fill_edge() {
+                crate::panel::corners::turned_on(&mut state.borrow_mut(), &app);
+            }
+            app.invoke_view_changed();
+        });
+    }
     // A slider let go, an aspect typed and accepted or left: the change
     // is over, and what it does to a Fill may be asked for now
     // (`geometry_held`).
@@ -1586,6 +1602,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_aspect_fitted("Free".into());
             app.set_portrait(false);
             app.set_geo_past_edge(false);
+            app.set_geo_fill_edge(false);
             app.set_level_mode(false);
             app.set_guide_mode("".into());
             state.borrow_mut().develop.guiding.clear();

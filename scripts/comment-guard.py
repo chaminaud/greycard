@@ -7,6 +7,7 @@
 #
 #     scripts/comment-guard.py               under Actions: the event's text
 #     COMMENT_BODY=… scripts/comment-guard.py   elsewhere: the rules a text matches
+#     THREAD_ID=… scripts/comment-guard.py --warn   posts the warning on a thread
 #     scripts/comment-guard.py --self-test   the rules and the decisions on
 #                                            small cases, and on the repo's docs
 #
@@ -16,7 +17,10 @@
 # text is only matched; nothing in it is run or fetched.
 #
 # On a match it writes the summary and the step outputs `rule`,
-# `action` (hide, label, or log), `node_id`, `number`, and `url`.
+# `action` (hide, label, or log), `node_id`, `number`, `thread_id`, and
+# `url`. --warn is for after a comment is hidden: it posts
+# scripts/comment-guard-warning.md with `gh`, unless the thread was
+# warned within a day.
 # Exits 0 whether or not a rule matched, 1 on an error.
 # Python 3.9 or later, no packages.
 import argparse
@@ -26,10 +30,17 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RULES = ROOT / "scripts" / "comment-guard-rules.txt"
+WARNING = ROOT / "scripts" / "comment-guard-warning.md"
+
+# Marks a warning as the guard's own, unseen on the page. It counts only
+# from Actions' own account, or a lure could carry it to stay unwarned.
+MARKER = "<!-- comment-guard-warning -->"
+WARN_AGAIN = timedelta(days=1)
 
 # Accounts with write access are never hidden, only logged: the
 # maintainer quoting a lure to warn people is the likeliest match, and
@@ -112,7 +123,9 @@ def decide(event_name, payload, rules):
         return None
     if item.get("author_association") in TRUSTED:
         action = "log"
-    number = (payload.get("issue") or payload.get("pull_request") or {}).get("number")
+    thread = (payload.get("issue") or payload.get("pull_request")
+              or payload.get("discussion") or {})
+    number = None if "discussion" in payload else thread.get("number")
     if action == "log":
         number = None
     return {
@@ -121,6 +134,7 @@ def decide(event_name, payload, rules):
         "kind": key,
         "node_id": item.get("node_id") or "",
         "number": str(number) if number else "",
+        "thread_id": thread.get("node_id") or "",
         "url": item.get("html_url") or "",
         "author": (item.get("user") or {}).get("login") or "",
     }
@@ -138,8 +152,49 @@ def report(outcome):
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as f:
-            for name in ("rule", "action", "node_id", "number", "url"):
+            for name in ("rule", "action", "node_id", "number", "thread_id", "url"):
                 f.write(f"{name}={outcome[name]}\n")
+
+
+def warned_lately(comments, now):
+    """Whether the guard warned this thread within WARN_AGAIN."""
+    for comment in comments:
+        author = comment.get("author") or {}
+        if (author.get("__typename") == "Bot" and author.get("login") == "github-actions"
+                and MARKER in (comment.get("body") or "")):
+            posted = datetime.fromisoformat(comment["createdAt"].replace("Z", "+00:00"))
+            if now - posted < WARN_AGAIN:
+                return True
+    return False
+
+
+COMMENTS = "comments(last: 100) { nodes { createdAt body author { __typename login } } }"
+THREAD_QUERY = ("query($id: ID!) { node(id: $id) { __typename "
+                + " ".join(f"... on {kind} {{ {COMMENTS} }}"
+                           for kind in ("Issue", "PullRequest", "Discussion"))
+                + " } }")
+POST = """mutation($id: ID!, $body: String!) {
+  addComment(input: {subjectId: $id, body: $body}) { clientMutationId } }"""
+# A discussion takes its comments through a mutation of its own.
+POST_DISCUSSION = """mutation($id: ID!, $body: String!) {
+  addDiscussionComment(input: {discussionId: $id, body: $body}) { clientMutationId } }"""
+
+
+def graphql(query, **variables):
+    out = subprocess.run(["gh", "api", "graphql", "--input", "-"],
+                         input=json.dumps({"query": query, "variables": variables}),
+                         stdout=subprocess.PIPE, text=True, check=True).stdout
+    return json.loads(out)["data"]
+
+
+def warn(thread_id, now, call=graphql):
+    """Post the warning on a thread, once in WARN_AGAIN. What it did."""
+    thread = call(THREAD_QUERY, id=thread_id)["node"]
+    if warned_lately(thread["comments"]["nodes"], now):
+        return "Already warned within a day."
+    post = POST_DISCUSSION if thread["__typename"] == "Discussion" else POST
+    call(post, id=thread_id, body=f"{MARKER}\n{WARNING.read_text(encoding='utf-8')}")
+    return "Warning posted."
 
 
 # Inert text: the shapes of the lures, with addresses that go nowhere.
@@ -223,6 +278,51 @@ DECISIONS = [
 ]
 
 
+def warning_failures():
+    """The warning against made-up threads; nothing is sent."""
+    now = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
+    bot = {"__typename": "Bot", "login": "github-actions"}
+
+    def comment(at, author=bot, body=MARKER):
+        return {"createdAt": at, "author": author, "body": body}
+
+    recent = "2026-01-02T11:00:00Z"
+    cases = [  # (what, the thread's kind, its comments, whether to post)
+        ("a first lure", "Issue", [], True),
+        ("a pull request", "PullRequest", [], True),
+        ("a discussion", "Discussion", [], True),
+        ("warned an hour ago", "Issue", [comment(recent)], False),
+        ("warned an hour ago, then talk", "Discussion",
+         [comment(recent), comment(recent, None, "ok")], False),
+        ("warned two days ago", "Issue", [comment("2025-12-31T12:00:00Z")], True),
+        ("a lure carrying the marker", "Issue",
+         [comment(recent, {"__typename": "User", "login": "someone"})], True),
+        ("a user named like the bot", "Issue",
+         [comment(recent, {"__typename": "User", "login": "github-actions"})], True),
+        ("the bot's other comment", "Issue", [comment(recent, body="hello")], True),
+    ]
+    failures = []
+    for what, kind, comments, wanted in cases:
+        sent = []
+
+        def call(query, **variables):
+            if query == THREAD_QUERY:
+                return {"node": {"__typename": kind, "comments": {"nodes": comments}}}
+            sent.append((query, variables))
+            return {}
+
+        warn("T1", now, call)
+        mutation = POST_DISCUSSION if kind == "Discussion" else POST
+        body = f"{MARKER}\n{WARNING.read_text(encoding='utf-8')}"
+        if sent != ([(mutation, {"id": "T1", "body": body})] if wanted else []):
+            failures.append(f"warning, {what}: sent {sent}")
+    if not WARNING.read_text(encoding="utf-8").strip():
+        failures.append(f"{WARNING.name} is empty")
+    if matches(WARNING.read_text(encoding="utf-8"), load_rules()):
+        failures.append(f"{WARNING.name} matches the rules")
+    return failures
+
+
 def repo_docs():
     """Every Markdown file the repo tracks, and the issue forms."""
     try:
@@ -255,6 +355,16 @@ def self_test():
     stranger = decide(*event("issue_comment", "comment", "NONE", issue={"number": 7}), rules)
     if owner["number"] or stranger["number"] != "7":
         failures.append(f"numbers: owner {owner['number']!r}, stranger {stranger['number']!r}")
+    # The thread to warn on comes from whichever the event has; a
+    # discussion's number is never taken for an issue's.
+    for name, key, thread in (("issue_comment", "comment", "issue"),
+                              ("pull_request_review", "review", "pull_request"),
+                              ("discussion_comment", "comment", "discussion")):
+        got = decide(*event(name, key, "NONE", **{thread: {"number": 7, "node_id": "T1"}}), rules)
+        number = "" if thread == "discussion" else "7"
+        if (got["thread_id"], got["number"]) != ("T1", number):
+            failures.append(f"{name}: thread {got['thread_id']!r}, number {got['number']!r}")
+    failures += warning_failures()
     # What the repo itself tells people to run must pass.
     docs = repo_docs()
     for path in docs:
@@ -272,8 +382,18 @@ def main():
     parser = argparse.ArgumentParser(
         description="Whether a comment is a fetch-and-run lure (see the file's header).")
     parser.add_argument("--self-test", action="store_true")
-    if parser.parse_args().self_test:
+    parser.add_argument("--warn", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
         return self_test()
+    if args.warn:
+        did = warn(os.environ["THREAD_ID"], datetime.now(timezone.utc))
+        print(did)
+        summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as f:
+                f.write(f"{did}\n")
+        return 0
     rules = load_rules()
     path = os.environ.get("GITHUB_EVENT_PATH")
     if not path:

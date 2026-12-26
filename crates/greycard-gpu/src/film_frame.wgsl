@@ -330,7 +330,8 @@ fn expose_raw(@builtin(global_invocation_id) gid: vec3<u32>) {
     put2(at, hold(raw.z));
 }
 
-// The scatter: `(1 - s) e + s scattered`, `f.x` the share.
+// The scatter: `(1 - s) e + s scattered`, `f.x` the share; and the
+// grain's blend under its full amount, on the density.
 @compute @workgroup_size(16, 16)
 fn scatter_mix(@builtin(global_invocation_id) gid: vec3<u32>) {
     let at = place(gid);
@@ -554,9 +555,10 @@ fn lognormal(mu: f32, sigma: f32) -> f32 {
 
 // One sublayer's grain of one dye (`Layer::sample` at the share read
 // at the density's place on the axis): `f` the layer's most density,
-// fog, grains a pixel, and uniformity; `g.x` the axis's sign; `offs`
-// where the axis and the sublayer's curve start, their points, and the
-// stream's key.
+// fog, grains a pixel, and uniformity; `g.x` the axis's sign and `g.y`
+// the draw's swing from its mean, one the film's own; `offs` where the
+// axis and the sublayer's curve start, their points, and the stream's
+// key.
 @compute @workgroup_size(16, 16)
 fn particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     let at = place(gid);
@@ -615,7 +617,13 @@ fn particles(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sat = 1.0 - pr * q.f.w * (1.0 - 1e-6);
     let od = dmax / n;
     rng_start(q.offs.w, at);
-    put0(at, poisson(n * pr / sat) * od * sat);
+    let drawn = poisson(n * pr / sat) * od * sat;
+    if q.g.y == 1.0 {
+        put0(at, drawn);
+        return;
+    }
+    let mean = pr * dmax;
+    put0(at, mean + q.g.y * (drawn - mean));
 }
 
 // A field of lognormals, `f.x` and `f.y` their log mean and spread,

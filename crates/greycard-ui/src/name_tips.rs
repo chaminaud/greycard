@@ -306,6 +306,106 @@ fn the_grids_names_and_folders_cut_short_come_up_whole() {
     says_the_whole(&app, tile_at, Some(day), tile, PointerEventButton::Left);
 }
 
+/// Issue 923: an icon's word came up right under the icon, where the
+/// pointer's arrow hangs over it. Wherever on an icon the pointer
+/// rests, the word is clear of the arrow: under it, or over the icon at
+/// the window's foot, and whole in the window.
+#[test]
+fn an_icons_word_is_clear_of_the_pointer() {
+    let (app, _state) = frames(&[LONG, SHORT]);
+    app.set_can_undo(true);
+    settle(&app);
+    let (mut under, mut over) = (0, 0);
+    // Develop, the filmstrip put away, whose bar is then at the
+    // window's foot, and Library.
+    for layout in ["develop", "no strip", "library"] {
+        match layout {
+            "no strip" => app.set_strip_hidden(true),
+            "library" => app.set_grid_open(true),
+            _ => {}
+        }
+        settle(&app);
+        for (at, size) in shown(&app, "TipArea") {
+            for (x, y) in low_and_middle(at, size) {
+                match word_beside(&app, "App::tip-box", (x, y), at.y, layout) {
+                    Some(true) => under += 1,
+                    Some(false) => over += 1,
+                    None => {}
+                }
+            }
+        }
+    }
+    assert!(under > 0 && over > 0, "{under} under, {over} over");
+}
+
+/// The same for the top bar's icons, whose names come up on a card of
+/// their own.
+#[test]
+fn a_top_bar_icons_name_is_clear_of_the_pointer() {
+    let (app, _state) = frames(&[LONG, SHORT]);
+    let mut seen = 0;
+    for (at, size) in shown(&app, "StripIcon") {
+        if at.y > 10.0 {
+            continue;
+        }
+        for spot in low_and_middle(at, size) {
+            let under = word_beside(&app, "StripCard::card", spot, at.y, "top bar");
+            assert_eq!(under, Some(true), "at {spot:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 4, "{seen}");
+}
+
+type Placed = (slint::LogicalPosition, slint::LogicalSize);
+
+/// The elements of a kind whose middles are in the window.
+fn shown(app: &App, kind: &str) -> Vec<Placed> {
+    let window = app.window().size().to_logical(app.window().scale_factor());
+    ElementHandle::find_by_element_type_name(app, kind)
+        .map(|e| (e.absolute_position(), e.size()))
+        .filter(|(_, size)| size.width > 0.0 && size.height > 0.0)
+        .filter(|(at, size)| {
+            (0.0..window.width).contains(&(at.x + size.width / 2.0))
+                && (0.0..window.height).contains(&(at.y + size.height / 2.0))
+        })
+        .collect()
+}
+
+fn low_and_middle(at: slint::LogicalPosition, size: slint::LogicalSize) -> [(f32, f32); 2] {
+    let x = at.x + size.width / 2.0;
+    [(x, at.y + size.height / 2.0), (x, at.y + size.height - 2.0)]
+}
+
+/// The pointer rested on `spot` of an icon whose top is at `top`:
+/// whether the word that came up in the box `id` is under the pointer's
+/// arrow, or else over the icon; none if no word came up.
+fn word_beside(app: &App, id: &str, spot: (f32, f32), top: f32, layout: &str) -> Option<bool> {
+    // A card fades out and in; `settle` would take the pointer away.
+    let faded = || {
+        mock_elapsed_time(Duration::from_millis(300));
+        slint::platform::update_timers_and_animations();
+    };
+    away(app);
+    faded();
+    rest(app, spot);
+    faded();
+    let tip = ElementHandle::find_by_element_id(app, id).next()?;
+    let (at, size) = (tip.absolute_position(), tip.size());
+    let window = app.window().size().to_logical(app.window().scale_factor());
+    assert!(
+        at.y >= 0.0 && at.y + size.height <= window.height,
+        "{layout}: the word at {at:?} leaves the window"
+    );
+    // An arrow some 20 px tall, its tip at the pointer.
+    let under = at.y >= spot.1 + 20.0;
+    assert!(
+        under || at.y + size.height <= top,
+        "{layout}: the word at {at:?}, {size:?} is in the way at {spot:?}"
+    );
+    Some(under)
+}
+
 /// The grid scrolled, and holding its rows in place as pictures bring
 /// their shapes in, moves no other control: the word over a header
 /// button stays up.

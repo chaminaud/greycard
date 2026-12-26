@@ -310,7 +310,7 @@ impl Renderer {
         self.wide_mean.forget();
         self.scopes.pixels = None;
         self.scopes.new_source();
-        self.redraw = true;
+        self.changed();
     }
 
     /// `texture`'s texels read back, row after row without padding, a

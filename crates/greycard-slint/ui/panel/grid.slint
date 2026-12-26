@@ -212,6 +212,9 @@ export component GridSheet inherits Rectangle {
     callback frame-drag-ended();
     /// The slot a drag is over, -1 for none.
     property <int> drop-slot: -1;
+    /// A drag put back, by Esc or with its cell gone, is over none.
+    property <int> drag-cancels: FrameDrag.cancels;
+    changed drag-cancels => { root.drop-slot = -1; }
     /// The slot under a point of the sheet: the gap nearest the point
     /// in its row, held to the list.
     function slot-at(x: length, y: length) -> int {
@@ -901,7 +904,6 @@ export component GridSheet inherits Rectangle {
                             if (self.dragging) {
                                 self.dragging = false;
                                 self.dragged = true;
-                                root.drop-slot = -1;
                             }
                         }
                         /// A middle press, as the strip's cell has it.
@@ -915,6 +917,7 @@ export component GridSheet inherits Rectangle {
                             if (!self.dragging && abs(self.mouse-x - self.down-x) + abs(self.mouse-y - self.down-y) > thresh) {
                                 self.dragging = true;
                                 FrameDrag.source-row = i;
+                                FrameDrag.from-grid = true;
                                 FrameDrag.count = root.drag-count(i);
                                 FrameDrag.active = true;
                             }
@@ -1064,7 +1067,8 @@ export component GridSheet inherits Rectangle {
                         }
                     }
                     cell-flag := CellFlag {
-                        visible: !root.lightbox && (cell.flags-fit || !cell.live);
+                        visible: !root.lightbox;
+                        shown: cell.flags-fit || !cell.live;
                         x: cell-stack.x - self.width - (t.stack > 1 ? CellFit.stack-gap : 0px);
                         y: cell.bot-y + (cell.bot-rail - self.height) / 2;
                         flag: t.flag;

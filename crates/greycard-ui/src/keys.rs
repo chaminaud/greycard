@@ -339,6 +339,13 @@ pub(crate) const TABLE: &[Group] = &[
             ),
             act("zoom-1to1", &["Space"], marked::tr!("Fit or 1:1")),
             act("zoom-3to1", &["Z"], marked::tr!("Fit or 3:1")),
+            // Shift isolates the active frame in Compare (`follow_view`),
+            // including the zoom keys.
+            shown(
+                &["Shift+Space", "Shift+Z"],
+                "Shift+Space, Shift+Z",
+                marked::tr!("In Compare, fit or zoom the open frame alone"),
+            ),
             act(
                 "mat",
                 &["F"],
@@ -600,6 +607,12 @@ pub(crate) const TABLE: &[Group] = &[
                     "Nudge the focused slider, or its typed value with ↑ ↓; Shift on an arrow for more, Ctrl on the slider for less, and Shift on a drag for finer"
                 ),
             ),
+            shown(
+                &[],
+                "Alt+drag",
+                // Keys sheet: Alt held on a tone slider, Dehaze, or the histogram
+                marked::tr!("On a tone slider, Dehaze, or the histogram, show what clips"),
+            ),
             shown(&[], ", .", marked::tr!("The previous or the next slider")),
             shown(
                 &[],
@@ -785,8 +798,8 @@ const LOUPE: View = View {
 
 /// A line's own keys in the window's words: two chords either of
 /// which does it joined by "or", the chords as they are; a click's
-/// chord, the wheel's, or the side buttons' with the word after it;
-/// the rest translated as one.
+/// chord, a drag's, the wheel's, or the side buttons' with the word
+/// after it; the rest translated as one.
 fn shown_words(s: &str) -> String {
     if let Some((a, b)) = s.split_once(" or ") {
         // Keys sheet: two keys that do the same
@@ -795,6 +808,8 @@ fn shown_words(s: &str) -> String {
     match s.rsplit_once('+') {
         // The pointer's word, after its chord: "Ctrl+click".
         Some((mods, "click")) => format!("{mods}+{}", tr!("click")),
+        // A drag's word, after its chord: "Alt+drag".
+        Some((mods, "drag")) => format!("{mods}+{}", tr!("drag")),
         // The mouse wheel's word, after its chord: "Alt+wheel".
         Some((mods, "wheel")) => format!("{mods}+{}", tr!("wheel")),
         // A mouse's back and forward buttons, after a chord.
@@ -1583,8 +1598,9 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
 /// Only modifier chords (`Ctrl`/`Cmd`, `Alt`, `Meta`) plus bare `Tab` and
 /// function keys (`F1`–`F24`) are returned. Other bare single keys stay in
 /// the window key handler. Returns empty when `live` is false (e.g., while a
-/// text field or shortcut recorder has focus), when the action is unbound, or
-/// when another action has been rebound onto the same chord.
+/// text field or shortcut recorder has focus), when the action is unbound,
+/// when another action has been rebound onto the same chord, or when Windows'
+/// menu would refuse it on the active keyboard layout ([`layout`]).
 pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
     menu_keys_on(default, live, cfg!(target_os = "macos"))
 }
@@ -1596,6 +1612,17 @@ pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
 /// each repeat would run the item again. The window's key handler
 /// does it there, once.
 fn menu_keys_on(default: &str, live: bool, mac: bool) -> slint::Keys {
+    menu_keys_but(default, live, mac, layout::refuses)
+}
+
+/// [`menu_keys_on`], with `refuses` saying which shortcuts the menu does
+/// not take.
+fn menu_keys_but(
+    default: &str,
+    live: bool,
+    mac: bool,
+    refuses: impl Fn(&slint::Keys) -> bool,
+) -> slint::Keys {
     if !live {
         return slint::Keys::default();
     }
@@ -1612,6 +1639,7 @@ fn menu_keys_on(default: &str, live: bool, mac: bool) -> slint::Keys {
     });
     now.filter(|c| !(mac && (NOT_MAC.contains(&c.as_str()) || is_menu_bare_key(c))))
         .and_then(|c| menu_chord_keys(&c))
+        .filter(|k| !refuses(k))
         .unwrap_or_default()
 }
 
@@ -1687,6 +1715,13 @@ fn changed(app: &App, state: &Rc<Shared>) {
     show_bindings(app);
     crate::sidebars::show(app);
     app.set_keys_rev(app.get_keys_rev() + 1);
+}
+
+/// The menu's shortcuts asked for again if the keyboard layout changed.
+pub(crate) fn follow_layout(app: &App) {
+    if layout::changed() {
+        app.set_keys_rev(app.get_keys_rev() + 1);
+    }
 }
 
 /// Current chord bound to the action with id `action_id`, or empty if unbound or unknown.
@@ -1837,6 +1872,7 @@ pub(crate) fn install(app: &App) {
     }
 }
 
+mod layout;
 pub(crate) mod menu_repeat;
 
 #[cfg(test)]

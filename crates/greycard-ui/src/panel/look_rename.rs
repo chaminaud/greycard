@@ -786,7 +786,7 @@ fn one(frame: JobFrame, old: &str, new: &str, placement: Placement, stop: &Atomi
     // adopts or takes back written (§724); otherwise the file's.
     let start = memory
         .as_ref()
-        .map_or_else(|| Sidecar::start_of(&path), |m| m.start.clone());
+        .map_or_else(|| Sidecar::start_of(&path).into(), |m| m.start.clone());
     let (mut sidecar, place) = match Sidecar::find(&path) {
         Some(file) => match Sidecar::read(&file, &start) {
             // A newer build's (§724): never written.

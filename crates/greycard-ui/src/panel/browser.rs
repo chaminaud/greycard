@@ -554,7 +554,7 @@ pub(crate) fn thumb_for(path: &Path, meta: &Meta, marks: (bool, bool)) -> Thumb 
 
 /// Whether cell `c` shows as edited and as exported: what its own line
 /// of the sidecar says once the window holds it, and what its row said
-/// of it while the row stands in (`greycard_library::line_marks`, the
+/// of it while the row stands in (`greycard_library::version_marks`, the
 /// rule the index applies to each line).
 pub(crate) fn frame_marks(st: &State, c: usize) -> (bool, bool) {
     let Some(cell) = st.cell(c) else {
@@ -567,9 +567,9 @@ pub(crate) fn frame_marks(st: &State, c: usize) -> (bool, bool) {
         st.files.get(cell.file),
     ) {
         (Some(r), _, _) if !r.read => r.marks(version),
-        (r, Some(s), Some(f)) => s.line(version).map_or((false, false), |line| {
-            greycard_library::line_marks(line, f, r.and_then(|r| r.iso))
-        }),
+        (r, Some(s), Some(f)) => {
+            greycard_library::version_marks(s, version, f, r.and_then(|r| r.iso))
+        }
         _ => (false, false),
     }
 }
@@ -1045,9 +1045,7 @@ pub(crate) fn turn_frames(
         }
         write_sidecar(st, f);
         for g in st.cells_of_file(st.file_of(f)) {
-            let (turns, flip) = thumb_turns(st, app, g);
-            show_thumb(st, app, g, turns, flip);
-            crate::lightbox::show(st, app, g);
+            show_turned(st, app, g);
         }
     }
     // The rasters are keyed by adjustment and component and know
@@ -1371,7 +1369,7 @@ pub(crate) fn camera_tag(st: &mut State, c: usize) -> Option<Orientation> {
 /// cannot carry placed work with it.
 pub(crate) fn frame_aspect(st: &mut State, cell: usize) -> Option<f32> {
     let turn = st.sidecar_at(cell).map_or(0, |s| s.turn);
-    let aspect = |(w, h): (u32, u32)| (w > 0 && h > 0).then(|| w as f32 / h as f32);
+    let aspect = |(w, h): (u32, u32)| (w > 0 && h > 0).then_some(w as f32 / h as f32);
     if let Some(a) = stance(st, cell)
         .and_then(|s| s.shown_size(turn))
         .and_then(aspect)
@@ -1416,7 +1414,7 @@ pub(crate) fn header_shape(frame: &Path, turn: u8) -> Option<f32> {
     let (w, h) = greycard_core::decode::stance_path(frame)
         .ok()?
         .shown_size(turn % 4)?;
-    (w > 0 && h > 0).then(|| w as f32 / h as f32)
+    (w > 0 && h > 0).then_some(w as f32 / h as f32)
 }
 
 /// Give a sidecar the frame's shape
@@ -1454,6 +1452,13 @@ pub(crate) fn migrate_frame(st: &mut State, c: usize) {
 /// the panel: an owed turn is made, since nothing holds the edit yet.
 pub(crate) fn migrate_opening(st: &mut State, c: usize) {
     migrate(st, c, true);
+}
+
+/// Cell `c`'s thumbnail shown as its frame stands now.
+pub(crate) fn show_turned(st: &mut State, app: &App, c: usize) {
+    let (turns, flip) = thumb_turns(st, app, c);
+    show_thumb(st, app, c, turns, flip);
+    crate::lightbox::show(st, app, c);
 }
 
 /// The XMP's turn still owed on cell `c`, in quarters from where the
@@ -1820,8 +1825,9 @@ pub(crate) fn grid_layout(app: &App) {
 pub(crate) fn strip_layout(app: &App) {
     app.set_strip_photo_default(strip::PHOTO);
     app.set_strip_photo_least(strip::LEAST_PHOTO);
-    app.set_strip_ring(strip::RING);
-    app.set_strip_pad(strip::PAD);
+    let look = app.global::<crate::StripLook>();
+    look.set_tile_ring(strip::RING);
+    look.set_divider(strip::DIVIDER);
     // A drag on the strip's edge, or a window that holds it lower: the
     // layout's number moves on so the cells ask again, and the strip
     // is held still about the selected frame as it is under new
@@ -1845,12 +1851,13 @@ pub(crate) fn strip_layout(app: &App) {
             .and_then(|app| {
                 let layout = cells::strip_layout(&app);
                 let (x, width) = layout.place(row)?;
-                let (inset, photo) = layout.photo(row)?;
+                let (inset, photo, high) = layout.photo(row)?;
                 Some(StripPlace {
                     x,
                     width,
                     inset,
                     photo,
+                    high,
                 })
             })
             .unwrap_or_default()
@@ -1858,7 +1865,7 @@ pub(crate) fn strip_layout(app: &App) {
     let weak = app.as_weak();
     app.on_strip_length(move |_| {
         weak.upgrade()
-            .map_or(2.0 * strip::PAD, |app| cells::strip_layout(&app).length())
+            .map_or(0.0, |app| cells::strip_layout(&app).length())
     });
     // Invoked during binding evaluation, so use `try_borrow_mut` to avoid re-entrancy panics.
     app.on_strip_cell_info(move |row| {
@@ -2047,7 +2054,7 @@ pub(crate) fn send_near(st: &State, worker: &Worker) {
     worker.edited().set_tiles(
         crate::panel::cull::developed_tiles(st)
             .into_iter()
-            .filter_map(|c| Some((st.key_of(c)?, fresh))),
+            .filter_map(|c| Some((st.key_of(c)?, fresh.clone()))),
     );
     if let Some(cells) = near_cells(st) {
         worker.near_thumbnails(cells);
@@ -2117,13 +2124,14 @@ pub(super) fn seed_near(st: &State, worker: &Worker, row: Option<usize>) -> Opti
 /// ([`crate::thumbpool::near_rows`]), as the list stands now: by row,
 /// so a filter's hidden cells between two rows are never near. Compare
 /// on Developed's tiles are near wherever they stand, a pinned frame
-/// far off among them. Before any rows were on screen (a launch into
+/// far off among them, along with Compare versions' edited tiles.
+/// Before any rows were on screen (a launch into
 /// the Loupe with the strip put away), none, unless Compare on
 /// Developed shows tiles: then those and the rows about the open one,
 /// as [`seed_near`] has them, since the pool makes no edit's picture
 /// until it is told what is near.
 pub(crate) fn near_cells(st: &State) -> Option<std::collections::HashSet<usize>> {
-    let tiles = crate::panel::cull::developed_tiles(st);
+    let tiles = crate::panel::cull::edit_tiles(st);
     let len = st.views.shown.len();
     let rows = match st.views.near_rows {
         Some((first, last)) => crate::thumbpool::near_rows(first, last, len),
@@ -2316,7 +2324,7 @@ pub(crate) fn load_sidecar(f: &Path, write_sidecars: bool) -> (Sidecar, bool) {
     let (sidecar, _) = load_sidecar_said(
         f,
         write_sidecars.then_some(greycard_edit::Placement::Beside),
-        Default::default(),
+        &Default::default(),
         header_shape,
         greycard_edit_io::on_disk::Lift::Read,
     );
@@ -2693,6 +2701,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 xmp_sidecars: _,
                 placement: _,
                 lens_on_new: _,
+                default_preset: _,
+                starts: _,
                 author: _,
                 copyright: _,
                 deletes_allowed: _,
@@ -2943,13 +2953,16 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 drawn_generation: _,
                 drawn_planes: _,
                 picture_asked: _,
+                corners: _,
                 as_shot_white: _,
                 white_cache: _,
                 shown_white: _,
                 debounce: _,
+                held_pause: _,
                 live: _,
                 send_now: _,
                 held_reduced: _,
+                held_in_full: _,
                 save_timer: _,
                 moving: _,
                 checked: _,
@@ -3011,6 +3024,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 part_dismissed: _,
                 picking: _,
                 wheel_rest: _,
+                curve_rest: _,
                 mask_drag: _,
                 rasters: _,
                 refined: _,

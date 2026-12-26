@@ -20,6 +20,7 @@ fn options(card: &Path, dest: &Path) -> Options {
         subfolder: String::new(),
         name: "{name}".into(),
         preset: None,
+        fresh: Default::default(),
         backup: None,
         library: None,
         placement: Some(Placement::Folder),
@@ -68,7 +69,7 @@ fn time_tokens_read_a_raws_fractional_capture_time() {
     );
     let shot = crate::export_name::read_shot(&raw);
     assert_eq!(
-        crate::export_name::stem(pattern, &raw, Some(&shot), 0, 1, 1).unwrap(),
+        crate::export_name::stem(pattern, &raw, Some(&shot), 0, "", 1, 1).unwrap(),
         "153239-420"
     );
     greycard_render::testing::remove_dir_retry(&root);
@@ -2323,6 +2324,107 @@ fn an_import_with_a_preset_keeps_the_camera_s_stars() {
         .unwrap();
     assert_eq!(s.current_label(), Some("Preset: Press"));
     assert_eq!(s.meta.rating, 3, "the camera's stars");
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// The import's preset is a step on the start the settings give a new
+/// edit, the lens switch and the default preset in it, with the frame's
+/// lift as its open reads it. With no preset nothing is written.
+#[test]
+fn an_import_s_preset_stacks_on_the_default_start() {
+    use greycard_core::testing::raf::raf_head;
+    use greycard_edit::{DisplayCurve, Edit, Section};
+    use greycard_edit_io::on_disk::{Fresh, Lift, fresh_sidecar_lifted};
+    let root = dir("preset-stacks");
+    let card = root.join("card/DCIM");
+    write(
+        &card.join("DSCF0001.RAF"),
+        &raf_head(Some(1), Some(400), None),
+    );
+    let look = Edit {
+        display_curve: DisplayCurve::Agx,
+        ..Edit::default()
+    };
+    let default = Preset::from_edit("Soft", &look, &[Section::DisplayCurve]);
+    let mut edit = Edit::default();
+    edit.light.tone.contrast = 1.7;
+    let preset = Preset::from_edit("Press", &edit, &[Section::Light]);
+    for (name, fresh) in [
+        ("lens", Fresh::lens(false)),
+        ("both", Fresh::with_preset(false, &default)),
+    ] {
+        let dest = root.join(name);
+        let mut o = options(&card, &dest);
+        o.preset = Some(preset.clone());
+        o.placement = Some(Placement::Beside);
+        o.fresh = fresh.clone();
+        let r = go(&o);
+        assert_eq!((r.frames, r.preset), (1, 1), "{r:?}");
+        let file = dest.join("DSCF0001.RAF");
+        let opens = fresh_sidecar_lifted(&file, &fresh, Lift::Read);
+        assert!(opens.current().lift.is_some(), "it has a lift");
+        let s = greycard_edit::Sidecar::load_as_file(&file)
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.current_label(), Some("Preset: Press"));
+        assert_eq!(s.current().light.tone.contrast, 1.7);
+        assert!(!s.current().lens.enabled, "{name}: the lens switch");
+        let agx = s.current().display_curve == DisplayCurve::Agx;
+        assert_eq!(agx, name == "both");
+        assert_eq!(s.history[0].edit(), opens.current(), "{name}: the root");
+        assert_eq!(s.noted_start(None).is_some(), agx, "{name}: noted");
+    }
+    let mut o = options(&card, &root.join("none"));
+    o.fresh = Fresh::with_preset(false, &default);
+    assert_eq!(go(&o).preset, 0);
+    assert!(greycard_edit::Sidecar::find(&root.join("none/DSCF0001.RAF")).is_none());
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A raw imported beside its own `.gcd`, restored there without it and
+/// from before version 10, one bare state in it, under a default preset: a state at the preset's own
+/// values was an edit and is kept whole under the import's step; one at
+/// the built-in default was only opened, and the step's root is the
+/// default preset's start.
+#[test]
+fn an_import_judges_an_old_state_by_the_plain_start() {
+    use greycard_edit::{DisplayCurve, Edit, Line, Section, Sidecar};
+    use greycard_edit_io::on_disk::Fresh;
+    let root = dir("preset-old-state");
+    let agx = Edit {
+        display_curve: DisplayCurve::Agx,
+        ..Edit::default()
+    };
+    let default = Preset::from_edit("Soft", &agx, &[Section::DisplayCurve]);
+    let mut edit = Edit::default();
+    edit.light.tone.contrast = 1.7;
+    let preset = Preset::from_edit("Press", &edit, &[Section::Light]);
+    let made = agx.clone().with_left_out();
+    let opened = Edit::default().with_left_out();
+    for (name, old, root_is) in [("made", &made, &made), ("opened", &opened, &agx)] {
+        let card = root.join(name).join("DCIM");
+        let raw = card.join("IMG_0001.CR3");
+        write(&raw, &[7; 64]);
+        let s = Sidecar {
+            line: Line::of(old.clone(), 0).unwrap(),
+            ..Sidecar::default()
+        };
+        let mut file: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+        file["current"]["version"] = 9.into();
+        let dest = root.join(name).join("dest");
+        let there = Sidecar::path_for(&dest.join("IMG_0001.CR3"));
+        write(&there, file.to_string().as_bytes());
+        let mut o = options(&card, &dest);
+        o.preset = Some(preset.clone());
+        o.placement = Some(Placement::Beside);
+        o.fresh = Fresh::with_preset(true, &default);
+        assert_eq!(go(&o).preset, 1);
+        let s = Sidecar::load_as_file(&dest.join("IMG_0001.CR3"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.current().light.tone.contrast, 1.7);
+        assert!(s.history[0].edit().develops_as(root_is), "{name}");
+    }
     greycard_render::testing::remove_dir_retry(&root);
 }
 

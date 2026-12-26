@@ -3,7 +3,7 @@
 
 import { PopMenu, PopItem } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, CurveEditor, Swatches } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, CurveEditor, Swatches, Typing } from "../controls.slint";
 import { WheelPoint, WheelGuide } from "../structs.slint";
 
 // The mixer's eight bands, red round to magenta, in words: what a
@@ -827,6 +827,8 @@ export component GradingSection inherits Section {
                 name-area := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     function choose() {
+                        // A number being typed is the last wheel's.
+                        Typing.close-all();
                         root.grade-big = root.grade-big == i ? -1 : i;
                         root.grade-chose(i);
                     }

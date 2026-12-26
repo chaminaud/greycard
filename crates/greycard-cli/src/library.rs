@@ -150,6 +150,7 @@ pub(crate) fn library(db: Option<PathBuf>, action: LibraryAction) -> Result<()> 
             library: path,
             sidecars_in_folder: editor.sidecars_in_folder,
             no_creations,
+            on_own_disks: None,
         };
         let mut said = Pace::default();
         // With `-v` the import's own log lines say the same on stderr.

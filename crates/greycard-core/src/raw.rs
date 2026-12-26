@@ -973,6 +973,35 @@ pub struct ShotSummary {
     pub exposure: String,
 }
 
+/// How the camera was set to take the frame, beyond the exposure: the
+/// compensation, and the EXIF tags' own numbers for a display to put in
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Taking {
+    /// The exposure compensation, in stops.
+    pub bias: Option<f64>,
+    /// `ExposureProgram`: 1 manual, 2 program, 3 aperture priority,
+    /// 4 shutter priority, 5 creative, 6 action, 7 portrait,
+    /// 8 landscape.
+    pub program: Option<u16>,
+    /// `MeteringMode`: 1 average, 2 center-weighted, 3 spot,
+    /// 4 multi-spot, 5 pattern, 6 partial.
+    pub metering: Option<u16>,
+    /// `Flash`: its lowest bit says the flash fired.
+    pub flash: Option<u16>,
+    /// `WhiteBalance`: 0 auto, 1 set by hand.
+    pub white_balance: Option<u16>,
+    /// `LightSource`: the light a white balance was set for.
+    pub light_source: Option<u16>,
+}
+
+impl Taking {
+    /// Whether the flash fired; `None` where the file does not say.
+    pub fn flash_fired(&self) -> Option<bool> {
+        self.flash.map(|f| f & 1 != 0)
+    }
+}
+
 /// The pixels a photosite of a frame whose valid area is `area` (width,
 /// height) from a sensor of `sites` photosites: the merge's scale when
 /// the area is larger than the sensor by one ratio on both sides, to a
@@ -1087,6 +1116,12 @@ pub fn aperture_text(f_number: f32) -> String {
         .copied()
         .find(|&f| (f - f_number).abs() <= 0.03 * f_number);
     format!("f/{}", number(marked.unwrap_or(f_number)))
+}
+
+/// An exposure compensation as the camera shows it, in tenths: "+0.3
+/// EV", "-1.0 EV". None for one that rounds to zero, or is no number.
+pub fn bias_text(stops: f64) -> Option<String> {
+    (stops.is_finite() && stops.abs() >= 0.05).then(|| format!("{stops:+.1} EV"))
 }
 
 /// A shutter speed: "1/250 s" under a second, "30 s" at or over one.
@@ -1392,6 +1427,15 @@ mod tests {
             s.exposure,
             "50 mm \u{b7} f/1.2 \u{b7} 1/250 s \u{b7} ISO 400"
         );
+    }
+
+    #[test]
+    fn a_compensation_is_said_in_tenths_and_not_at_zero() {
+        assert_eq!(bias_text(-67.0 / 100.0).as_deref(), Some("-0.7 EV"));
+        assert_eq!(bias_text(1.0 / 3.0).as_deref(), Some("+0.3 EV"));
+        assert_eq!(bias_text(-1.0).as_deref(), Some("-1.0 EV"));
+        assert_eq!(bias_text(0.0), None);
+        assert_eq!(bias_text(f64::NAN), None);
     }
 
     #[test]

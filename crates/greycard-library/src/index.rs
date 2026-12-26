@@ -68,7 +68,7 @@ use std::time::{Duration, Instant};
 
 use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::Meta;
-use greycard_edit::{Placement, Sidecar};
+use greycard_edit::{CopyIs, Placement, Sidecar};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::far::Far;
@@ -76,6 +76,8 @@ use crate::{
     Error, Exif, FileMosaic, Library, Result, StyleTags, canonical, canonical_file, filter, hash,
     mtime_of, now_secs, path_bytes, path_from_bytes, path_text,
 };
+
+pub(crate) mod owed;
 
 /// Files a transaction holds before it is committed.
 pub const BATCH: usize = 50;
@@ -1309,13 +1311,13 @@ impl Library {
             }
         }
         let mut existing = rows_in_folder(self.conn_mut(), &folder)?;
-        // A HEIF in PQ or HLG is no frame (no decode here takes it), told
-        // by its head: not asked of a HEIF whose live row has its size
+        // A HEIF or a JPEG XL in PQ or HLG is no frame (no decode here
+        // takes it), told by its head: not asked of one whose live row has its size
         // and time, since a row is a file found readable when it came,
         // so a folder's heads are read once and not every pass. A file
         // come under a missing row's name, or changed in place, is asked.
         let hdr = |p: &Path| {
-            if !greycard_core::picture::is_heif_path(p) {
+            if !greycard_core::picture::may_be_hdr(p) {
                 return false;
             }
             let known = existing.get(&path_bytes(p)).is_some_and(|row| {
@@ -1326,8 +1328,7 @@ impl Library {
                     .is_ok_and(|stat| stat == (row.size, row.mtime))
             });
             !known
-                && read_far(far, p, |p| Ok(greycard_core::picture::is_hdr_heif_file(p)))
-                    .unwrap_or(false)
+                && read_far(far, p, |p| Ok(greycard_core::picture::is_hdr_file(p))).unwrap_or(false)
         };
         let files: Vec<PathBuf> = files.into_iter().filter(|p| !hdr(p)).collect();
         unread_marks_beside_raws(&mut existing, &files);
@@ -1383,6 +1384,9 @@ impl Library {
         }
         if hidden && !report.stopped {
             (report.sets, report.sets_stale) = self.read_sets(&dir, far);
+        }
+        if !report.stopped {
+            self.try_owed(&dir, far, stop, &mut report)?;
         }
         Ok(report)
     }
@@ -2026,7 +2030,7 @@ fn unread_marks_beside_raws(existing: &mut HashMap<Vec<u8>, Row>, files: &[PathB
         let picture = path
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .is_some_and(|e| matches!(e.as_str(), "jpg" | "jpeg" | "tif" | "tiff" | "png"));
+            .is_some_and(|e| matches!(e.as_str(), "jpg" | "jpeg" | "tif" | "tiff" | "png" | "jxl"));
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_lowercase());
         if picture && stem.is_some_and(|s| raws.contains(&s)) {
             row.camera_words = None;
@@ -2081,6 +2085,18 @@ struct SidecarNow {
     shared: Option<greycard_edit_io::xmp::Shared>,
 }
 
+/// What a carry came to ([`carry_sidecar`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Carry {
+    /// The sidecar is at the new place.
+    carried: bool,
+    /// It could not go and is still to (`owed`).
+    owed: bool,
+    /// One was seen at the old place, not only a place that would not be
+    /// looked at.
+    seen: bool,
+}
+
 /// A raw found moved from `old` to `new` with no sidecar at the new
 /// place: the sidecar it left behind, beside the old path or under the
 /// old folder's hidden `.greycard`, carried to the new folder in the
@@ -2092,16 +2108,26 @@ struct SidecarNow {
 /// the time the move is made. The XMP, a visible file beside the raw,
 /// is left to the hand that moved the raw. Done in the first phase,
 /// before the new place's sidecar is read, so the row's meta is the
-/// carried sidecar's. True when a sidecar was carried. The asides are
-/// found in `listings`, the batch's one listing of the old folder.
-fn carry_sidecar(old: &Path, new: &Path, listings: &mut Listings) -> bool {
+/// carried sidecar's. What could not go is owed, and tried again
+/// ([`owed`]). The asides are found in `listings`, the batch's one
+/// listing of the old folder.
+fn carry_sidecar(old: &Path, new: &Path, listings: &mut Listings) -> Carry {
     disk_call();
-    let Some(from) = Sidecar::find(old) else {
-        return false;
+    let mut owed = Carry {
+        carried: false,
+        owed: true,
+        seen: false,
     };
-    if Sidecar::find(new).is_some() {
-        return false;
-    }
+    // A place that could not be looked at may hold one.
+    let from = match Sidecar::look(old) {
+        Ok(Some(from)) => from,
+        Ok(None) => return Carry::default(),
+        Err(e) => {
+            log::warn!("{}: its sidecar not looked for: {e}", old.display());
+            return owed;
+        }
+    };
+    owed.seen = true;
     let placement = if from.parent().and_then(Path::file_name)
         == Some(std::ffi::OsStr::new(greycard_edit::SIDECAR_FOLDER))
     {
@@ -2110,6 +2136,28 @@ fn carry_sidecar(old: &Path, new: &Path, listings: &mut Listings) -> bool {
         Placement::Beside
     };
     let to = Sidecar::path_in(new, placement);
+    match Sidecar::look(new) {
+        Ok(None) => {}
+        // Cut off as it was written: no edit of the frame's to leave this
+        // one for, nor ours to take away (`owed::Tried::Cut`).
+        Ok(Some(there)) if Sidecar::copy_is(&there) == CopyIs::Broken => return owed,
+        Ok(Some(there)) => {
+            log::info!(
+                "{}: the frame has {}; left where it is",
+                from.display(),
+                there.display()
+            );
+            return Carry::default();
+        }
+        Err(e) => {
+            log::warn!(
+                "{}: sidecar not carried from {}: {e}",
+                new.display(),
+                from.display()
+            );
+            return owed;
+        }
+    }
     if placement == Placement::Folder
         && let Some(folder) = new.parent()
         && let Err(e) = Sidecar::folder_under(folder)
@@ -2119,7 +2167,7 @@ fn carry_sidecar(old: &Path, new: &Path, listings: &mut Listings) -> bool {
             new.display(),
             from.display()
         );
-        return false;
+        return owed;
     }
     // What saves put aside beside it goes along under the new name, so
     // no later frame of the old name takes it for its own.
@@ -2139,7 +2187,10 @@ fn carry_sidecar(old: &Path, new: &Path, listings: &mut Listings) -> bool {
                     ),
                 }
             }
-            true
+            Carry {
+                carried: true,
+                ..Carry::default()
+            }
         }
         Err(e) => {
             log::warn!(
@@ -2147,7 +2198,11 @@ fn carry_sidecar(old: &Path, new: &Path, listings: &mut Listings) -> bool {
                 to.display(),
                 from.display()
             );
-            false
+            // A name taken since the look is the frame's own edit.
+            Carry {
+                owed: e.kind() != std::io::ErrorKind::AlreadyExists,
+                ..owed
+            }
         }
     }
 }
@@ -2542,6 +2597,8 @@ struct Looked<'a> {
     /// The `.gcd` could not be looked at ([`sidecar_of`]): a row with
     /// one on record keeps its meta as it was.
     unlooked: bool,
+    /// What came of carrying the sidecar it left at the move's other end.
+    carry: Carry,
 }
 
 #[cfg(test)]
@@ -2904,7 +2961,7 @@ fn index_paths(
             None => probe(path, report),
         };
         let mut moved = None;
-        let mut carried = false;
+        let mut carry = Carry::default();
         // What the camera's stars are for this file's summary: the
         // probe's, where it was probed.
         let mut stars = Stars::Unprobed;
@@ -2999,19 +3056,19 @@ fn index_paths(
                 }
                 if let Some((_, old)) = &found {
                     let (old, new) = (path_from_bytes(old), path.clone());
-                    carried = match far {
+                    carry = match far {
                         Some(f) => {
                             let mut held = std::mem::take(&mut listings);
-                            let carry = f.one(move || {
+                            let answer = f.one(move || {
                                 #[cfg(any(test, feature = "fixtures"))]
                                 crate::fixture::held_read(&old);
-                                let carried = carry_sidecar(&old, &new, &mut held);
-                                (carried, held)
+                                let carry = carry_sidecar(&old, &new, &mut held);
+                                (carry, held)
                             });
-                            match carry {
-                                Ok((carried, held)) => {
+                            match answer {
+                                Ok((carry, held)) => {
                                     listings = held;
-                                    carried
+                                    carry
                                 }
                                 // Not recorded as a move, or its sidecar
                                 // would be left at the old path for good:
@@ -3029,7 +3086,7 @@ fn index_paths(
                         }
                         None => carry_sidecar(&old, path, &mut listings),
                     };
-                    if carried {
+                    if carry.carried {
                         report.carried += 1;
                     }
                 }
@@ -3039,7 +3096,7 @@ fn index_paths(
         };
         // The sidecar as it is now: read ahead, unless one was carried
         // here since.
-        let (sidecar, summary, kept) = match early.take().filter(|_| !carried) {
+        let (sidecar, summary, kept) = match early.take().filter(|_| !carry.carried) {
             Some(a) => (a.sidecar, a.summary, a.kept),
             None => {
                 let stars = stars.clone();
@@ -3091,13 +3148,24 @@ fn index_paths(
             _ => false,
         };
         // No take over a `.gcd` that could not be looked at: it would
-        // write over what may be there.
+        // write over what may be there. Nor for a frame whose own `.gcd`
+        // is still to come, found so now or on record, under the path its
+        // row has until this pass writes it: the take would stand in its
+        // place for good.
         let (sidecar, summary) = if let Some(placement) = takes
             && unlooked.is_none()
+            && !carry.owed
             && !looked_at
             && !summary.edited
             && summary.versions.is_empty()
-        {
+            && !owed::owes(
+                conn,
+                moved.as_ref().map_or(&key, |(_, old)| old),
+                match &plan {
+                    Plan::Changed { row, hash, exif } if *hash != row.hash => Some(exif),
+                    _ => None,
+                },
+            )? {
             let take = move |p: &Path| {
                 disk_call();
                 if !greycard_edit_io::lightroom::beside::waits(p) {
@@ -3112,7 +3180,7 @@ fn index_paths(
                 greycard_edit_io::on_disk::load_sidecar_said(
                     p,
                     Some(placement),
-                    greycard_edit_io::on_disk::Fresh::default(),
+                    &greycard_edit_io::on_disk::Fresh::default(),
                     greycard_edit_io::on_disk::frame_shape,
                     greycard_edit_io::on_disk::Lift::Left,
                 );
@@ -3160,6 +3228,7 @@ fn index_paths(
             summary,
             moved,
             unlooked: unlooked.is_some(),
+            carry,
         });
         // The takes out and the reads ahead the pass waits on next, a
         // read at the least while files are left, no more than the reads
@@ -3459,6 +3528,7 @@ fn write_looked(
         summary,
         moved,
         unlooked,
+        carry,
     } in looked.drain(..)
     {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -3633,6 +3703,10 @@ fn write_looked(
                     if !(unlooked && had_gcd()?) {
                         write_meta(tx, id, seen)?;
                     }
+                    if carry.owed {
+                        let from = path_from_bytes(&old_path);
+                        owed::record(tx, id, &hash, &from, carry.seen)?;
+                    }
                     // A rename within the folder: the old row is this
                     // one, and is not to be marked missing.
                     existing.remove(&old_path);
@@ -3656,9 +3730,10 @@ fn write_looked(
                          make, model, camera, lens, iso, focal, aperture, shutter, taken, \
                          maker, style, style_fixed, peripheral, style_read, mosaic, \
                          camera_frame, lift, own_render, exif_unread, style_recipe, bracket, shot, \
-                         gps_lat, gps_lon, gps_alt) \
+                         gps_lat, gps_lon, gps_alt, style_settings, exposure_bias, program, \
+                         metering, flash, white_balance, light_source, artist, copyright) \
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, \
-                         ?, ?, ?, ?, ?, ?)",
+                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )?
                     .execute(params![
                         key,
@@ -3692,6 +3767,15 @@ fn write_looked(
                         crate::gps_columns(exif.gps).0,
                         crate::gps_columns(exif.gps).1,
                         crate::gps_columns(exif.gps).2,
+                        exif.style.settings,
+                        exif.taking.bias,
+                        exif.taking.program,
+                        exif.taking.metering,
+                        exif.taking.flash,
+                        exif.taking.white_balance,
+                        exif.taking.light_source,
+                        exif.artist,
+                        exif.copyright,
                     ])?;
                     let id = tx.last_insert_rowid();
                     write_meta(tx, id, seen)?;
@@ -3776,13 +3860,16 @@ fn update_file(
     hash: &str,
     exif: &Exif,
 ) -> Result<()> {
+    owed::rehashed(tx, id, hash, exif)?;
     tx.prepare_cached(
         "UPDATE files SET size = ?, mtime = ?, hash = ?, make = ?, model = ?, \
          camera = ?, lens = ?, iso = ?, focal = ?, aperture = ?, shutter = ?, \
          taken = ?, maker = ?, style = ?, style_fixed = ?, peripheral = ?, style_read = 1, \
          style_failed = NULL, camera_frame = ?, style_recipe = ?, mosaic = ?, lift = ?, \
          own_render = ?, focus = NULL, missing_since = NULL, bracket = ?, shot = ?, \
-         gps_lat = ?, gps_lon = ?, gps_alt = ?, \
+         gps_lat = ?, gps_lon = ?, gps_alt = ?, style_settings = ?, \
+         exposure_bias = ?, program = ?, metering = ?, flash = ?, \
+         white_balance = ?, light_source = ?, artist = ?, copyright = ?, \
          whole_hash = NULL, exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
@@ -3812,6 +3899,15 @@ fn update_file(
         crate::gps_columns(exif.gps).0,
         crate::gps_columns(exif.gps).1,
         crate::gps_columns(exif.gps).2,
+        exif.style.settings,
+        exif.taking.bias,
+        exif.taking.program,
+        exif.taking.metering,
+        exif.taking.flash,
+        exif.taking.white_balance,
+        exif.taking.light_source,
+        exif.artist,
+        exif.copyright,
         id
     ])?;
     Ok(())
@@ -3845,7 +3941,10 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
          aperture = ?, shutter = ?, taken = ?, maker = ?, style = ?, style_fixed = ?, \
          peripheral = ?, style_read = 1, style_failed = NULL, camera_frame = ?, \
          style_recipe = ?, mosaic = ?, lift = ?, own_render = ?, bracket = ?, shot = ?, \
-         gps_lat = ?, gps_lon = ?, gps_alt = ?, exif_unread = NULL WHERE id = ?",
+         gps_lat = ?, gps_lon = ?, gps_alt = ?, style_settings = ?, \
+         exposure_bias = ?, program = ?, metering = ?, flash = ?, \
+         white_balance = ?, light_source = ?, artist = ?, copyright = ?, \
+         exif_unread = NULL WHERE id = ?",
     )?
     .execute(params![
         exif.make,
@@ -3871,6 +3970,15 @@ fn write_exif(tx: &Transaction<'_>, id: i64, exif: &Exif) -> Result<()> {
         crate::gps_columns(exif.gps).0,
         crate::gps_columns(exif.gps).1,
         crate::gps_columns(exif.gps).2,
+        exif.style.settings,
+        exif.taking.bias,
+        exif.taking.program,
+        exif.taking.metering,
+        exif.taking.flash,
+        exif.taking.white_balance,
+        exif.taking.light_source,
+        exif.artist,
+        exif.copyright,
         id
     ])?;
     Ok(())
@@ -3889,8 +3997,8 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
     let reframed = camera_frame_now(tx, id)? != style.camera_frame_text();
     tx.prepare_cached(
         "UPDATE files SET maker = ?, style = ?, style_fixed = ?, peripheral = ?, \
-         camera_frame = ?, style_recipe = ?, bracket = ?, shot = ?, style_read = 1, \
-         style_failed = NULL WHERE id = ?",
+         camera_frame = ?, style_recipe = ?, bracket = ?, shot = ?, style_settings = ?, \
+         style_read = 1, style_failed = NULL WHERE id = ?",
     )?
     .execute(params![
         style.maker,
@@ -3901,6 +4009,7 @@ fn write_style(tx: &Transaction<'_>, id: i64, style: &StyleTags) -> Result<bool>
         style.recipe,
         style.sequence_columns().0,
         style.sequence_columns().1,
+        style.settings,
         id
     ])?;
     Ok(reframed)
@@ -5157,7 +5266,7 @@ fn summary_of(
         greycard_edit_io::xmp::inside_over_ours(&mut sidecar, took, camera);
     }
     // The blend is judged at the write, where the row's ISO is.
-    let edited = p.stepped || p.unreadable || !crate::is_default_edit(sidecar.current(), raw, None);
+    let edited = p.stepped || p.unreadable || crate::is_developed(&sidecar, None, raw, None);
     // The key is of any edit in the file, so a frame counted as edited
     // at the write (by its blend) has one too; a develop with no edit
     // to read gets the mark that says so.
@@ -5209,9 +5318,9 @@ fn summary_of(
             }
             let edited = v.stepped
                 || v.unreadable
-                || v.current
-                    .as_ref()
-                    .is_some_and(|c| !crate::is_default_edit(c, raw, None));
+                || v.current.as_ref().is_some_and(|c| {
+                    !crate::is_untouched(c, sidecar.noted_start(Some(&v.id)), raw, None)
+                });
             VersionSummary {
                 develop_key: match &v.current {
                     Some(c) => Some(greycard_edit::key::decode_key(
@@ -5411,6 +5520,9 @@ fn write_versions(
 }
 
 #[cfg(test)]
+mod owed_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::fixture::{A7, R5, R6, write_frame};
@@ -5461,7 +5573,7 @@ pub(crate) mod tests {
 
     /// `hold` on every read ahead under `dir` until the result is dropped
     /// ([`crate::fixture::hold_reads`]).
-    fn hold(dir: &Path, hold: crate::fixture::ReadHold) -> crate::fixture::HeldReads {
+    pub(super) fn hold(dir: &Path, hold: crate::fixture::ReadHold) -> crate::fixture::HeldReads {
         crate::fixture::hold_reads(dir, hold)
     }
 
@@ -9227,6 +9339,14 @@ pub(crate) mod tests {
                      ALTER TABLE files DROP COLUMN sidecar_size; ALTER TABLE files DROP COLUMN sidecar_unsure; \
                      ALTER TABLE files DROP COLUMN edit_marks; \
                      ALTER TABLE versions DROP COLUMN edit_marks; \
+                     ALTER TABLE files DROP COLUMN style_settings; \
+                     ALTER TABLE files DROP COLUMN exposure_bias; \
+                     ALTER TABLE files DROP COLUMN program; \
+                     ALTER TABLE files DROP COLUMN metering; \
+                     ALTER TABLE files DROP COLUMN flash; \
+                     ALTER TABLE files DROP COLUMN white_balance; \
+                     ALTER TABLE files DROP COLUMN light_source; \
+                     ALTER TABLE files DROP COLUMN artist; ALTER TABLE files DROP COLUMN copyright; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -9289,7 +9409,7 @@ pub(crate) mod tests {
         let held: Vec<_> = paths
             .iter()
             .zip(&rows)
-            .map(|(p, r)| crate::held::from_row(p, r.as_ref().unwrap(), true, Default::default()))
+            .map(|(p, r)| crate::held::from_row(p, r.as_ref().unwrap(), true, &Default::default()))
             .collect();
         assert_eq!(held[0].sidecar.line.current().lift, Some(2.0));
         assert_eq!(held[1].sidecar.line.current().lift, None);
@@ -9367,7 +9487,7 @@ pub(crate) mod tests {
         let held: Vec<_> = paths
             .iter()
             .zip(&rows)
-            .map(|(p, r)| crate::held::from_row(p, r.as_ref().unwrap(), true, Default::default()))
+            .map(|(p, r)| crate::held::from_row(p, r.as_ref().unwrap(), true, &Default::default()))
             .collect();
         assert!(held[0].sidecar.line.current().wants_own_render());
         assert_eq!(held[1].sidecar.line.current().own_render, None);
@@ -9639,8 +9759,8 @@ pub(crate) mod tests {
     }
 
     /// A schema 32 library gains `style_recipe` and marks unfixed RAF rows
-    /// unread so the next pass reads their recipe; fixed RAFs, non-RAFs,
-    /// and lift stay untouched.
+    /// unread so the next pass reads their recipe; non-RAFs and lift
+    /// stay untouched.
     #[test]
     fn a_schema_32_librarys_unfixed_raf_rows_learn_their_recipe() {
         let dir = scratch("migrate-32");
@@ -9684,12 +9804,86 @@ pub(crate) mod tests {
         assert_eq!(
             rows,
             [
-                ("a.RAF".to_string(), Some(2.0), 1, None),
+                // The step from 42 reads every RAF's maker note again,
+                // the fixed ones too, for a white balance shift.
+                ("a.RAF".to_string(), Some(2.0), 0, None),
                 ("b.raf".to_string(), Some(2.0), 0, None),
                 // The step from 34 reads every DNG row's start again.
                 ("c.DNG".to_string(), None, 1, None),
             ]
         );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 40 library's rows have their EXIF read again, once, for
+    /// how the camera was set, and a RAF's maker note with it for what was
+    /// set on top of its simulation.
+    #[test]
+    fn a_schema_40_library_learns_how_the_camera_was_set() {
+        use greycard_core::raw::Taking;
+        use greycard_core::testing::raf::raf_head;
+        let dir = scratch("migrate-40-taking");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        crate::fixture::write_frame(&shoot_dir.join("plain.tif"), &crate::fixture::R5, 1);
+        crate::fixture::write_frame_set(&shoot_dir.join("set.tif"), &crate::fixture::R6, 2);
+        std::fs::write(
+            shoot_dir.join("dr400.RAF"),
+            raf_head(Some(1), Some(400), None),
+        )
+        .unwrap();
+        let settings = |lib: &Library| {
+            let raf = lib.by_path(&shoot_dir.join("dr400.RAF")).unwrap().unwrap();
+            raf.exif.style.settings
+        };
+        let said = |lib: &Library, name: &str| {
+            let exif = lib.by_path(&shoot_dir.join(name)).unwrap().unwrap().exif;
+            exif.taking
+        };
+        let set = Taking {
+            bias: Some(-0.67),
+            program: Some(3),
+            metering: Some(5),
+            flash: Some(16),
+            white_balance: Some(1),
+            light_source: Some(1),
+        };
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            assert_eq!(said(&lib, "set.tif"), set, "a new row");
+            lib.conn
+                .execute_batch(&format!(
+                    "ALTER TABLE files DROP COLUMN style_settings; \
+                     ALTER TABLE files DROP COLUMN exposure_bias; \
+                     ALTER TABLE files DROP COLUMN program; \
+                     ALTER TABLE files DROP COLUMN metering; \
+                     ALTER TABLE files DROP COLUMN flash; \
+                     ALTER TABLE files DROP COLUMN white_balance; \
+                     ALTER TABLE files DROP COLUMN light_source; \
+                     PRAGMA user_version = {};",
+                    crate::TAKING_FROM
+                ))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert_eq!(said(&lib, "set.tif"), Taking::default());
+        assert_eq!(settings(&lib), None);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(said(&lib, "set.tif"), set, "read again");
+        assert_eq!(settings(&lib).as_deref(), Some("DR400"));
+        assert_eq!(said(&lib, "plain.tif"), Taking::default());
+        let unread: i64 = lib
+            .conn
+            .query_row(
+                "SELECT count(*) FROM files WHERE exif_unread IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unread, 0, "once");
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
@@ -9773,8 +9967,12 @@ pub(crate) mod tests {
         let rows = lib
             .rows_of_with(std::slice::from_ref(&galaxy), &mut |p| p.to_path_buf())
             .unwrap();
-        let held =
-            crate::held::from_row(&galaxy, rows[0].as_ref().unwrap(), true, Default::default());
+        let held = crate::held::from_row(
+            &galaxy,
+            rows[0].as_ref().unwrap(),
+            true,
+            &Default::default(),
+        );
         assert!(held.sidecar.line.current().wants_own_render());
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
@@ -9903,6 +10101,135 @@ pub(crate) mod tests {
                 ("b.rw2".to_string(), None),
                 ("c.rw2".to_string(), None),
                 ("d.tif".to_string(), None),
+            ]
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The artist and the copyright a file's EXIF holds are in its row
+    /// and its entry, a blank one none. A schema 41 library, from before
+    /// the columns, reads every row's head again on the next pass, once,
+    /// and learns them.
+    #[test]
+    fn the_files_rights_are_kept_in_the_row_and_learned_by_a_schema_41_library() {
+        use crate::fixture::write_frame_by;
+        let dir = scratch("migrate-41-rights");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let by = |name: &str, artist: &str, copyright: &str| {
+            let path = shoot_dir.join(name);
+            write_frame_by(&path, &R5, 1, artist, copyright);
+            path
+        };
+        let named = by("a.tif", "Zoë Ångström", "© 2026 Zoë");
+        by("b.tif", "   ", "Jo Doe");
+        let long = "x".repeat(crate::RIGHTS_MAX + 9);
+        by("c.tif", "", &long);
+        // A row's name, artist, and copyright.
+        type Rights = (String, Option<String>, Option<String>);
+        let rights = |lib: &Library| -> Vec<Rights> {
+            lib.conn
+                .prepare("SELECT name, artist, copyright FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let some = |s: &str| Some(s.to_string());
+        let read = [
+            ("a.tif".into(), some("Zoë Ångström"), some("© 2026 Zoë")),
+            ("b.tif".into(), None, some("Jo Doe")),
+            ("c.tif".into(), None, some(&long[..crate::RIGHTS_MAX])),
+        ];
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            assert_eq!(rights(&lib), read, "a new row reads them with the EXIF");
+            let exif = lib.by_path(&named).unwrap().unwrap().exif;
+            assert_eq!(exif.artist, some("Zoë Ångström"));
+            assert_eq!(exif.copyright, some("© 2026 Zoë"));
+            lib.conn
+                .execute_batch(&format!(
+                    "ALTER TABLE files DROP COLUMN artist; \
+                     ALTER TABLE files DROP COLUMN copyright; PRAGMA user_version = {};",
+                    crate::RIGHTS_FROM
+                ))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert!(
+            rights(&lib)
+                .iter()
+                .all(|(_, a, c)| a.is_none() && c.is_none())
+        );
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(rights(&lib), read, "read again");
+        let unread: i64 = lib
+            .conn
+            .query_row(
+                "SELECT count(*) FROM files WHERE exif_unread IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unread, 0, "and once");
+        // A file written over with none loses them.
+        write_frame(&named, &A7, 2);
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(rights(&lib)[0], ("a.tif".into(), None, None));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 42 library's RAF rows have their maker note marked to
+    /// read again, for a white balance shift that is of the look now:
+    /// fixed or not, since a shifted frame was read as fixed and a
+    /// recipe is named with its shift. Another format's row stays read.
+    #[test]
+    fn a_schema_42_librarys_raf_rows_read_their_white_balance_shift() {
+        let dir = scratch("migrate-42-fuji-wb-shift");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        for n in ["a.tif", "b.tif", "c.tif"] {
+            image::RgbImage::new(2, 2).save(shoot_dir.join(n)).unwrap();
+        }
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(&format!(
+                    "UPDATE files SET style_read = 1, style_fixed = 0;
+                     UPDATE files SET name = 'a.RAF' WHERE name = 'a.tif';
+                     UPDATE files SET name = 'b.raf', style_fixed = 1 WHERE name = 'b.tif';
+                     PRAGMA user_version = {};",
+                    crate::FUJI_WB_SHIFT_FROM
+                ))
+                .unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let read: Vec<(String, i64)> = lib
+            .conn
+            .prepare("SELECT name, style_read FROM files ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            read,
+            [
+                ("a.RAF".to_string(), 0),
+                ("b.raf".to_string(), 0),
+                ("c.tif".to_string(), 1),
             ]
         );
         drop(lib);
@@ -11616,21 +11943,9 @@ pub(crate) mod tests {
         }
         let mut listings = Listings::default();
         // `b` listed, then `x` carried into it, then on to `c`.
-        assert!(carry_sidecar(
-            &b.join("w.tif"),
-            &c.join("w.tif"),
-            &mut listings
-        ));
-        assert!(carry_sidecar(
-            &a.join("x.tif"),
-            &b.join("y.tif"),
-            &mut listings
-        ));
-        assert!(carry_sidecar(
-            &b.join("y.tif"),
-            &c.join("z.tif"),
-            &mut listings
-        ));
+        assert!(carry_sidecar(&b.join("w.tif"), &c.join("w.tif"), &mut listings).carried);
+        assert!(carry_sidecar(&a.join("x.tif"), &b.join("y.tif"), &mut listings).carried);
+        assert!(carry_sidecar(&b.join("y.tif"), &c.join("z.tif"), &mut listings).carried);
         assert_eq!(
             std::fs::read_to_string(c.join("z.tif.gcd.other")).unwrap(),
             "x.tif.gcd.other"
@@ -14018,7 +14333,7 @@ pub(crate) mod tests {
         assert_eq!(crate::develop_marks(&back, &edited, None), (true, false));
         // A raw holding a picture's old default is edited: the rule is
         // a picture's.
-        assert!(!crate::is_default_edit(&old, &dir.join("IMG.CR3"), None));
+        assert!(!crate::is_untouched(&old, None, &dir.join("IMG.CR3"), None));
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -14897,6 +15212,47 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A raw at a default preset's start, recorded (an export's root, or
+    /// a reset), is no edit in its row or its version's, whatever the
+    /// setting is when the pass runs, and has no date edited; away from
+    /// it, it is one.
+    #[test]
+    fn a_row_at_a_default_preset_s_start_is_not_edited() {
+        use greycard_edit::{DisplayCurve, Edit};
+        let dir = scratch("default-start");
+        let start = Edit {
+            display_curve: DisplayCurve::Agx,
+            ..Edit::default()
+        };
+        let mut brighter = start.clone();
+        brighter.light.exposure = 0.5;
+        let mut s = Sidecar::starting_at(&start);
+        s.record(brighter);
+        let edited = dir.join("edited.CR3");
+        std::fs::write(&edited, b"not a raw").unwrap();
+        s.save(&edited).unwrap();
+        s.record(start.clone());
+        let copy = s.new_version(None, Some("Copy")).unwrap();
+        let reset = dir.join("reset.CR3");
+        std::fs::write(&reset, b"not a raw").unwrap();
+        s.save(&reset).unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let e = lib.by_path(&edited).unwrap().unwrap();
+        assert!(e.edited);
+        let e = lib.by_path(&reset).unwrap().unwrap();
+        assert!(!e.edited);
+        let edited: bool = lib
+            .conn_mut()
+            .query_row(
+                "SELECT edited FROM versions WHERE version = ?",
+                [&copy],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!edited, "nor its version");
+    }
+
     /// A raw with a Lightroom develop in the XMP beside it and nothing
     /// of ours is taken by the pass as an open takes it: a `.gcd` with
     /// one state, "Imported from Lightroom", which the row reads as an
@@ -15402,7 +15758,7 @@ pub(crate) mod tests {
                 greycard_edit_io::on_disk::load_sidecar_said(
                     &raw,
                     Some(Placement::Beside),
-                    greycard_edit_io::on_disk::Fresh::default(),
+                    &greycard_edit_io::on_disk::Fresh::default(),
                     greycard_edit_io::on_disk::frame_shape,
                     greycard_edit_io::on_disk::Lift::Read,
                 )
@@ -15453,7 +15809,7 @@ pub(crate) mod tests {
             greycard_edit_io::on_disk::load_sidecar_said(
                 raw,
                 Some(Placement::Beside),
-                greycard_edit_io::on_disk::Fresh::default(),
+                &greycard_edit_io::on_disk::Fresh::default(),
                 greycard_edit_io::on_disk::frame_shape,
                 greycard_edit_io::on_disk::Lift::Read,
             )
@@ -15541,7 +15897,7 @@ pub(crate) mod tests {
             let (s, _) = greycard_edit_io::on_disk::load_sidecar_said(
                 raw,
                 Some(Placement::Beside),
-                greycard_edit_io::on_disk::Fresh::default(),
+                &greycard_edit_io::on_disk::Fresh::default(),
                 greycard_edit_io::on_disk::frame_shape,
                 greycard_edit_io::on_disk::Lift::Read,
             );
@@ -15603,7 +15959,7 @@ pub(crate) mod tests {
             let (s, _) = greycard_edit_io::on_disk::load_sidecar_said(
                 &raw,
                 Some(Placement::Beside),
-                greycard_edit_io::on_disk::Fresh::default(),
+                &greycard_edit_io::on_disk::Fresh::default(),
                 greycard_edit_io::on_disk::frame_shape,
                 greycard_edit_io::on_disk::Lift::Read,
             );
@@ -15641,7 +15997,7 @@ pub(crate) mod tests {
             let (mut s, _) = greycard_edit_io::on_disk::load_sidecar_said(
                 raw,
                 Some(Placement::Beside),
-                greycard_edit_io::on_disk::Fresh::default(),
+                &greycard_edit_io::on_disk::Fresh::default(),
                 greycard_edit_io::on_disk::frame_shape,
                 greycard_edit_io::on_disk::Lift::Read,
             );
@@ -16841,7 +17197,7 @@ pub(crate) mod tests {
         assert_eq!(row_of(&lib, &jpeg).meta.keywords, ["sea", "rocks"]);
         let load = || {
             let beside = Some(greycard_edit::Placement::Beside);
-            load_sidecar_said(&jpeg, beside, Default::default(), frame_shape, Lift::Read).0
+            load_sidecar_said(&jpeg, beside, &Default::default(), frame_shape, Lift::Read).0
         };
         let opened = load();
         assert_eq!(opened.meta.title, "Dusk", "the open shows the title");
@@ -16968,7 +17324,7 @@ pub(crate) mod tests {
         let row = row_of(&lib, &jpeg);
         let beside = Some(greycard_edit::Placement::Beside);
         let (opened, _) =
-            load_sidecar_said(&jpeg, beside, Default::default(), frame_shape, Lift::Read);
+            load_sidecar_said(&jpeg, beside, &Default::default(), frame_shape, Lift::Read);
         let after = gcd_on_disk(&jpeg);
         greycard_core::testing::remove_dir_retry(&dir);
         assert_eq!(row.meta.keywords, ["sea", "rocks"]);
@@ -16992,7 +17348,7 @@ pub(crate) mod tests {
         crate::fixture::write_jpeg_with_packet(&jpeg, Some(&their_words()));
         let load = || {
             let beside = Some(greycard_edit::Placement::Beside);
-            load_sidecar_said(&jpeg, beside, Default::default(), frame_shape, Lift::Read).0
+            load_sidecar_said(&jpeg, beside, &Default::default(), frame_shape, Lift::Read).0
         };
         let mut all = [load()];
         for word in ["sea", "rocks"] {
@@ -17049,7 +17405,7 @@ pub(crate) mod tests {
         let again = (reads_of(&gcd), reads_of(&rated));
         let rows = (row_of(&lib, &gcd), row_of(&lib, &rated));
         for (p, row) in [(&gcd, &rows.0), (&rated, &rows.1)] {
-            crate::held::from_row(p, row, false, Default::default());
+            crate::held::from_row(p, row, false, &Default::default());
         }
         let listed = (reads_of(&gcd), reads_of(&rated));
         unwatch_reads_under(&shoot);
@@ -17093,7 +17449,7 @@ pub(crate) mod tests {
         watch_reads_under(&dir, Duration::ZERO);
         let load = |p: &Path| {
             let beside = Some(greycard_edit::Placement::Beside);
-            crate::held::from_disk(p, beside, Default::default(), |_, _| None, Lift::Left)
+            crate::held::from_disk(p, beside, &Default::default(), |_, _| None, Lift::Left)
         };
         let (raw, made) = (load(&cr3), load(&dng));
         let reads = (reads_of(&cr3), reads_of(&dng));

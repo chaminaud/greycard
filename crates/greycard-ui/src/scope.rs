@@ -3,7 +3,8 @@
 //! Slint pictures, and where a color's marks sit on them.
 
 pub(crate) use greycard_viewport::scope::{
-    COLUMNS, Clipping, HIST, LEVELS, Reading, Scope, WHEEL, level, luma, readout, wheel_cell_zoomed,
+    COLUMNS, ClipEnd, Clipping, HIST, LEVELS, Reading, Scope, WHEEL, level, luma, readout,
+    wheel_cell_zoomed,
 };
 // The readout's test reads a picture of its own, with no GPU.
 #[cfg(test)]

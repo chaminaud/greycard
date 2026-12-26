@@ -8,6 +8,7 @@ import { IconButton } from "../kit/mod.slint";
 import { StripFilter } from "filter.slint";
 import { FilterState } from "../stores/filters.slint";
 import { StripMarks } from "../stores/marks.slint";
+import { StripLookRows } from "../widgets/strip-look-menu.slint";
 import { SelectionMarks, MarksButton, MarkFlags, MarkStars, MarkLabels } from "../widgets/rating-controls.slint";
 import { PopoverCard } from "../kit/mod.slint";
 
@@ -27,6 +28,8 @@ export component StripBar inherits Rectangle {
     callback recent-chosen(string);
     callback recent-cleared();
     callback menu-done();
+    /// Whether Ctrl+click opens context menus (enabled on macOS).
+    in property <bool> ctrl-click-menu;
     callback collapse-strip();
 
     background: Theme.base;
@@ -46,6 +49,22 @@ export component StripBar inherits Rectangle {
     property <bool> marks-shown: !root.queue-view && StripMarks.count > 0
         && (StripMarks.pointer-in || marks.pressed || marks-button.pressed
             || marks-pop.is-open);
+    // Right-click on empty strip bar space opens the filmstrip layout menu.
+    TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down
+                && (e.button == PointerEventButton.right
+                    || (root.ctrl-click-menu && e.button == PointerEventButton.left && e.modifiers.meta))) {
+                look-menu.open(self.mouse-x, self.mouse-y);
+            }
+        }
+        look-menu := PopMenu {
+            StripLookRows {
+                done => { root.menu-done(); }
+                hide-strip => { root.collapse-strip(); }
+            }
+        }
+    }
     HorizontalLayout {
         x: 0px;
         y: 0px;

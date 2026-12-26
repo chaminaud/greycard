@@ -294,7 +294,7 @@ pub fn standin_votes(
 }
 
 /// One pass's fit from its votes, one a tile in row-major order, on a
-/// `width` by `height` frame: [`super::ca::fit_votes`] decides whether
+/// `width` by `height` frame: [`super::ca::gate_votes`] decides whether
 /// there is a shift to correct, and the shift is then the lens's,
 /// [`Radial`], fitted to the same votes; the polynomial's where that
 /// fit cannot be made. Shared.
@@ -304,7 +304,7 @@ pub fn fit_votes(
     height: usize,
 ) -> std::result::Result<Fit, NoFit> {
     let (down, across) = (origins(height).len(), origins(width).len());
-    let mut fit = super::ca::fit_votes(votes, down, across)?;
+    let mut fit = super::ca::gate_votes(votes, down, across)?;
     if let Some(radial) = Radial::fit(votes, across, width, height) {
         fit.radial = Some(radial);
         fit.max_shift = fit.largest_shift(down, across);
@@ -370,7 +370,12 @@ impl Radial {
     /// plausible shift, the equations have no solution, or the solution
     /// is not finite or shifts a tile further than the votes it kept
     /// allow ([`PLAUSIBLE_GAIN`]).
-    fn fit(votes: &[BlockVote], across: usize, width: usize, height: usize) -> Option<Self> {
+    pub(super) fn fit(
+        votes: &[BlockVote],
+        across: usize,
+        width: usize,
+        height: usize,
+    ) -> Option<Self> {
         let center = [height as f64 / 2.0, width as f64 / 2.0];
         let mut model = Self {
             coefficients: [[0.0; RADIAL_TERMS]; 2],
@@ -1649,9 +1654,10 @@ mod tests {
         }
     }
 
-    /// The Bayer correction is not this file's: a Bayer frame through
-    /// the engine's entry point gives the same bits it gave before the
-    /// X-Trans read changed (the digest is of that build). The last
+    /// The Bayer correction shares only this file's lens fit: a Bayer
+    /// frame through the engine's entry point gives the bits it gave at
+    /// process 18, where its shift became a lens's (the digest is of
+    /// that build), so no change to the X-Trans read moves it. The last
     /// bits of the float math differ between platforms' math
     /// libraries (Windows' gave another digest on CI), so the digest
     /// is pinned where it was taken, and every platform checks that
@@ -1673,7 +1679,7 @@ mod tests {
             let digest = out.iter().fold(0xcbf2_9ce4_8422_2325u64, |d, v| {
                 (d ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)
             });
-            assert_eq!(digest, 0xe656_0455_a985_3fe1, "digest {digest:#018x}");
+            assert_eq!(digest, 0x4085_238f_c18a_34a9, "digest {digest:#018x}");
         }
     }
 

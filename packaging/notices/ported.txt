@@ -231,6 +231,12 @@ spectral distribution of daylight (CIE 2018, DOI
 DOI 10.25039/CIE.DS.hjfjmt59), at the film model's bands, in
 greycard-film.
 
+From jxl-rs, the JPEG XL Project Authors
+(https://github.com/libjxl/jxl-rs), BSD-3-Clause: the reading of the
+format's entropy coding and of a frame's patch list, ported in
+greycard-core to count a JPEG XL's patches before its decode. The
+license's text is with the jxl crate in part 5.
+
 
 ================================================================================
 4. DOWNLOADED ON FIRST USE, NOT SHIPPED

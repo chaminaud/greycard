@@ -182,15 +182,42 @@ pub fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
 /// 1.8 s in all; any other error, or the hold lasting past the last
 /// try, is returned as the rename gave it.
 pub fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    let renamed = retry_held(|| std::fs::rename(from, to), &WAITS, to);
-    #[cfg(not(windows))]
-    let renamed = std::fs::rename(from, to);
+    rename_into_place_while(from, to, || true).map(drop)
+}
+
+/// [`rename_into_place`] while `still` holds, asked before each try: the
+/// process that held `to` may have written it before it let go. False,
+/// and nothing renamed, once it does not.
+pub fn rename_into_place_while(
+    from: &Path,
+    to: &Path,
+    still: impl FnMut() -> bool,
+) -> io::Result<bool> {
+    let renamed = while_still(
+        still,
+        || std::fs::rename(from, to),
+        |op| when_let_go(op, to),
+    );
     // What a look kept of either file, or of their folders' names, is
     // read again after it ([`crate::kept`]).
     crate::kept::forget(from);
     crate::kept::forget(to);
     renamed
+}
+
+/// `op` as `tries` makes it, `still` asked before each try; false once
+/// that says no.
+fn while_still(
+    mut still: impl FnMut() -> bool,
+    mut op: impl FnMut() -> io::Result<()>,
+    tries: impl FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()>,
+) -> io::Result<bool> {
+    let mut holds = true;
+    tries(&mut || {
+        holds = still();
+        if holds { op() } else { Ok(()) }
+    })?;
+    Ok(holds)
 }
 
 /// `op`, a rename onto `to`, tried again on Windows while another
@@ -529,6 +556,28 @@ mod tests {
         );
         assert!(r.is_ok());
         assert_eq!(tries, 3);
+    }
+
+    /// A file held open is asked after again before each try: written by
+    /// its holder and then let go, it is not renamed over.
+    #[test]
+    fn a_file_written_while_it_was_held_is_not_renamed_over() {
+        for written in [true, false] {
+            let (mut asked, mut tries) = (0, 0);
+            let renamed = while_still(
+                || {
+                    asked += 1;
+                    !(written && asked == 3)
+                },
+                || {
+                    tries += 1;
+                    if tries <= 2 { Err(held()) } else { Ok(()) }
+                },
+                |op| retry_held(op, &QUICK, Path::new("x")),
+            );
+            assert_eq!(renamed.unwrap(), !written);
+            assert_eq!((asked, tries), (3, if written { 2 } else { 3 }));
+        }
     }
 
     #[test]

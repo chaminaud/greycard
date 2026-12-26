@@ -108,6 +108,55 @@ pub fn filter(i: &[f32], p: Option<&[f32]>, w: usize, h: usize, r: usize, eps: f
         .collect()
 }
 
+/// `i` smoothed by itself as [`filter`] smooths it, held closer to a
+/// strong edge, in two ways.
+///
+/// Its knee is steeper: in each window the line's slope is
+/// `v² / (v² + eps²)` for a variance `v`, where the plain filter's is
+/// `v / (v + eps)`. The two agree at the knee, half at a variance of
+/// `eps`; under it this one lets go of texture sooner, and over it
+/// keeps the edge, a slope of 0.94 at four times the variance against
+/// 0.8.
+///
+/// And a pixel's windows do not count alike: each is weighted by
+/// `1 / (e + fit)`, `e` the variance its line leaves. A window nearly
+/// all rock with a sliver of sky has a line that fits the rock and
+/// reads the sky as rock; the windows the sky fills fit it, and speak
+/// for it. Where every window fits as well as the next, a flat field or
+/// an even texture, the weights are equal and this is the windows' plain
+/// mean.
+pub fn smooth(i: &[f32], w: usize, h: usize, r: usize, eps: f32, fit: f32) -> Vec<f32> {
+    assert_eq!(i.len(), w * h);
+    let mean = box_mean(i, w, h, r);
+    let ii: Vec<f32> = i.par_iter().map(|v| v * v).collect();
+    let corr = box_mean(&ii, w, h, r);
+    let mut a = vec![0.0f32; w * h];
+    let mut b = vec![0.0f32; w * h];
+    let mut n = vec![0.0f32; w * h];
+    a.par_iter_mut()
+        .zip(b.par_iter_mut())
+        .zip(n.par_iter_mut())
+        .zip(mean.par_iter().zip(&corr))
+        .for_each(|(((a, b), n), (m, c))| {
+            let v = (c - m * m).max(0.0);
+            let t = (v / eps).powi(2);
+            let slope = t / (1.0 + t);
+            let left = 1.0 - slope;
+            *n = 1.0 / (left * left * v + fit);
+            *a = *n * slope;
+            *b = *n * left * m;
+        });
+    let a = box_mean(&a, w, h, r);
+    let b = box_mean(&b, w, h, r);
+    let n = box_mean(&n, w, h, r);
+    a.par_iter()
+        .zip(&b)
+        .zip(&n)
+        .zip(i)
+        .map(|(((a, b), n), i)| (a * i + b) / n)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +280,43 @@ mod tests {
         assert!(across > 1.8, "{across}");
         // The speck does not: it keeps under a tenth of its height.
         assert!(out[20 * w + 20] < 0.3, "{}", out[20 * w + 20]);
+    }
+
+    #[test]
+    fn the_steeper_knee_holds_an_edge_closer_and_lets_go_of_texture_sooner() {
+        let (w, h) = (200usize, 60usize);
+        let flat = vec![0.7f32; w * h];
+        assert!(
+            smooth(&flat, w, h, 10, 1.0, 0.1)
+                .iter()
+                .all(|v| (v - 0.7).abs() < 1e-4)
+        );
+        // Five stops across a step: the most the bright side reads under
+        // its own level, away from the frame's edge.
+        let step: Vec<f32> = (0..w * h)
+            .map(|k| if k % w < w / 2 { -4.0 } else { 1.0 })
+            .collect();
+        let dip = |out: &[f32]| {
+            (w / 2..w - 20)
+                .map(|x| 1.0 - out[30 * w + x])
+                .fold(0.0f32, f32::max)
+        };
+        let steep = dip(&smooth(&step, w, h, 10, 1.0, 0.1));
+        let plain = dip(&filter(&step, None, w, h, 10, 1.0));
+        assert!(steep < 0.5 * plain, "{steep} against {plain}");
+        // A quarter of the knee's variance: less of it left.
+        let texture: Vec<f32> = (0..w * h)
+            .map(|k| {
+                if (k % w / 2 + k / w / 2) % 2 == 0 {
+                    0.5
+                } else {
+                    -0.5
+                }
+            })
+            .collect();
+        let left = |out: &[f32]| (out[30 * w + 100] - out[30 * w + 102]).abs();
+        let steep = left(&smooth(&texture, w, h, 10, 1.0, 0.1));
+        let plain = left(&filter(&texture, None, w, h, 10, 1.0));
+        assert!(steep < 0.5 * plain, "{steep} against {plain}");
     }
 }

@@ -161,6 +161,28 @@ fn lists(input: &Input) -> ((Steps, Vec<Place>), (Steps, Vec<Place>)) {
     ((full, places), (first, first_places))
 }
 
+/// The threads the figures are measured on. The demosaic holds a tile's
+/// scratch a thread (2.7 MB), so on the machine's own pool a small
+/// frame's walk is mostly the machine's thread count.
+const THREADS: usize = 4;
+
+/// The frame the figures are measured on: past 2048 pixels long and
+/// narrow. The fill reads the range on the guide's grid, at most 1024
+/// cells on the long edge, so on a shorter frame the grid is large
+/// beside the picture and the fill's peak reaches the walk's: at 1200
+/// by 800 the two are level, 2.42 pictures each. Here the fill holds
+/// about what it does at 24 MP (1.7 pictures).
+const MEASURED: (usize, usize) = (2052, 400);
+
+/// `f` on [`THREADS`] threads.
+fn pinned<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(THREADS)
+        .build()
+        .expect("a pool")
+        .install(f)
+}
+
 /// `f`'s most held at once over what was live before it, and that.
 fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
     let before = LIVE.load(Ordering::SeqCst);
@@ -277,15 +299,16 @@ fn figures(input: &Input) -> Figures {
 /// fill, over what the frame held (the picture without the fill and
 /// the camera picture): the camera picture's copy the fill works on and
 /// the fill's own analysis, the same as from the camera picture alone.
-/// Measured at 1200 by 800: a walk with the fill 9.2 pictures, the
-/// round 2.1 over the 2.3 the frame held, 2.1 from the camera picture
-/// alone. A given-way round leaves what the frame holds as it was, to
-/// the byte.
+/// At [`MEASURED`] on [`THREADS`]: a walk with the fill 2.57 pictures,
+/// the round 1.75 over the 2.33 the frame held, 1.75 from the camera
+/// picture alone. A given-way round leaves what the frame holds as it
+/// was, to the byte.
 #[test]
 fn the_fill_round_holds_less_than_a_walk_from_the_decode() {
     let _one = ONE.lock().unwrap();
-    let input = Input::Raw(frame(1200, 800));
-    let f = figures(&input);
+    let (w, h) = MEASURED;
+    let input = Input::Raw(frame(w, h));
+    let f = pinned(|| figures(&input));
     let p = f.picture as f64;
     eprintln!(
         "picture {:.1} MB; a walk with the fill {:.2} pictures; the first round {:.2}; \
@@ -300,10 +323,10 @@ fn the_fill_round_holds_less_than_a_walk_from_the_decode() {
         f.camera as f64 / p,
     );
     assert!(f.round < f.one_walk, "{} {}", f.round, f.one_walk);
-    assert!((f.round as f64) < 2.5 * p, "{:.2}", f.round as f64 / p);
+    assert!((f.round as f64) < 2.0 * p, "{:.2}", f.round as f64 / p);
 
     // The camera picture: its RGB and its cells, a byte a 2x2 cell.
-    assert_eq!(f.camera, (f.picture + 600 * 400) as u64);
+    assert_eq!(f.camera, (f.picture + (w / 2) * (h / 2)) as u64);
 
     // Given way: what the frame holds, as it was.
     let ((full, places), (first, first_places)) = lists(&input);

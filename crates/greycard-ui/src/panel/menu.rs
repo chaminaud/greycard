@@ -657,6 +657,145 @@ mod tests {
         );
     }
 
+    /// An unflagged cell nobody points at still offers Pick and Reject
+    /// to a screen reader, in the strip and in the grid: each has a
+    /// size, says whether it is on, and sets and clears the flag. A
+    /// press where they would show flags nothing.
+    #[test]
+    fn a_cells_flags_are_reachable_with_no_pointer_over_it() {
+        use i_slint_backend_testing::ElementHandle;
+        for grid in [false, true] {
+            let app = window(6);
+            app.window()
+                .set_size(slint::LogicalSize::new(1500.0, 950.0));
+            let (state, _worker) = state_for(&app, folder(6));
+            app.set_grid_open(grid);
+            app.invoke_select(0);
+            crate::testing::settle(&app);
+            let strip_top = 950.0 - app.get_strip_h();
+            // The third cell's button, as it stands now.
+            let third = |id: &str| {
+                let mut found: Vec<_> = ElementHandle::find_by_element_id(&app, id)
+                    .filter(|e| (e.absolute_position().y < strip_top) == grid)
+                    .collect();
+                found.sort_by(|a, b| {
+                    let (a, b) = (a.absolute_position(), b.absolute_position());
+                    (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap()
+                });
+                assert!(found.len() > 2, "{id}, grid {grid}: {}", found.len());
+                found.swap_remove(2)
+            };
+            for (id, flag) in [
+                ("CellFlag::pick", Flag::Pick),
+                ("CellFlag::reject", Flag::Reject),
+            ] {
+                let button = third(id);
+                assert!(button.size().width > 0.0, "{id}, grid {grid}");
+                assert_eq!(button.accessible_checkable(), Some(true));
+                assert_eq!(button.accessible_checked(), Some(false));
+                button.invoke_accessible_default_action();
+                assert_eq!(state.borrow().sidecars[2].meta.flag, flag);
+                assert_eq!(third(id).accessible_checked(), Some(true));
+                third(id).invoke_accessible_default_action();
+                assert_eq!(state.borrow().sidecars[2].meta.flag, Flag::None);
+            }
+            let pick = third("CellFlag::pick");
+            let (at, size) = (pick.absolute_position(), pick.size());
+            let position =
+                slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+            let button = PointerEventButton::Left;
+            app.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            app.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(state.borrow().sidecars[2].meta.flag, Flag::None);
+        }
+    }
+
+    /// Where the stars need a cell's whole line, the flags are not
+    /// drawn under the pointer and take no click, and a screen reader
+    /// still reaches them.
+    #[test]
+    fn flags_that_do_not_fit_stay_reachable_under_the_pointer() {
+        use i_slint_backend_testing::ElementHandle;
+        for grid in [false, true] {
+            let app = window(3);
+            app.window()
+                .set_size(slint::LogicalSize::new(1500.0, 950.0));
+            let (state, _worker) = state_for(&app, folder(3));
+            app.set_strip_size(crate::strip::LEAST_PHOTO);
+            app.set_grid_cell(96.0);
+            crate::cells::set_rows(
+                &app,
+                (0..3)
+                    .map(|i| crate::Thumb {
+                        name: "IMG_0000.CR3".into(),
+                        // A control too wide to leave the flags room: a
+                        // strip's cell holds any stack of a real size.
+                        stack: match (i, grid) {
+                            (0, true) => 12,
+                            (0, false) => 1_000_000,
+                            _ => 0,
+                        },
+                        stack_place: if i == 0 { 1 } else { 0 },
+                        stack_open: i == 0,
+                        ..Default::default()
+                    })
+                    .collect(),
+            );
+            app.set_grid_open(grid);
+            crate::testing::settle(&app);
+            let strip_top = 950.0 - app.get_strip_h();
+            let first = |id: &str| {
+                ElementHandle::find_by_element_id(&app, id)
+                    .filter(|e| (e.absolute_position().y < strip_top) == grid)
+                    .min_by(|a, b| {
+                        let (a, b) = (a.absolute_position(), b.absolute_position());
+                        (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap()
+                    })
+                    .unwrap_or_else(|| panic!("{id}, grid {grid}"))
+            };
+            let (cell, stars, flags) = if grid {
+                (
+                    "GridSheet::cell",
+                    "GridSheet::cell-stars",
+                    "GridSheet::cell-flag",
+                )
+            } else {
+                (
+                    "Filmstrip::cell",
+                    "Filmstrip::cell-stars",
+                    "Filmstrip::cell-flag",
+                )
+            };
+            let (at, size) = (first(cell).absolute_position(), first(cell).size());
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(
+                    at.x + size.width / 2.0,
+                    at.y + size.height / 2.0,
+                ),
+            });
+            slint::platform::update_timers_and_animations();
+            // What the cell holds, by its middle.
+            let within = |id: &str| {
+                ElementHandle::find_by_element_id(&app, id)
+                    .find(|e| {
+                        let (p, s) = (e.absolute_position(), e.size());
+                        let (x, y) = (p.x + s.width / 2.0, p.y + s.height / 2.0);
+                        (at.x..at.x + size.width).contains(&x)
+                            && (at.y..at.y + size.height).contains(&y)
+                    })
+                    .unwrap_or_else(|| panic!("{id}, grid {grid}"))
+            };
+            assert!(within(stars).size().width > 0.0, "grid {grid}: hovered");
+            assert_eq!(within(flags).size().width, 0.0, "grid {grid}: none drawn");
+            let pick = within("CellFlag::pick");
+            assert!(pick.size().width > 0.0);
+            pick.invoke_accessible_default_action();
+            assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::Pick);
+        }
+    }
+
     /// Under the pointer a strip cell's stars show all five, and a click
     /// on the third rates that frame three, as the cell asks.
     #[test]

@@ -434,10 +434,54 @@ pub fn to_u16(map: &Mask) -> Vec<u16> {
 
 /// The DA3 session.
 pub struct Depth {
-    loaded: Loaded,
+    runs: Runs,
     /// The input size a Core ML session was compiled for; `None` on a
     /// provider that takes any.
     fixed: Option<(usize, usize)>,
+    /// The pixels of the largest input run, the warm-up's to begin with
+    /// ([`Depth::largest`]).
+    largest: usize,
+}
+
+/// What answers a picture: the model, or in a test nothing but the
+/// provider it was loaded on ([`load_by_test`]).
+enum Runs {
+    Model(Loaded),
+    #[cfg(any(test, feature = "testing"))]
+    ByTest(Provider),
+}
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    /// The providers each load of a test's thread was given, once it
+    /// loads no model ([`load_by_test`]).
+    static LOADS_BY_TEST: std::cell::RefCell<Option<Vec<Vec<Provider>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// From here on [`Depth::load`] on this thread loads no model and takes
+/// the first provider it is given, its answers a flat wall: for a test
+/// of where the model is loaded, and when.
+#[cfg(any(test, feature = "testing"))]
+pub fn load_by_test() {
+    LOADS_BY_TEST.with(|l| *l.borrow_mut() = Some(Vec::new()));
+}
+
+/// Whether this thread's loads load no model ([`load_by_test`]).
+#[cfg(any(test, feature = "testing"))]
+pub fn loads_are_by_test() -> bool {
+    LOADS_BY_TEST.with(|l| l.borrow().is_some())
+}
+
+/// The providers each load since this was last asked was given.
+#[cfg(any(test, feature = "testing"))]
+pub fn take_loads_by_test() -> Vec<Vec<Provider>> {
+    LOADS_BY_TEST.with(|l| {
+        l.borrow_mut()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    })
 }
 
 impl Depth {
@@ -449,6 +493,17 @@ impl Depth {
     pub fn load(store: &Store, providers: &[Provider], size: (usize, usize)) -> Result<Self> {
         if !store.have(&DEPTH) {
             return Err(Error::Missing(DEPTH.name));
+        }
+        #[cfg(any(test, feature = "testing"))]
+        if LOADS_BY_TEST.with(|l| {
+            let mut l = l.borrow_mut();
+            l.as_mut().map(|l| l.push(providers.to_vec())).is_some()
+        }) {
+            return Ok(Self {
+                runs: Runs::ByTest(providers[0]),
+                fixed: None,
+                largest: size.0 * size.1,
+            });
         }
         let fp16 = core_ml_file(&DEPTH).zip(store.core_ml_path(&DEPTH));
         let (core_ml, hash) = crate::denoise::core_ml_plan(
@@ -477,11 +532,25 @@ impl Depth {
             },
         )?;
         let fixed = (loaded.provider == Provider::CoreMl).then_some(size);
-        Ok(Self { loaded, fixed })
+        Ok(Self {
+            runs: Runs::Model(loaded),
+            fixed,
+            largest: w * h,
+        })
     }
 
     pub fn provider(&self) -> Provider {
-        self.loaded.provider
+        match &self.runs {
+            Runs::Model(loaded) => loaded.provider,
+            #[cfg(any(test, feature = "testing"))]
+            Runs::ByTest(provider) => *provider,
+        }
+    }
+
+    /// The pixels of the largest input the session has run, its warm-up's
+    /// before any: one no larger finds its buffers made.
+    pub fn largest(&self) -> usize {
+        self.largest
     }
 
     /// Whether this session runs an input `size` (`(width, height)`):
@@ -506,8 +575,21 @@ impl Depth {
                 self.fixed
             )));
         }
+        self.largest = self.largest.max(w * h);
+        let loaded = match &mut self.runs {
+            Runs::Model(loaded) => loaded,
+            #[cfg(any(test, feature = "testing"))]
+            Runs::ByTest(_) => {
+                return Ok(Raw {
+                    width: w,
+                    height: h,
+                    depth: vec![1.0; w * h],
+                    sky: vec![0.0; w * h],
+                });
+            }
+        };
         let tensor = Tensor::from_array(([1usize, 3, h, w], input.planes))?;
-        let outputs = self.loaded.session.run(ort::inputs!["image" => tensor])?;
+        let outputs = loaded.session.run(ort::inputs!["image" => tensor])?;
         let (shape, depth) = outputs["depth"].try_extract_tensor::<f32>()?;
         if depth.len() != w * h {
             return Err(Error::Shape(format!("depth {shape}")));

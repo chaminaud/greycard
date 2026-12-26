@@ -1,12 +1,13 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use greycard_edit::Edit;
 use greycard_edit::curve::{self, Channel, Curves, Parametric, Point};
 use greycard_viewport::render::Tap;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::worker::Worker;
-use crate::{App, Shared, finish};
+use crate::{App, Shared, State, finish};
 
 pub(crate) fn current_channel(app: &App) -> Channel {
     Channel::from_name(app.get_curve_channel().as_str()).unwrap_or(Channel::Rgb)
@@ -18,6 +19,46 @@ pub(crate) const PARAMETRIC: &str = "Parametric";
 
 pub(crate) fn parametric_mode(app: &App) -> bool {
     app.get_curve_mode().as_str() == PARAMETRIC
+}
+
+/// `edit` without the CURVES section, the global look's and every
+/// mask's.
+fn without_curves(mut edit: Edit) -> Edit {
+    edit.curves = Curves::default();
+    for a in &mut edit.adjustments {
+        a.look.curves = Curves::default();
+    }
+    edit
+}
+
+/// The curve's dropper, if it is in hand, stays there over `edit`, the
+/// panel's: the rest of it kept to tell when another section moves.
+pub(crate) fn dropper_over(st: &State, app: &App, edit: &Edit, target: Option<usize>) {
+    if app.get_picking() == "Curve" {
+        let edit = crate::panel::edit::read_edit(app, edit, target);
+        *st.develop.curve_rest.borrow_mut() = Some(without_curves(edit));
+    }
+}
+
+/// The curve's dropper put down if a control outside its section has
+/// moved the panel's edit, now `panel`, since it was taken: it stays in
+/// hand from pick to pick, and the next click on the picture would add
+/// a point nobody meant (issue 938).
+pub(crate) fn keep_dropper(st: &mut State, app: &App, panel: &Edit) {
+    if app.get_picking() == "Curve"
+        && st.develop.curve_rest.borrow().as_ref() != Some(&without_curves(panel.clone()))
+    {
+        put_dropper_down(st, app);
+    }
+}
+
+/// The curve's dropper put down, if it is in hand.
+pub(crate) fn put_dropper_down(st: &mut State, app: &App) {
+    if app.get_picking() == "Curve" {
+        // The curve's owes no develop.
+        let _ = crate::panel::viewport::dropper_down(st, app);
+        *st.develop.curve_rest.borrow_mut() = None;
+    }
 }
 
 /// The panel's parametric curve.

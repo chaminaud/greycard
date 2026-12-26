@@ -775,7 +775,7 @@ fn a_folder_linked_into_a_share_is_the_share_s() {
         crate::rows::from_disk_knowing(
             &raw,
             Some(greycard_edit::Placement::Beside),
-            Default::default(),
+            &Default::default(),
             ask.clone(),
         )
     };
@@ -1213,6 +1213,7 @@ fn a_row_with_other_versions_moves_the_cells() {
         gps: None,
         gcd: false,
         marks: Default::default(),
+        owed: false,
     };
     let mut st = state.borrow_mut();
     assert!(crate::rows::apply_row(&mut st, 0, &row));
@@ -1666,46 +1667,18 @@ fn compare_versions_sets_the_file_and_its_versions_side_by_side() {
     );
 }
 
-/// A version's tile names the version on the plate, before what the
-/// picture is, and at its top the frame's label; the file's own tile
-/// keeps today's words.
+/// A version tile shows the version name at the top, and the status line
+/// shows only the view note.
 #[test]
 fn a_version_s_tile_names_the_version_and_the_file_s_does_not() {
-    use crate::panel::cull::{Cull, Named, cull_status, plate_words, tile_name};
-    let named = |file, version: Option<&str>| Named {
-        file,
-        size: (2048, 1365),
-        small: false,
-        own: false,
-        local: crate::cull::Origin::Edit,
-        version: version.map(str::to_string),
-    };
-    let names = [named(0, None), named(1, Some("Warm"))];
-    assert_eq!(plate_words(&names[1]), "Warm, the edit, 2048 \u{d7} 1365");
-    assert_eq!(plate_words(&names[0]), "the edit, 2048 \u{d7} 1365");
+    use crate::panel::cull::{Cull, cull_status, tile_name};
     let mut cull = Cull::new("".into(), 2048);
     cull.compare = 2;
-    assert_eq!(
-        cull_status(&cull, 1, 0.0, true, &names),
-        "culling, 2 up: Warm, the edit, 2048 \u{d7} 1365, fitted; Enter develops"
-    );
-    assert_eq!(
-        cull_status(&cull, 0, 0.0, true, &names),
-        "culling, 2 up: the edit, 2048 \u{d7} 1365, fitted; Enter develops"
-    );
-    // The camera's JPEG where the version's picture is not made yet.
-    let camera = Named {
-        local: crate::cull::Origin::Camera,
-        ..named(1, Some("Warm"))
-    };
-    assert_eq!(
-        plate_words(&camera),
-        "Warm, the camera JPEG, 2048 \u{d7} 1365"
-    );
+    assert_eq!(cull_status(&cull, 1), "", "nothing at rest");
     cull.note = Some("1 more version of IMG_0001.CR3 left out".into());
-    assert!(
-        cull_status(&cull, 1, 0.0, true, &names)
-            .ends_with("; Enter develops; 1 more version of IMG_0001.CR3 left out")
+    assert_eq!(
+        cull_status(&cull, 1),
+        "1 more version of IMG_0001.CR3 left out"
     );
     let path = Path::new("/nowhere/IMG_0001.CR3");
     let id: Arc<str> = Arc::from("0123456789abcdef");
@@ -2150,7 +2123,7 @@ fn a_new_list_ends_a_versions_compare() {
         .collect();
     let held = files
         .iter()
-        .map(|f| crate::rows::from_disk(f, None, Default::default()))
+        .map(|f| crate::rows::from_disk(f, None, &Default::default()))
         .collect();
     crate::panel::browser::open_loaded(&state, &app, &worker, files, held, true, 0);
     let st = state.borrow();

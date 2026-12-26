@@ -206,6 +206,37 @@ pub fn remote(root: &Path) -> Option<String> {
     remote_on(root)
 }
 
+/// Whether `folder` (canonical) is on one of this machine's own disks,
+/// with no share mounted below it: where many small files may be
+/// written at once. Only what is known to be: a type not known, a mount
+/// table that cannot be read, an automount not mounted yet, and a
+/// system that cannot say are all no, where [`remote`] is no as well.
+/// It may ask the disk as [`remote`] does, so not on the window's
+/// thread.
+pub fn on_own_disks(folder: &Path) -> bool {
+    own_on(folder)
+}
+
+/// Whether a filesystem type, as Linux's mount table names it, is one
+/// kept on a disk (or in the memory) of this machine. A list of its
+/// own, not what [`network`] leaves: a type in neither is not known.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn on_disk(fs: &str) -> bool {
+    const ON_DISK: &[&str] = &[
+        "ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "f2fs", "bcachefs", "jfs", "reiserfs",
+        "nilfs2", "vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk", "hfs", "hfsplus", "apfs",
+        "tmpfs",
+    ];
+    ON_DISK.contains(&fs)
+}
+
+/// [`on_own_disks`] by a mount table in `/proc/self/mounts`'s format.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn own_in(table: &str, folder: &Path) -> bool {
+    mount_of(table, folder).is_some_and(|(_, fs)| on_disk(&fs))
+        && remote_under_in(table, folder).is_empty()
+}
+
 /// The mount point `path` is on, by the system's list of mounts alone:
 /// no disk is asked, so a share gone away does not hold it. On Windows
 /// its drive or its share (`\\server\share`). None where it cannot be
@@ -346,6 +377,18 @@ fn not_to_peek_on(folder: &Path) -> Option<String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn own_on(folder: &Path) -> bool {
+    mount_table().is_some_and(|table| own_in(&table, folder))
+}
+
+/// The kernel's own word for each mount (`MNT_LOCAL`), where the match
+/// to one is sure ([`not_to_peek_mac`]).
+#[cfg(target_os = "macos")]
+fn own_on(folder: &Path) -> bool {
+    not_to_peek_on(folder).is_none()
+}
+
 #[cfg(target_os = "macos")]
 fn remote_on(root: &Path) -> Option<String> {
     use std::os::unix::ffi::OsStrExt;
@@ -467,13 +510,29 @@ fn not_to_peek_on(folder: &Path) -> Option<String> {
     remote_on(folder).map(|kind| format!("a network mount ({kind})"))
 }
 
+/// `GetDriveTypeW`'s answers for a drive letter. They are in the
+/// WindowsProgramming feature, which nothing else here needs.
+#[cfg(windows)]
+const DRIVE_REMOVABLE: u32 = 2;
+#[cfg(windows)]
+const DRIVE_FIXED: u32 = 3;
+#[cfg(windows)]
+const DRIVE_REMOTE: u32 = 4;
+
+#[cfg(windows)]
+fn drive_type(letter: u8) -> u32 {
+    use std::os::windows::ffi::OsStrExt;
+    let drive: Vec<u16> = std::ffi::OsStr::new(&format!("{}:\\", letter as char))
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: a NUL-terminated wide string.
+    unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(drive.as_ptr()) }
+}
+
 #[cfg(windows)]
 fn remote_on(root: &Path) -> Option<String> {
-    use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, Prefix};
-    // `GetDriveTypeW`'s answer for a network drive. It is in the
-    // WindowsProgramming feature, which nothing else here needs.
-    const DRIVE_REMOTE: u32 = 4;
     let Some(Component::Prefix(prefix)) = root.components().next() else {
         return None;
     };
@@ -484,13 +543,26 @@ fn remote_on(root: &Path) -> Option<String> {
         // `\\.\pipe`): what it is on cannot be told from the path.
         _ => return Some("a volume with no drive letter".into()),
     };
-    let drive: Vec<u16> = std::ffi::OsStr::new(&format!("{}:\\", letter as char))
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-    // SAFETY: a NUL-terminated wide string.
-    let kind = unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(drive.as_ptr()) };
-    (kind == DRIVE_REMOTE).then(|| "network drive".into())
+    (drive_type(letter) == DRIVE_REMOTE).then(|| "network drive".into())
+}
+
+#[cfg(windows)]
+fn own_on(folder: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = folder.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::Disk(l) | Prefix::VerbatimDisk(l) => {
+            matches!(drive_type(l), DRIVE_FIXED | DRIVE_REMOVABLE)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn own_on(_folder: &Path) -> bool {
+    false
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -588,6 +660,33 @@ nas:/share /mnt/share\\040two nfs rw 0 0
         ] {
             assert!(!network(fs), "{fs}");
         }
+    }
+
+    /// Our own disks are only what is known to be one: not a share, nor
+    /// a folder with a share below it, nor a type nobody has listed, an
+    /// automount not mounted yet, or a table that says nothing.
+    #[test]
+    fn our_own_disks_are_those_known_to_be() {
+        let own = |path: &str| own_in(TABLE, Path::new(path));
+        for path in [
+            "/home/jess/Pictures",
+            "/run/media/jess/My Card/DCIM",
+            "/run/media/jess/Old Drive",
+            "/mnt/photos/local/day",
+        ] {
+            assert!(own(path), "{path}");
+        }
+        for path in ["/mnt/archive/2026", "/mnt/photos", "/mnt/share two"] {
+            assert!(!own(path), "{path}");
+        }
+        assert!(!own("/home/jess"), "a share below it");
+        let table = "/dev/sda2 / ext4 rw 0 0\nx /mnt/new cloudfs9 rw 0 0\n\
+                     systemd-1 /mnt/auto autofs rw 0 0\n";
+        let own = |table: &str, path: &str| own_in(table, Path::new(path));
+        assert!(own(table, "/home/p"));
+        assert!(!own(table, "/mnt/new/x"), "a type not known");
+        assert!(!own(table, "/mnt/auto/x"), "not mounted yet");
+        assert!(!own("", "/home/p"), "no table");
     }
 
     #[test]

@@ -233,6 +233,21 @@ pub(crate) fn pending_outlines(st: &mut State, app: &App, edit: &Edit) -> String
     edge
 }
 
+/// Another frame opened with the pointer still down on the last one's
+/// picture (an arrow key mid-stroke): a repair's stroke, or a repair or
+/// a shape being dragged, ends with its frame as it stands. Each is kept
+/// by its place in the edit, or as it was when grabbed, so a move after
+/// would change the next frame's own repair, and nothing would say so.
+pub(crate) fn drags_dropped(st: &mut State, app: &App) {
+    if st.develop.patch_stroke.take().is_some() {
+        // Not left chosen, as at its release.
+        app.set_patch(-1);
+    }
+    st.develop.patch_drag = None;
+    st.develop.mask_drag = None;
+    crate::panel::painted::stroke_dropped(st);
+}
+
 /// The patches' names on the panel, the chosen one's values on its
 /// sliders, and whether its row has "Another": a Fill the generative
 /// remove made, by what the last develop said ([`took_engines`]).
@@ -1446,6 +1461,126 @@ mod tests {
         }
         crate::ai::set_test_webgpu(None);
         crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// Two frames, the second with a Heal of its own, and the first
+    /// open with `tool` in hand.
+    fn a_repair_on_the_next(
+        tool: RetouchMethod,
+    ) -> (App, Rc<Shared>, Rc<crate::worker::Worker>, Patch) {
+        let app = window(2);
+        let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+        let own = Patch {
+            id: 1,
+            method: RetouchMethod::Heal,
+            points: vec![[0.7, 0.7]],
+            source: Some([0.1, 0.0]),
+            radius: 0.03,
+            ..Default::default()
+        };
+        app.invoke_select(1);
+        {
+            let mut st = state.borrow_mut();
+            let mut edit = st.develop.edit.clone();
+            edit.retouch.patches.push(own.clone());
+            st.develop.edit = edit.clone();
+            crate::panel::edit::save_edit(&mut st, edit);
+        }
+        app.invoke_select(0);
+        app.set_panel_tab("Retouch".into());
+        let mut st = state.borrow_mut();
+        st.develop.retouching = Some(tool);
+        app.set_retouch_mode(tool.name().into());
+        sized(&mut st);
+        drop(st);
+        (app, state, worker, own)
+    }
+
+    /// The open frame's size known, as once its develop has landed.
+    fn sized(st: &mut crate::State) {
+        st.develop.source_size = (400, 300);
+        st.develop.image_size = (400, 300);
+        st.develop.zoom = 1.0;
+    }
+
+    fn repairs(state: &Rc<Shared>, frame: usize) -> Vec<Patch> {
+        let st = state.borrow();
+        st.sidecars[frame].current().retouch.patches.clone()
+    }
+
+    /// An arrow key in the middle of a repair's stroke opens the next
+    /// frame, and the pointer's moves after it are not that frame's: its
+    /// own repair stays as it was, and the stroke stays, as far as it
+    /// got, on the frame it was drawn on.
+    #[test]
+    fn a_stroke_ends_with_the_frame_it_is_on() {
+        for tool in [RetouchMethod::Heal, RetouchMethod::Clone] {
+            let (app, state, _worker, own) = a_repair_on_the_next(tool);
+            app.invoke_place_pressed(100.0, 100.0, false);
+            app.invoke_place_dragged(140.0, 100.0);
+            app.invoke_select(1);
+            sized(&mut state.borrow_mut());
+            app.invoke_place_dragged(200.0, 160.0);
+            app.invoke_place_dragged(260.0, 200.0);
+            app.invoke_place_released();
+            assert_eq!(
+                state.borrow().develop.edit.retouch.patches,
+                std::slice::from_ref(&own),
+                "{tool:?}: the next frame's own repair"
+            );
+            assert_eq!(app.get_patch(), -1, "{tool:?}: nothing left chosen");
+            app.invoke_select(0);
+            assert_eq!(repairs(&state, 1), [own], "{tool:?}: and as saved");
+            let drawn = repairs(&state, 0);
+            assert_eq!(drawn.len(), 1, "{tool:?}");
+            assert_eq!(drawn[0].points.len(), 2, "{tool:?}: as far as it got");
+            // The tool is still in hand for a stroke of this frame's.
+            sized(&mut state.borrow_mut());
+            app.invoke_place_pressed(300.0, 200.0, false);
+            app.invoke_place_released();
+            assert_eq!(state.borrow().develop.edit.retouch.patches.len(), 2);
+        }
+    }
+
+    /// The same for a repair dragged by its handle, which would put the
+    /// last frame's repair in the place of the next one's.
+    #[test]
+    fn a_dragged_repair_ends_with_the_frame_it_is_on() {
+        let (app, state, _worker, own) = a_repair_on_the_next(RetouchMethod::Heal);
+        app.invoke_place_pressed(100.0, 100.0, false);
+        app.invoke_place_released();
+        app.invoke_patch_changed(0);
+        app.invoke_patch_grabbed(0);
+        app.invoke_patch_dragged(0, 10.0, 0.0);
+        app.invoke_select(1);
+        sized(&mut state.borrow_mut());
+        app.invoke_patch_changed(0);
+        app.invoke_patch_dragged(0, 60.0, 40.0);
+        app.invoke_patch_dropped();
+        assert_eq!(state.borrow().develop.edit.retouch.patches, [own]);
+    }
+
+    /// And for a Fill's stroke, which would grow the one waiting on the
+    /// next frame.
+    #[test]
+    fn a_painted_stroke_ends_with_the_frame_it_is_on() {
+        let (app, state, _worker, _) = a_repair_on_the_next(RetouchMethod::Fill);
+        let ends = || crate::panel::painted::end_after(&state.borrow(), 0);
+        app.invoke_select(1);
+        sized(&mut state.borrow_mut());
+        app.invoke_place_pressed(300.0, 200.0, false);
+        app.invoke_place_released();
+        let waiting = ends();
+        assert!(waiting.is_some());
+        app.invoke_select(0);
+        sized(&mut state.borrow_mut());
+        app.invoke_place_pressed(100.0, 100.0, false);
+        app.invoke_place_dragged(140.0, 100.0);
+        app.invoke_select(1);
+        sized(&mut state.borrow_mut());
+        app.invoke_place_dragged(200.0, 160.0);
+        app.invoke_place_released();
+        assert_eq!(ends(), waiting, "the next frame's stroke as it was");
     }
 
     /// A straightened frame with Clone in hand and a sourced patch

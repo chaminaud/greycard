@@ -119,6 +119,53 @@ fn interleaved_steps_come_out_one_a_setting_in_the_order_each_last_moved() {
     assert!(!s.compress_history(&[]));
 }
 
+/// A section's controls compress apart whether or not one of them is
+/// written only off its default: the Vignette's Feather, its center
+/// picked (left out in the middle), and its Amount stay three steps,
+/// as the Feather and the Amount alone are two, each among Exposures
+/// that come out as one.
+#[test]
+fn a_sections_controls_stay_apart_with_one_left_out_at_its_default() {
+    type Change = fn(&mut Edit);
+    let feather: Change = |e| e.vignette.feather = 0.75;
+    let center: Change = |e| e.vignette.center = [0.4, 0.5];
+    let amount: Change = |e| e.vignette.amount = -2.0;
+    let roughness: Change = |e| e.grain.roughness = 0.8;
+    let size: Change = |e| e.grain.size = 1.5;
+    let halation: Change = |e| e.film.set_halation(1.5);
+    let paper: Change = |e| e.film.paper = "paper".into();
+    for (changes, want) in [
+        (vec![feather, amount], 2),
+        (vec![feather, center, amount], 3),
+        (vec![roughness, size], 2),
+        (vec![paper, halation], 2),
+    ] {
+        let mut s = Sidecar::default();
+        let mut e = Edit::default();
+        s.record(e.clone());
+        for change in &changes {
+            change(&mut e);
+            s.record(e.clone());
+            e.light.exposure += 0.5;
+            s.record(e.clone());
+        }
+        s.fill_ids();
+        assert!(s.compress_history(&[]));
+        let states: Vec<&Edit> = s
+            .history
+            .iter()
+            .map(|s| s.edit())
+            .chain([s.current()])
+            .collect();
+        // The first state, one step a control, and one Exposure.
+        assert_eq!(states.len(), 1 + want + 1, "{} changes", changes.len());
+        for pair in states.windows(2) {
+            assert_eq!(moved(pair[0], pair[1]).len(), 1, "one setting a step");
+        }
+        assert_eq!(*s.current(), e);
+    }
+}
+
 /// A history with one step a setting already, or too short to have a
 /// run, has nothing to compress.
 #[test]

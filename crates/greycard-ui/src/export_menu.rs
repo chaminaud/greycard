@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::sheet::{self, ExportPreset, Sheet};
 use crate::tr;
-use greycard_render::export::{Format, Output, Settings, Space};
+use greycard_render::export::{Output, Settings, Space};
 
 /// Maximum number of presets shown directly in the menu before overflowing
 /// into "More presets".
@@ -82,16 +82,17 @@ pub fn listed<'a>(
     (first, others)
 }
 
-/// Format string with quality for JPEG (e.g. "JPEG, quality 92", "TIFF 16-bit").
+/// Format string, with quality where the format has one (e.g. "JPEG, quality 92", "TIFF 16-bit").
 fn format_said(settings: &Settings) -> String {
-    match settings.format {
-        Format::Jpeg => tr!(
+    if settings.format.has_quality() {
+        tr!(
             // Export menu: format and quality
             "{format}, quality {quality}",
             format = settings.format.name(),
             quality = settings.quality
-        ),
-        format => format.name().to_string(),
+        )
+    } else {
+        settings.format.name().to_string()
     }
 }
 
@@ -163,6 +164,11 @@ mod tests {
     fn quick_exports_match_defaults_at_two_sizes() {
         assert_eq!(line(&small()), "JPEG, quality 92 · 2048 px");
         assert_eq!(line(&full()), "JPEG, quality 92 · Full size");
+        let jxl = Sheet {
+            format: "JPEG XL".into(),
+            ..full()
+        };
+        assert_eq!(line(&jxl), "JPEG XL, quality 92 · Full size");
         assert_eq!(full(), Sheet::default());
         assert_eq!(
             small(),

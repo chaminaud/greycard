@@ -91,6 +91,9 @@ pub struct Fields {
     /// The frame's folder under the import's source, its levels
     /// joined by `/`; empty for a frame in the source itself.
     pub folder: String,
+    /// The frame's title, as METADATA has it; empty when it has none.
+    /// An export's alone: an import's frames have no sidecar yet.
+    pub title: String,
 }
 
 /// The tokens a pattern may hold, for the sheet's hint and the error.
@@ -113,9 +116,9 @@ pub const TOKENS: [&str; 15] = [
 ];
 
 /// The tokens an export's Name may hold.
-pub const EXPORT_TOKENS: [&str; 13] = [
+pub const EXPORT_TOKENS: [&str; 14] = [
     "{name}", "{num}", "{seq}", "{total}", "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}",
-    "{secs}", "{ms}", "{camera}",
+    "{secs}", "{ms}", "{camera}", "{title}",
 ];
 
 /// What an empty `{folder}` or `{num}` takes with it from beside it: the
@@ -170,8 +173,13 @@ pub fn expand(pattern: &str, f: &Fields) -> Result<String, PatternError> {
 /// number of the `count` frames exported needs, and made safe as an
 /// import's name is. An unknown or unclosed token is an error, and so
 /// is a pattern that fills to nothing.
+///
+/// A frame with no title fills `{title}` with its file's name, as
+/// `{name}` does, so untitled frames stay told apart. A title too long
+/// for the name is cut ([`fill_titled`]), so what the pattern puts
+/// after it is kept.
 pub fn export_stem(pattern: &str, f: &Fields, count: usize) -> Result<String, PatternError> {
-    let filled = fill(pattern, f, &EXPORT_TOKENS, Some(count))?;
+    let filled = fill_titled(pattern, f, count)?;
     let mut raw: Vec<&str> = filled.split(['/', '\\']).collect();
     let last = raw.pop().map(safe).unwrap_or_default();
     if last.is_empty() {
@@ -184,6 +192,41 @@ pub fn export_stem(pattern: &str, f: &Fields, count: usize) -> Result<String, Pa
         .collect();
     parts.push(last);
     Ok(parts.join("/"))
+}
+
+/// An export's pattern filled, its title cut on a character's edge to
+/// what leaves every level within [`LONGEST`]: [`safe`] cuts a level at
+/// its end, where a `{seq}` or a `{name}` after the title tells frames
+/// apart. Where the rest of a level is too long by itself, the title
+/// keeps its start and [`safe`] cuts the level.
+fn fill_titled(pattern: &str, f: &Fields, count: usize) -> Result<String, PatternError> {
+    let mut filled = fill(pattern, f, &EXPORT_TOKENS, Some(count))?;
+    let titles = pattern.matches("{title}").count();
+    if titles == 0 || safe(&f.title).is_empty() {
+        return Ok(filled);
+    }
+    let mut f = f.clone();
+    f.title = f.title.trim().to_string();
+    loop {
+        let longest = filled.split(['/', '\\']).map(str::len).max();
+        let over = longest.unwrap_or(0).saturating_sub(LONGEST);
+        if over == 0 {
+            return Ok(filled);
+        }
+        // A level may hold the title more than once, so each gives up
+        // its share; what is still over goes the next time round.
+        let mut cut = f.title.len().saturating_sub(over.div_ceil(titles));
+        while !f.title.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let shorter = f.title[..cut].trim_end().to_string();
+        // Never to nothing, which would be the file's name instead.
+        if safe(&shorter).is_empty() {
+            return Ok(filled);
+        }
+        f.title = shorter;
+        filled = fill(pattern, &f, &EXPORT_TOKENS, Some(count))?;
+    }
 }
 
 /// [`expand`] over `tokens` alone, `{seq}` as wide as [`SEQ_WIDTH`]
@@ -256,6 +299,10 @@ fn fill(
                 "total" => count.unwrap_or(f.total).to_string(),
                 "camera" if f.camera.trim().is_empty() => "Unknown camera".into(),
                 "camera" => f.camera.trim().to_string(),
+                // A title no file can be named by (blank, or dots alone)
+                // is none.
+                "title" if safe(&f.title).is_empty() => f.name.clone(),
+                "title" => f.title.trim().to_string(),
                 // Its levels are `/` alone (`import::folder_under` joins
                 // them so on every platform); a `\` is a character of a
                 // folder's name on Linux, and refused as any other is.
@@ -491,6 +538,7 @@ mod tests {
             total: 30,
             date_seq: 42,
             folder: String::new(),
+            title: String::new(),
         }
     }
 
@@ -709,6 +757,87 @@ mod tests {
             expand("{num:4}", &fields()),
             Err(PatternError::Unknown("num:4".into()))
         );
+    }
+
+    /// `{title}` is the frame's title, an export's token alone, and
+    /// the file's name for a frame with none.
+    #[test]
+    fn the_title_token_is_the_title_or_the_file_s_name() {
+        let titled = |title: &str| Fields {
+            title: title.into(),
+            ..fields()
+        };
+        let stem = |p: &str, title: &str| export_stem(p, &titled(title), 1).unwrap();
+        assert_eq!(stem("{title}", "Dusk"), "Dusk");
+        assert_eq!(stem("{date}_{title}", " Dusk "), "2026-09-04_Dusk");
+        // A title is text: it makes no folder, and is made safe.
+        assert_eq!(stem("{title}", "Day 1/2: dusk?"), "Day 1_2_ dusk_");
+        assert_eq!(stem("{title}", "{name}"), "{name}");
+
+        // None, or none a file can be named: the file's name.
+        for none in ["", "  ", "..."] {
+            assert_eq!(stem("{title}", none), "IMG_0042");
+            assert_eq!(stem("{date}_{title}", none), "2026-09-04_IMG_0042");
+            assert_eq!(stem("Trip {title}", none), "Trip IMG_0042");
+            assert_eq!(stem("{yyyy}/{title}", none), "2026/IMG_0042");
+            // A pattern with both has it twice.
+            assert_eq!(stem("{title}-{name}", none), "IMG_0042-IMG_0042");
+        }
+        // A pattern that names nothing for a titled frame still does.
+        assert_eq!(
+            export_stem("{title}/", &titled("Dusk"), 1),
+            Err(PatternError::Empty)
+        );
+        assert_eq!(
+            expand("{title}", &titled("Dusk")),
+            Err(PatternError::Unknown("title".into()))
+        );
+    }
+
+    /// A long title gives way to the rest of the name, which tells
+    /// frames apart, and is cut between characters.
+    #[test]
+    fn a_long_title_is_cut_and_not_what_follows_it() {
+        let stem = |p: &str, title: &str| {
+            let f = Fields {
+                title: title.into(),
+                ..fields()
+            };
+            export_stem(p, &f, 1).unwrap()
+        };
+        let long = "x".repeat(300);
+        assert_eq!(stem("{title}", &long), "x".repeat(LONGEST));
+        let kept = |tail: &str| format!("{}{tail}", "x".repeat(LONGEST - tail.len()));
+        assert_eq!(stem("{title}_{name}", &long), kept("_IMG_0042"));
+        assert_eq!(stem("{title}_{seq:100}", &long), kept("_106"));
+        assert_eq!(
+            stem("{date}_{title}_{name}", &long),
+            format!("2026-09-04_{}_IMG_0042", "x".repeat(LONGEST - 20))
+        );
+        // One that just fits is whole.
+        let fits = "x".repeat(LONGEST - "_IMG_0042".len());
+        assert_eq!(stem("{title}_{name}", &fits), format!("{fits}_IMG_0042"));
+
+        // Three bytes a character: none is halved.
+        let wide = stem("{title}_{name}", &"夕".repeat(100));
+        assert_eq!(wide, format!("{}_IMG_0042", "夕".repeat(63)));
+        // No space is left before what follows.
+        let spaced = format!("{} {}", "x".repeat(190), "y".repeat(50));
+        let spaced = stem("{title}_{name}", &spaced);
+        assert_eq!(spaced, format!("{}_IMG_0042", "x".repeat(190)));
+
+        // Twice in a name, and in a folder: each level is within it.
+        let twice = stem("{title}-{title}-{name}", &long);
+        assert!(twice.len() <= LONGEST && twice.ends_with("-IMG_0042"));
+        let folder = stem("{title} {yyyy}/{title}-{name}", &long);
+        let (dir, name) = folder.split_once('/').unwrap();
+        assert!(dir.len() <= LONGEST && dir.ends_with(" 2026"), "{dir}");
+        assert!(name.len() <= LONGEST && name.ends_with("-IMG_0042"));
+
+        // The pattern's own text too long: the title keeps its start.
+        let text = "t".repeat(LONGEST + 50);
+        let stuck = stem(&format!("{{title}}{text}"), "Dusk");
+        assert!(stuck.len() == LONGEST && stuck.starts_with("D"), "{stuck}");
     }
 
     /// `{folder}` makes the source's folders again under the Folders

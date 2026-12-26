@@ -601,6 +601,69 @@ fn the_fill_at_1024_matches_the_holes_surround() {
     assert!((out.at(10, 10)[0] - image.at(10, 10)[0]).abs() < 1e-3);
 }
 
+/// A hole at a window's corner or along its edge, as a frame's own
+/// corner gives, is filled with what is round it at all four of each:
+/// the model's grey blot at its input's first pixel stays out of the
+/// answer, at the picture's own pixels and taken down.
+#[test]
+#[ignore]
+fn a_fill_at_a_corner_or_an_edge_has_no_blot() {
+    let Some(store) = store() else { return };
+    let mut fill = Fill::load(&store, &Provider::available()).expect("load");
+    let (w, h) = (384usize, 384usize);
+    let field = grain_field(w, h);
+    let image = Rgbf::new(
+        w,
+        h,
+        field.data.iter().map(|v| 0.9 + (v - 0.5) * 0.05).collect(),
+    );
+    let (r, b) = (w - 1, h - 1);
+    type Hole = fn(usize, usize, usize, usize, usize) -> bool;
+    let holes: [(&str, Hole); 8] = [
+        ("top left", |x, y, _, _, d| x + y < d),
+        ("top right", |x, y, r, _, d| r - x + y < d),
+        ("bottom left", |x, y, _, b, d| x + b - y < d),
+        ("bottom right", |x, y, r, b, d| r - x + b - y < d),
+        ("top", |_, y, _, _, d| y < d),
+        ("left", |x, _, _, _, d| x < d),
+        ("bottom", |_, y, _, b, d| b - y < d),
+        ("right", |x, _, r, _, d| r - x < d),
+    ];
+    for deep in [60usize, 120] {
+        for (name, inside) in holes {
+            let hole: Vec<f32> = (0..w * h)
+                .map(|i| f32::from(u8::from(inside(i % w, i / w, r, b, deep))))
+                .collect();
+            let depth = greycard_ai::fill::depth(&hole, w, h);
+            let made = fill.fill_window(&image, &hole, depth).expect("fill");
+            // Each 16 px block that is all hole, its mean against the
+            // field's.
+            let mut worst = 0.0f32;
+            for by in 0..h / 16 {
+                for bx in 0..w / 16 {
+                    let (mut off, mut n) = (0.0f32, 0);
+                    for y in by * 16..by * 16 + 16 {
+                        for x in bx * 16..bx * 16 + 16 {
+                            if hole[y * w + x] > 0.0 {
+                                off += made.image.at(x, y)[1] - image.at(x, y)[1];
+                                n += 1;
+                            }
+                        }
+                    }
+                    if n == 256 {
+                        worst = worst.max((off / 256.0).abs());
+                    }
+                }
+            }
+            println!(
+                "{name}, {deep} deep at {:.2}: off by {worst:.3}",
+                made.scale
+            );
+            assert!(worst < 0.1, "{name}, {deep} deep: off by {worst}");
+        }
+    }
+}
+
 /// A window wider than one tile: a band of a hole across 2600 pixels
 /// of the same field is filled in tiles, and no column of the answer
 /// steps away from its neighbors where the tiles meet.

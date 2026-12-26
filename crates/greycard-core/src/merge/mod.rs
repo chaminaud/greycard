@@ -186,7 +186,7 @@ pub fn refine_exposure(
             }
             let a = luma(&reference[i * 3..i * 3 + 3]);
             let b = luma(&frame[i * 3..i * 3 + 3]);
-            (a > LOW && b > LOW && a < KNEE && b < KNEE).then(|| b / a)
+            (a > LOW && b > LOW && a < KNEE && b < KNEE).then_some(b / a)
         })
         .collect();
     if ratios.len() < MIN_SAMPLES {

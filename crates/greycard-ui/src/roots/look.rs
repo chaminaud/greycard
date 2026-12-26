@@ -369,9 +369,10 @@ impl Look {
             &fresh,
             &fresh_rows,
             self.sidecars,
-            self.fresh,
+            &self.fresh,
             self.progress.as_deref().map(|p| &p.read),
             greycard_edit_io::on_disk::frame_shape,
+            self.xmp,
         );
         // The frame to open: the file last open matched to the list by
         // its folder's canonical form, which is in hand here.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::test_support::{GIB, remove_patch};
+use crate::ai::test_support::{GIB, remove_patch, store_with};
 
 /// A fill whose model is to run is asked first whether to run now:
 /// told not, it is left for later with nothing made or kept, and
@@ -228,14 +228,7 @@ fn a_dropped_cpu_session_clears_the_cpu_choice() {
 
 /// A store with LaMa's file at its size, nothing in it.
 fn lama_store(dir: &std::path::Path) -> Store {
-    let store = Store::at(dir);
-    for f in greycard_ai::FILL.files {
-        let path = store.path(&greycard_ai::FILL, f);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let file = std::fs::File::create(&path).unwrap();
-        file.set_len(f.bytes).unwrap();
-    }
-    store
+    store_with(dir, &greycard_ai::FILL)
 }
 
 /// A Fill of its own on `ai`, `radius` of the picture's width across,
@@ -1229,10 +1222,189 @@ fn denoiser_on_card(free: u64, bytes: u64) -> (Ai, Arc<std::sync::atomic::Atomic
     (ai, calls)
 }
 
+/// The learned denoiser is loaded only where the card has the room for
+/// its load, or does not say, or runs no model: to the byte, and after
+/// what the engine can let go is gone. Short, no load is begun, and it is
+/// refused in the words a run short at every tile is, an export's after
+/// its waits, for the walk to take the engine's own denoise.
+#[test]
+fn the_denoiser_is_not_loaded_on_a_card_short_of_it() {
+    use greycard_ai::{DENOISE_BEST, denoise};
+    let dir = crate::testing::scratch_dir("denoiser-load");
+    let need = denoise_load_needs(&DENOISE_BEST, None);
+    set_test_off_card(Some(false));
+    // Whether a load was begun, and the refusal if one was made.
+    let ask = |ai: &mut Ai| {
+        denoise::load_by_test(false);
+        let short = match ai.denoiser(&DENOISE_BEST).err().expect("no model here") {
+            NoDenoiser::Short(short) => Some(short.0),
+            NoDenoiser::Failed(_) => None,
+            NoDenoiser::Missing => panic!("the model is there"),
+        };
+        assert_eq!(short, ai.take_short());
+        assert_eq!(short.is_some(), ai.short_failed());
+        (denoise::loads_by_test().unwrap(), short)
+    };
+    let on = |free, bytes| {
+        let (mut ai, calls) = denoiser_on_card(free, bytes);
+        ai.store = Some(store_with(&dir, &DENOISE_BEST));
+        (ai, calls)
+    };
+
+    let (mut ai, calls) = on(need, GIB);
+    assert_eq!(ask(&mut ai), (vec![CardLoad::AsGiven], None), "to the byte");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let (mut ai, calls) = on(need - 1, GIB);
+    assert_eq!(
+        ask(&mut ai),
+        (vec![CardLoad::AsGiven], None),
+        "the engine's sets went"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let (mut ai, _) = on(need - 1, 0);
+    ai.freed_by_test = 1;
+    assert_eq!(
+        ask(&mut ai),
+        (vec![CardLoad::AsGiven], None),
+        "our own models went"
+    );
+
+    let refused = "the card has 0.4 GiB free, short of the 4.3 GiB the learned denoiser at a tile of 1024 needs; another program may be using it";
+    let (mut ai, _) = on(4 * GIB / 10, 0);
+    assert_eq!(ask(&mut ai), (vec![], Some(refused.to_string())));
+    let (mut ai, _) = on(4 * GIB / 10, 0);
+    ai.set_patience(Some(Patience {
+        tries: PATIENT_TRIES,
+        wait: std::time::Duration::ZERO,
+        canceled: Arc::new(|| false),
+    }));
+    let waits = waits_by_test();
+    assert_eq!(ask(&mut ai), (vec![], Some(refused.to_string())));
+    assert_eq!(waits_by_test() - waits, PATIENT_TRIES as usize - 1);
+
+    // Not known, the card is not judged; nor asked where no model runs
+    // on it.
+    let (mut ai, _) = on(0, 0);
+    ai.free_memory_by_test = None;
+    set_free_by_test(Some(vec![None]));
+    assert_eq!(ask(&mut ai), (vec![CardLoad::AsGiven], None));
+    set_free_by_test(None);
+    let (mut ai, _) = on(0, 0);
+    ai.providers = vec![Provider::Cpu];
+    assert_eq!(ask(&mut ai), (vec![CardLoad::AsGiven], None));
+    set_test_off_card(None);
+}
+
+/// Where an NPU is offered, by the record of earlier loads: with the race
+/// still to run and the card short of a whole tile, the NPU is loaded
+/// without the card, and WebGPU on a small input only if that fails;
+/// where WebGPU won, or the NPU failed the file, WebGPU on a small input;
+/// where the NPU won, nothing is asked. With the room, or the card's
+/// memory not known, the load is as it was. None is refused while a
+/// smaller tile may run, and nothing is given back for the whole one.
+#[test]
+fn a_load_short_of_a_whole_tile_runs_the_npu_or_warms_up_small() {
+    use greycard_ai::{DENOISE_BEST, DENOISE_XTRANS_BEST, denoise};
+    use {CardLoad::*, Provider::*};
+    set_test_off_card(Some(false));
+    for model in [&DENOISE_BEST, &DENOISE_XTRANS_BEST] {
+        let dir = crate::testing::scratch_dir("denoiser-npu");
+        let given = [WebGpu, Cpu];
+        // The loads begun with `free` free and `record` on record, and
+        // whether the denoiser was refused.
+        let ask = |what: &str, free: Option<u64>, record: &[(Provider, Option<u64>)]| {
+            let store = store_with(&dir.join(what), model);
+            denoise::load_by_test(true);
+            for &(provider, run_us) in record {
+                denoise::record_by_test(&store, model, &given, provider, run_us);
+            }
+            let (mut ai, calls) = denoiser_on_card(free.unwrap_or(0), 0);
+            ai.store = Some(store);
+            if free.is_none() {
+                ai.free_memory_by_test = None;
+                set_free_by_test(Some(vec![None]));
+            }
+            let e = ai.denoiser(model).err().expect("no model here");
+            set_free_by_test(None);
+            let calls = calls.load(std::sync::atomic::Ordering::Relaxed);
+            let short = matches!(e, NoDenoiser::Short(_));
+            (denoise::loads_by_test().unwrap(), short, calls)
+        };
+        let whole = denoise_load_needs(model, Some(1024));
+        let small = denoise_load_needs(model, None);
+        let npu_won = [(Npu, Some(200)), (WebGpu, Some(500))];
+        let card_won = [(Npu, Some(900)), (WebGpu, Some(500))];
+        let npu_failed = [(Npu, None)];
+
+        let raced = (vec![AsGiven], false, 0);
+        assert_eq!(ask("race", Some(whole), &[]), raced, "to the byte");
+        assert_eq!(ask("unknown", None, &[]), raced);
+        let alone = (vec![Without, Small], false, 0);
+        assert_eq!(ask("short", Some(whole - 1), &[]), alone);
+        assert_eq!(ask("least", Some(small), &[]), alone);
+        // The NPU alone asks nothing of the card.
+        let (loads, short, _) = ask("full", Some(0), &[]);
+        assert_eq!((loads, short), (vec![Without], true));
+
+        for (what, record) in [("won", &card_won[..]), ("failed", &npu_failed[..])] {
+            assert_eq!(ask(what, Some(whole), record), raced, "{what}");
+            let warmed_small = (vec![Small], false, 0);
+            assert_eq!(ask(what, Some(whole - 1), record), warmed_small, "{what}");
+            assert_eq!(ask(what, Some(small), record), warmed_small, "{what}");
+        }
+        assert_eq!(ask("npu", Some(0), &npu_won), raced, "nothing asked");
+    }
+    denoise::load_by_test(false);
+    set_test_off_card(None);
+}
+
+/// A denoiser on the card given back for a smaller tile is loaded again
+/// for that tile, on a small input, where WebGPU won its race with the
+/// NPU: not refused for the room of the tile it does not run at.
+#[test]
+fn a_denoiser_given_back_for_a_smaller_tile_is_loaded_again() {
+    use greycard_ai::{DENOISE_BEST, denoise};
+    let dir = crate::testing::scratch_dir("denoiser-reload");
+    set_test_off_card(Some(false));
+    denoise::load_by_test(true);
+    let store = store_with(&dir, &DENOISE_BEST);
+    for (provider, run_us) in [(Provider::Npu, 900), (Provider::WebGpu, 500)] {
+        let given = [Provider::WebGpu, Provider::Cpu];
+        denoise::record_by_test(&store, &DENOISE_BEST, &given, provider, Some(run_us));
+    }
+    let (mut ai, _) = denoiser_on_card(3 * GIB, 0);
+    ai.card_by_test = Some(Some(6 * GIB));
+    ai.store = Some(store);
+    let on = ai.denoise_room_at(&DENOISE_BEST, 1024).unwrap();
+    assert_eq!(on, DenoiseOn::Tile(512));
+    let again = ai.denoiser(&DENOISE_BEST).err().expect("no model here");
+    assert!(matches!(again, NoDenoiser::Failed(_)), "not refused");
+    assert_eq!(denoise::loads_by_test().unwrap(), [CardLoad::Small]);
+    assert!(ai.take_short().is_none() && !ai.short_failed());
+    denoise::load_by_test(false);
+    set_test_off_card(None);
+}
+
+/// Raced against the NPU, the card warms up on a whole tile, and the
+/// load asks for a run's room; elsewhere for less than any run does.
+#[test]
+fn a_whole_tiles_warm_up_asks_for_a_runs_room() {
+    for (_, model) in greycard_ai::DENOISERS
+        .iter()
+        .chain(greycard_ai::XTRANS_DENOISERS)
+    {
+        for tile in [256, 384, 512, 1024] {
+            let run = denoise_needs_of(model, tile);
+            assert!(denoise_load_needs(model, Some(tile)) > run);
+            assert!(denoise_load_needs(model, None) < run);
+        }
+    }
+}
+
 /// Each X-Trans tier asks the card for its own peak: on a 6 GB card
 /// with 4.5 GiB free the best tier (5.6 GiB at 1024) runs at 512,
-/// the fast one (2.7) at its own 1024; the Bayer tiers' answers, by
-/// the Bayer best's table (4.35), are what they were.
+/// the fast one (2.7) at its own 1024; the Bayer tiers all run at
+/// theirs, the best by its own table (4.35).
 #[test]
 fn each_xtrans_tier_asks_for_its_own_peak() {
     let six = || {
@@ -1250,9 +1422,9 @@ fn each_xtrans_tier_asks_for_its_own_peak() {
     assert_eq!(on(&DENOISE_XTRANS_FAST), DenoiseOn::Card);
     for bayer in [&DENOISE_FAST, &DENOISE_BALANCED, &DENOISE_BEST] {
         assert_eq!(on(bayer), DenoiseOn::Card);
-        for tile in [256, 384, 512, 1024, 2048] {
-            assert_eq!(denoise_needs_of(bayer, tile), denoise_needs(tile));
-        }
+    }
+    for tile in [256, 384, 512, 1024, 2048] {
+        assert_eq!(denoise_needs_of(&DENOISE_BEST, tile), denoise_needs(tile));
     }
     assert_eq!(
         gib_said(denoise_needs_of(&DENOISE_XTRANS_BEST, 1024)),
@@ -1297,6 +1469,30 @@ fn each_xtrans_tier_asks_for_its_own_peak() {
                 < denoise_needs_of(&DENOISE_XTRANS_BEST, tile)
         );
     }
+}
+
+/// Each Bayer tier asks for its own peak: a 6 GB card with 3.5 GiB free
+/// runs the fast tier (2.4) and the balanced one (3.4) at their own
+/// 1024 and steps the best one (4.4) down.
+#[test]
+fn each_bayer_tier_asks_for_its_own_peak() {
+    use greycard_ai::{DENOISE_BALANCED, DENOISE_BEST, DENOISE_FAST};
+    let on = |model| {
+        let (mut ai, _) = denoiser_on_card(35 * GIB / 10, 0);
+        ai.card_by_test = Some(Some(6 * GIB));
+        ai.denoise_room_at(model, 1024).unwrap()
+    };
+    assert_eq!(on(&DENOISE_FAST), DenoiseOn::Card);
+    assert_eq!(on(&DENOISE_BALANCED), DenoiseOn::Card);
+    assert_eq!(on(&DENOISE_BEST), DenoiseOn::Tile(512));
+    let said = |model| [1024, 512, 384, 256].map(|t| gib_said(denoise_needs_of(model, t)));
+    assert_eq!(said(&DENOISE_FAST), ["2.4", "1.1", "0.9", "0.7"]);
+    assert_eq!(said(&DENOISE_BALANCED), ["3.4", "1.3", "1.0", "0.8"]);
+    let area = |t| denoise_needs_of(&DENOISE_FAST, t) - CARD_MARGIN;
+    assert!(
+        area(2048).abs_diff(4 * area(1024)) < 4,
+        "past 1024, by area"
+    );
 }
 
 /// A tester's 2 GB card, 1.5 GiB free with nothing of the engine's
@@ -2702,4 +2898,51 @@ fn room_made_by_the_removes_own_sessions_is_no_refusal() {
     );
     assert!(!ai.take_fill_short() && ai.take_short().is_none());
     assert!(ai.refused.is_empty() && !ai.short_failed());
+}
+
+/// Sessions let go for an op that the card stayed short of stay when
+/// they are loaded again, until what they gave would do beside what is
+/// free, by more free or a smaller op, or another session is held too.
+#[test]
+fn a_let_go_that_did_not_help_an_op_is_not_made_again() {
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu]);
+    let need = 5 * GIB - CARD_MARGIN;
+    // Asked with `free` there, `after` once they went: whether they did.
+    let mut ask = |need: u64, unet: bool, free: u64, after: u64| {
+        ai.freed_by_test = GIB;
+        ai.unet_by_test = unet.then_some((1024, GIB));
+        set_free_by_test(Some(vec![Some(after)]));
+        let went = ai.give_back_for_op(&mut [], need, free);
+        set_free_by_test(None);
+        assert_eq!(ai.holds_webgpu(), !went);
+        assert_eq!(ai.unet_by_test.is_some(), unet && !went);
+        went
+    };
+    assert!(ask(need, false, 2 * GIB, 3 * GIB), "not known yet");
+    assert!(!ask(need, false, 2 * GIB, 3 * GIB), "a GiB is not enough");
+    assert!(!ask(need + GIB, false, 2 * GIB, 3 * GIB), "nor for more");
+    assert!(ask(need, true, 2 * GIB, 4 * GIB), "the UNet held too");
+    assert!(!ask(need, false, 2 * GIB, 3 * GIB), "fewer give no more");
+    assert!(ask(need - GIB, true, 2 * GIB, 4 * GIB), "a smaller op");
+    assert!(ask(need, true, 2 * GIB, 4 * GIB), "it landed: forgotten");
+    assert!(!ask(need, true, 2 * GIB, 4 * GIB));
+    assert!(ask(need, true, 3 * GIB, 5 * GIB), "more free");
+}
+
+/// A removal refused for the card's room is asked again once an op of
+/// the develop has had the sessions let go, as after every give-back.
+#[test]
+fn sessions_let_go_for_an_op_clear_a_removals_refusal() {
+    let (image, patch, region) = large_removal(78);
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu]);
+    let (window, _) = ai.window_of(&patch, &region, &image);
+    ai.freed_by_test = GIB;
+    ai.refused.insert(
+        patch.id,
+        (patch.clone(), window, GIB, 9 * GIB, "short".into(), false),
+    );
+    set_free_by_test(Some(vec![Some(3 * GIB)]));
+    let went = ai.give_back_for_op(&mut [], GIB, 0);
+    set_free_by_test(None);
+    assert!(went && ai.refused.is_empty());
 }

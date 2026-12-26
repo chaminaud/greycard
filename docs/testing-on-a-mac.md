@@ -61,7 +61,7 @@ the folder, and **G** lays the whole folder out as a contact sheet.
 
 In Develop the panel on the right has the controls, and the strip
 beside it switches between its tabs. **Export**, at the right of the
-top bar, writes a JPEG, PNG, TIFF, or WebP. The menu bar at the top of
+top bar, writes a JPEG, PNG, TIFF, WebP, or JPEG XL. The menu bar at the top of
 the screen holds the main commands.
 
 Some things fetch themselves on first use, after showing you their

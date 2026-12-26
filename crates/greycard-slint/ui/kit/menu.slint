@@ -764,6 +764,10 @@ export component PopSub inherits Rectangle {
     in property <bool> popover: false;
     /// Stable identifier exposed as `accessible-id` for tests and automation.
     in property <string> code;
+    /// Vertical offset of the parent wrapper from the top of the menu, matching
+    /// `PopItem.lift` so keyboard navigation finds wrapped submenu rows.
+    in property <length> lift: 0px;
+    property <length> top: root.y + root.lift;
     property <int> menu;
     property <int> depth;
     init => {
@@ -806,11 +810,11 @@ export component PopSub inherits Rectangle {
     property <bool> hot: MenuState.hot-menu == root.menu && MenuSizes.hot-at(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
     property <int> asked: MenuState.asked;
     changed asked => {
-        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.y, root.height)) {
+        if (MenuState.want-menu == root.menu && MenuSizes.is-asked(root.top, root.height)) {
             if (root.enabled) {
                 fs.focus();
             } else {
-                MenuState.ask(root.menu, MenuState.dir > 0 ? root.y + root.height : root.y, MenuState.dir);
+                MenuState.ask(root.menu, MenuState.dir > 0 ? root.top + root.height : root.top, MenuState.dir);
             }
         }
     }
@@ -902,8 +906,8 @@ export component PopSub inherits Rectangle {
     }
     fs := RowKeys {
         menu: root.menu;
-        top: root.y;
-        foot: root.y + root.height;
+        top: root.top;
+        foot: root.top + root.height;
         act => { root.open-sub(true, true); }
         right => { root.open-sub(true, true); }
         changed has-focus => {
@@ -911,7 +915,7 @@ export component PopSub inherits Rectangle {
                 if (!sub.shown) {
                     MenuState.come(root.menu, sub.number);
                 }
-                MenuState.see(root.menu, root.y, root.y + root.height);
+                MenuState.see(root.menu, root.top, root.top + root.height);
             }
         }
     }

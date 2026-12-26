@@ -4,7 +4,7 @@
 //! Without a GPU adapter each test says so and returns; under CI with
 //! `GREYCARD_REQUIRE_GPU` set that is a failure.
 
-use greycard_core::develop::ca::{self as reference, CaOptions, CaStats, fit_votes, origins};
+use greycard_core::develop::ca::{self as reference, CaOptions, CaStats};
 use greycard_core::develop::ca_xtrans::{self as xtrans, standin_votes};
 use greycard_core::develop::noise::NoiseModel;
 use greycard_core::raw::{CfaColor, CfaPattern};
@@ -157,9 +157,8 @@ fn check_votes(ctx: &Context, what: &str, mosaic: &[f32], (w, h): (usize, usize)
         }
         weight = weight.max((a.weight - b.weight).abs() / a.weight.abs().max(FLOOR));
     }
-    let (down, across) = (origins(h).len(), origins(w).len());
     let fit = |v: &[_]| {
-        fit_votes(v, down, across)
+        xtrans::fit_votes(v, w, h)
             .ok()
             .map(|f| (f.blocks, f.gate_margin))
     };

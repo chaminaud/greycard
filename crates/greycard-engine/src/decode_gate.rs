@@ -203,11 +203,13 @@ pub fn picture_cost(
 const DECODER: u64 = 1 << 20;
 
 /// [`picture_cost`] of the picture `decoder` is about to decode, from
-/// what it read of the header, taken to sRGB by `to_srgb`.
+/// what it read of the header, taken to sRGB by `to_srgb`, with what the
+/// decode holds by the pixel beside it.
 pub fn picture_cost_of(
-    decoder: &impl image::ImageDecoder,
+    decoder: &greycard_core::picture::PictureDecoder<'_>,
     to_srgb: &greycard_core::picture::ToSrgb,
 ) -> u64 {
+    use image::ImageDecoder;
     let (w, h) = decoder.dimensions();
     let color = decoder.color_type();
     let bytes = u64::from(color.bytes_per_pixel());
@@ -219,6 +221,7 @@ pub fn picture_cost_of(
         bytes / u64::from(color.channel_count().max(1)),
         float || !to_srgb.is_srgb(),
     )
+    .saturating_add(decoder.working())
 }
 
 /// The gate every background job shares.

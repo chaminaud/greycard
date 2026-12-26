@@ -245,7 +245,7 @@ jobs:
       # A prebuilt binary at a pinned version, a few seconds; built
       # from source it is minutes of every run.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest@0.9.152
 
@@ -253,8 +253,8 @@ jobs:
         # The workspace's own crates cached by a hash of what goes into
         # each compile, in the Actions cache: rust-cache keeps only the
         # dependencies, and without this every run compiles every crate
-        # of ours, greycard-slint among them: 4 minutes by itself on
-        # Linux and 11 on the Mac (#359).
+        # of ours, greycard-slint among them: some 9 minutes on
+        # Linux, 16 on Windows, and 29 on the Mac (#359).
         # Libraries only; anything linked (test binaries, a library's
         # test build) can't be cached. Written from master only, like
         # rust-cache: a pull request reads master's entries. Only the

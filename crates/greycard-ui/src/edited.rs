@@ -178,6 +178,7 @@ pub(crate) fn saved(st: &mut crate::State, c: usize) {
                 edit: edit.clone(),
                 turn: sidecar.turn,
                 iso,
+                start: start_of(st, c),
             });
         }
         return;
@@ -187,7 +188,8 @@ pub(crate) fn saved(st: &mut crate::State, c: usize) {
     worker.edit_changed(frame.path.clone(), file_edits(st, c));
     // The line's key under the edit just written is its hint until the
     // thumbnail reads it: what the cell shows now, not before the save.
-    let edited = is_edited(&frame.path, line.current(), iso);
+    let start = sidecar.noted_start(st.version_of(c));
+    let edited = is_edited(&frame.path, line.current(), start, iso);
     let key = edited.then(|| worker.edited().key_known(&frame.path, line.current()));
     let before = worker.edited().key_held(&frame);
     if worker.edited().note(&frame, edited, iso, key) {
@@ -253,7 +255,10 @@ pub(crate) fn landed(st: &crate::State, turn: u8) {
         return;
     };
     let iso = iso_of(st, c);
-    if !is_edited(&frame.path, line.current(), iso) && !worker.edited().holds(&frame) {
+    let start = start_of(st, c);
+    if !is_edited(&frame.path, line.current(), start.as_deref(), iso)
+        && !worker.edited().holds(&frame)
+    {
         return;
     }
     worker.send(crate::worker::Job::Keep {
@@ -261,7 +266,14 @@ pub(crate) fn landed(st: &crate::State, turn: u8) {
         edit: line.current().clone(),
         turn,
         iso,
+        start,
     });
+}
+
+/// The start cell `c`'s line noted, to go with a save of it.
+fn start_of(st: &crate::State, c: usize) -> Option<Box<greycard_edit::Edit>> {
+    let start = st.sidecar_at(c)?.noted_start(st.version_of(c))?;
+    Some(Box::new(start.clone()))
 }
 
 /// What the window holds of cell `c` changed (its row came in, or its

@@ -12,6 +12,7 @@
 //! | RAF | the embedded JPEG's XMP segment, after its EXIF |
 //! | JPEG | its XMP segment (APP1), the standard packet alone: an ExtendedXMP's segments are passed over |
 //! | PNG | its uncompressed `iTXt` chunk keyed `XML:com.adobe.xmp`, before the image data |
+//! | JPEG XL | its `xml ` box, or the same box under Brotli |
 //!
 //! What the packet says is not read here: that is for a reader of XMP,
 //! and this one only finds the bytes. Every length and offset is the file's word and is
@@ -183,6 +184,13 @@ pub(crate) fn read<P: Pieces>(file: &mut P) -> CameraRating {
     if head.starts_with(PNG) {
         return CameraRating {
             packet: png(file),
+            tag: None,
+        };
+    }
+    if crate::picture::jxl::is_jxl(&head) {
+        return CameraRating {
+            packet: crate::picture::jxl::metadata(file, b"xml ")
+                .filter(|p| !p.is_empty() && p.len() as u64 <= MOST),
             tag: None,
         };
     }
@@ -739,13 +747,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// Which files are read for a packet: raws, JPEGs, TIFFs, and PNGs;
-    /// never a HEIF.
+    /// Which files are read for a packet: raws, JPEGs, TIFFs, PNGs, and
+    /// JPEG XLs; never a HEIF.
     #[test]
     fn a_packet_is_looked_for_in_raws_jpegs_tiffs_and_pngs() {
         use std::path::Path;
         for yes in [
-            "a.DNG", "a.cr3", "a.jpg", "a.JPEG", "a.tif", "a.TIFF", "a.png", "a.PNG",
+            "a.DNG", "a.cr3", "a.jpg", "a.JPEG", "a.tif", "a.TIFF", "a.png", "a.PNG", "a.jxl",
         ] {
             assert!(super::super::embeds_packet(Path::new(yes)), "{yes}");
         }
@@ -753,7 +761,7 @@ pub(crate) mod tests {
             assert!(!super::super::embeds_packet(Path::new(no)), "{no}");
         }
         // Words are looked for in what Lightroom writes into alone.
-        for yes in ["a.DNG", "a.jpg", "a.tiff"] {
+        for yes in ["a.DNG", "a.jpg", "a.tiff", "a.jxl"] {
             assert!(super::super::may_hold_words(Path::new(yes)), "{yes}");
         }
         for no in ["a.CR3", "a.nef", "a.ARW", "a.png"] {

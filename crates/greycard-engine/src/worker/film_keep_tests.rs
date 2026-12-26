@@ -44,6 +44,7 @@ fn reduced_picture(path: &std::path::Path, edit: &Edit) -> Thumb {
         white: developed.white.clone(),
         detail: developed.detail.clone(),
         camera: developed.camera,
+        edges: None,
         own_curve: developed.own_curve.clone(),
     };
     crate::edited_pictures::make(&developed.image, &finish)
@@ -116,6 +117,7 @@ fn kept_on_open(
         edit: edit.clone(),
         turn: 0,
         iso: None,
+        start: None,
     });
     while next().as_deref() != Some(path) {}
     let edited = worker.edited();

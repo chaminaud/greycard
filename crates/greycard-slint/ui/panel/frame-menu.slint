@@ -1,5 +1,6 @@
 import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { CollectionChoice, CollectionHeld } from "../structs.slint";
+import { StripLookRows } from "../widgets/strip-look-menu.slint";
 import { MenuFit } from "../theme.slint";
 
 // The frame menu: what a right-click over a frame in the strip, the
@@ -181,6 +182,11 @@ export component FrameMenu inherits Rectangle {
     callback merge-pano();
     /// Merge to Focus stack, the same.
     callback merge-focus();
+    /// Whether the menu was opened over a filmstrip thumbnail, so it
+    /// also offers the Filmstrip appearance submenu.
+    in property <bool> from-strip;
+    callback strip-look-changed();
+    callback collapse-strip();
     /// Delete...: the delete sheet over the selection, as the Delete
     /// key opens it. Not in the export queue's view, where the key
     /// takes frames out of the queue, which Remove from queue... is.
@@ -499,6 +505,14 @@ export component FrameMenu inherits Rectangle {
             if root.archive-cut: PopItem {
                 text: @tr("All archives...");
                 activated => { root.archive-all(); }
+            }
+        }
+        if root.from-strip: PopLine { }
+        if root.from-strip: PopSub {
+            text: @tr("Filmstrip");
+            StripLookRows {
+                done => { root.strip-look-changed(); }
+                hide-strip => { root.collapse-strip(); }
             }
         }
         // Last, after a separator, as a destructive entry goes.

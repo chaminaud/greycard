@@ -27,7 +27,7 @@ use crate::panel::cull::leave_cull;
 use crate::panel::edit::{develop_soon, read_edit, show_edit, show_names};
 use crate::panel::retouch::show_patches;
 use crate::panel::viewport::{
-    ViewMap, source_aspect, source_known, source_to_view, view_on_picture, view_to_source,
+    ViewMap, source_aspect, source_known, view_on_picture, view_to_source,
 };
 use crate::worker::{Job, Worker};
 use crate::{App, Pt, Shared, State, WORKER};
@@ -127,6 +127,36 @@ fn curves_of(
         .into()
 }
 
+/// How far past its axis end a turn handle is drawn, in logical view
+/// pixels, whatever the shape's size or the zoom.
+const TURN_GAP: f32 = 24.0;
+
+/// Where the shape's handles are drawn on the view, in logical pixels.
+/// Each turn handle is moved to [`TURN_GAP`] past its axis end, along the
+/// axis as the view shows it there. The gap is measured on the view, so a
+/// strong keystone does not stretch it.
+fn placed_handles(map: &ViewMap, shape: &Shape) -> Vec<(f32, f32)> {
+    use greycard_edit::mask::handles::{LINEAR_TO, LINEAR_TURN, RADIAL_ENDS, RADIAL_TURNS};
+    let own = shape.handles();
+    let mut placed: Vec<_> = own.iter().map(|&(u, v)| map.to_view(u, v)).collect();
+    let pairs: Vec<(usize, usize)> = match shape {
+        Shape::Linear { .. } => vec![(LINEAR_TURN, LINEAR_TO)],
+        Shape::Radial { .. } => RADIAL_TURNS.zip(RADIAL_ENDS).collect(),
+        _ => Vec::new(),
+    };
+    for (turn, end) in pairs {
+        let (t, e) = (own[turn], own[end]);
+        let (x, y) = map.direction_on_view(e, (t.0 - e.0, t.1 - e.1));
+        let length = x.hypot(y);
+        // A shape of no size has no axis to follow.
+        if length.is_finite() && length > 0.0 {
+            let (ex, ey) = placed[end];
+            placed[turn] = (ex + x / length * TURN_GAP, ey + y / length * TURN_GAP);
+        }
+    }
+    placed
+}
+
 /// The least distance, in view pixels, between a feather dot and the
 /// center or the axis end it sits between: enough to clear their boxes.
 const DOT_GAP: f32 = 20.0;
@@ -169,14 +199,9 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         return;
     };
     let map = ViewMap::of(st, app);
-    let mut handles: Vec<Pt> = component
-        .shape
-        .handles()
+    let mut handles: Vec<Pt> = placed_handles(&map, &component.shape)
         .into_iter()
-        .map(|(u, v)| {
-            let (x, y) = map.to_view(u, v);
-            Pt { x, y }
-        })
+        .map(|(x, y)| Pt { x, y })
         .collect();
     let (mut angle, mut rx, mut ry) = (0.0f32, 0.0f32, 0.0f32);
     let mut lines = Vec::new();
@@ -262,14 +287,38 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
     app.set_mask_kind(component.shape.name().into());
 }
 
-/// The shape the panel has chosen, while no crop or placing hides it.
+/// The chosen shape, or None in crop mode or with a tool in hand. A Linear
+/// or Radial being dragged out counts as chosen once it has a size, so its
+/// outline and handles follow the pointer.
 pub(crate) fn chosen_shape(st: &State, app: &App, edit: &Edit) -> Option<Component> {
+    let placing = st.develop.placing.as_ref();
     st.develop
         .target
-        .filter(|_| !app.get_crop_mode() && st.develop.placing.is_none())
+        .filter(|_| !app.get_crop_mode() && placing.is_none_or(Placing::is_drawing_gradient))
         .and_then(|i| edit.adjustments.get(i))
         .and_then(|a| a.mask.components.get(app.get_component().max(0) as usize))
+        .filter(|c| placing.is_none() || has_size(&c.shape))
         .cloned()
+}
+
+/// Whether a drag has given the shape a size. Only a Linear or a Radial
+/// can be without one.
+fn has_size(shape: &Shape) -> bool {
+    match *shape {
+        Shape::Linear { from, to, .. } => (to[0] - from[0]).hypot(to[1] - from[1]) > MIN_RADIUS,
+        Shape::Radial { radius, .. } => radius[0] > MIN_RADIUS || radius[1] > MIN_RADIUS,
+        Shape::Brush { .. }
+        | Shape::Subject {}
+        | Shape::Background {}
+        | Shape::Sky { .. }
+        | Shape::Landscape { .. }
+        | Shape::Object { .. }
+        | Shape::Part { .. }
+        | Shape::Luminance { .. }
+        | Shape::Color { .. }
+        | Shape::Depth { .. }
+        | Shape::Unknown => true,
+    }
 }
 
 /// Zoom to use for a view of `vw` by `vh`: the state's, or fit.
@@ -294,6 +343,13 @@ pub(crate) struct Placing {
     /// stroke only when it is one of them (`panel::straight`), never
     /// from one an undo or a redo put there.
     pub(crate) drawn: Vec<Stroke>,
+}
+
+impl Placing {
+    /// A Linear or a Radial pressed and not yet let go.
+    fn is_drawing_gradient(&self) -> bool {
+        self.component.is_some() && matches!(self.kind, Shape::Linear { .. } | Shape::Radial { .. })
+    }
 }
 
 /// Shift's hold on a linear gradient: `p`, the end that moves, put so
@@ -1775,6 +1831,36 @@ pub(crate) fn shape_landed(st: &mut State, app: &App) {
     }
 }
 
+/// A shape pressed and not drawn, taken out of its mask again.
+fn take_back(st: &mut State, app: &App, index: usize, which: usize) {
+    let Some(a) = st.develop.edit.adjustments.get_mut(index) else {
+        return;
+    };
+    if which >= a.mask.components.len() {
+        return;
+    }
+    a.mask.components.remove(which);
+    // The mask goes too only when it is still as "New mask" made it: no
+    // shape has landed in it, and its name, look, Invert, Refine edge, and
+    // Opacity are untouched. Any of those is work to keep.
+    let id = a.id;
+    let fresh = a.mask.components.is_empty()
+        && a.look == Look::default()
+        && a.name == placeholder_name(id)
+        && !a.mask.invert
+        && a.mask.refine == 0.0
+        && a.opacity == 1.0
+        && st.develop.fresh_mask == Some(id);
+    if fresh {
+        st.develop.edit.adjustments.remove(index);
+        st.develop.target = None;
+        st.develop.fresh_mask = None;
+    } else {
+        app.set_component(which.saturating_sub(1) as i32);
+    }
+    show_edit(st, &st.develop.edit, app, st.develop.target);
+}
+
 /// Whatever is in hand on the picture put down: a shape being placed,
 /// a part's picking, a repair tool, and a dropper. The one owner of
 /// the picture's pointer tool: Esc and `stop-placing` come here, and
@@ -2418,8 +2504,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            // Esc in the middle of the drag: the gradient so far goes too.
+            let undrawn = st
+                .develop
+                .placing
+                .as_ref()
+                .filter(|p| p.is_drawing_gradient())
+                .and_then(|p| Some((p.index, p.component?)));
             let develop = put_down(&mut st, &app);
+            if let Some((index, which)) = undrawn {
+                take_back(&mut st, &app, index, which);
+            }
             drop(st);
+            if undrawn.is_some() {
+                app.invoke_view_changed();
+            }
             if develop {
                 app.invoke_develop_changed();
             }
@@ -3045,25 +3144,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .adjustments
                 .get(placing.index)
                 .and_then(|a| a.mask.components.get(which))
-                .is_some_and(|c| match c.shape {
-                    Shape::Linear { from, to, .. } => {
-                        (to[0] - from[0]).hypot(to[1] - from[1]) > MIN_RADIUS
-                    }
-                    Shape::Radial { radius, .. } => {
-                        radius[0] > MIN_RADIUS || radius[1] > MIN_RADIUS
-                    }
-                    Shape::Brush { .. }
-                    | Shape::Subject {}
-                    | Shape::Background {}
-                    | Shape::Sky { .. }
-                    | Shape::Landscape { .. }
-                    | Shape::Object { .. }
-                    | Shape::Part { .. }
-                    | Shape::Luminance { .. }
-                    | Shape::Color { .. }
-                    | Shape::Depth { .. }
-                    | Shape::Unknown => true,
-                });
+                .is_some_and(|c| has_size(&c.shape));
             if drawn {
                 shape_drawn(&mut st, &app);
                 st.develop.fresh_mask = None;
@@ -3081,36 +3162,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     show_edit(&st, &st.develop.edit, &app, st.develop.target);
                 }
                 app.set_status("".into());
-            } else if let Some(a) = st.develop.edit.adjustments.get_mut(placing.index)
-                && which < a.mask.components.len()
-            {
-                a.mask.components.remove(which);
-                // Only the one mask "New mask" left with nothing in
-                // it, taking back the shape it was about to take its
-                // name and its "Add" from, goes with it — and only
-                // while it is still exactly as "New mask" left it: no
-                // shape landed (or once did), no look moved, its name
-                // still the placeholder, its own Invert still off, and
-                // its Refine edge and Opacity where they start.
-                // Any one of those is deliberate work on this mask,
-                // never taken back for an unrelated abandoned drag.
-                let id = a.id;
-                let fresh = a.mask.components.is_empty()
-                    && a.look == Look::default()
-                    && a.name == placeholder_name(id)
-                    && !a.mask.invert
-                    && a.mask.refine == 0.0
-                    && a.opacity == 1.0
-                    && st.develop.fresh_mask == Some(id);
-                if fresh {
-                    st.develop.edit.adjustments.remove(placing.index);
-                    st.develop.target = None;
-                    st.develop.fresh_mask = None;
-                    show_edit(&st, &st.develop.edit, &app, None);
-                } else {
-                    app.set_component(which.saturating_sub(1) as i32);
-                    show_edit(&st, &st.develop.edit, &app, st.develop.target);
-                }
+            } else {
+                take_back(&mut st, &app, placing.index, which);
                 app.set_status(tr!("nothing placed").into());
             }
             drop(st);
@@ -3140,10 +3193,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let handle = handle.max(0) as usize;
-            let Some(&(u, v)) = shape.handles().get(handle) else {
+            let map = ViewMap::of(&st, &app);
+            // Where the handle is drawn, which for a turn handle is not
+            // where the shape itself has it.
+            let Some(&at) = placed_handles(&map, &shape).get(handle) else {
                 return;
             };
-            let at = source_to_view(&st, &app, u, v);
             st.develop.mask_drag = Some(MaskDrag {
                 shape,
                 handle,

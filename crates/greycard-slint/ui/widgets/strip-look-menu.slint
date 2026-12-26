@@ -1,0 +1,104 @@
+// Shared filmstrip layout and display menu rows used by the filmstrip empty-space
+// context menu, the filmstrip bar context menu, and the thumbnail Filmstrip submenu.
+
+import { PopItem, PopLine, PopSub } from "../kit/menu.slint";
+import { StripLook, StripRatings, StripTiling } from "../stores/strip-look.slint";
+
+export component StripLookRows inherits VerticalLayout {
+    /// Emitted after a look option is applied and persisted via `StripLook.chosen`.
+    callback done();
+    callback hide-strip();
+
+    function tiling(t: StripTiling) {
+        StripLook.tiling = t;
+        root.chosen();
+    }
+    function chosen() {
+        StripLook.chosen();
+        root.done();
+    }
+
+    PopItem {
+        // The filmstrip's menu: every frame in a tile of one width
+        text: @tr("Fixed-width tiles");
+        lift: root.y;
+        checkable: true;
+        checked: StripLook.tiling == StripTiling.even;
+        activated => { root.tiling(StripTiling.even); }
+    }
+    PopItem {
+        // The filmstrip's menu: each frame in a tile as wide as it is
+        text: @tr("Flexible-width tiles");
+        lift: root.y;
+        checkable: true;
+        checked: StripLook.tiling == StripTiling.shaped;
+        activated => { root.tiling(StripTiling.shaped); }
+    }
+    PopItem {
+        // The filmstrip's menu: frames side by side at their own shape
+        text: @tr("Edge-to-edge");
+        lift: root.y;
+        checkable: true;
+        checked: StripLook.fitted;
+        activated => { root.tiling(StripTiling.fitted); }
+    }
+    PopLine { }
+    PopItem {
+        // The filmstrip's menu: the line over a tile's frame
+        text: @tr("File names");
+        lift: root.y;
+        checkable: true;
+        enabled: !StripLook.fitted;
+        checked: StripLook.names-on;
+        activated => { StripLook.names = !StripLook.names; root.chosen(); }
+    }
+    PopSub {
+        // The filmstrip's menu: where each frame shows its rating and flag
+        text: @tr("Ratings and flags");
+        lift: root.y;
+        PopItem {
+            // The filmstrip's menu, Ratings and flags: in the line under a tile's frame
+            text: @tr("Below the frame");
+            checkable: true;
+            enabled: !StripLook.fitted;
+            checked: StripLook.ratings-at == StripRatings.below;
+            activated => { StripLook.ratings = StripRatings.below; root.chosen(); }
+        }
+        PopItem {
+            // The filmstrip's menu, Ratings and flags: as a badge on the frame's corner
+            text: @tr("On the frame");
+            checkable: true;
+            checked: StripLook.ratings-at == StripRatings.photo;
+            activated => { StripLook.ratings = StripRatings.photo; root.chosen(); }
+        }
+        PopItem {
+            // The filmstrip's menu, Ratings and flags: not shown
+            text: @tr("Hidden");
+            checkable: true;
+            checked: StripLook.ratings-at == StripRatings.hidden;
+            activated => { StripLook.ratings = StripRatings.hidden; root.chosen(); }
+        }
+    }
+    PopItem {
+        // The filmstrip's menu: the badges on a frame's corner
+        text: @tr("Edit badges");
+        lift: root.y;
+        checkable: true;
+        checked: StripLook.marks;
+        activated => { StripLook.marks = !StripLook.marks; root.chosen(); }
+    }
+    PopItem {
+        // The filmstrip's menu: the 1 px divider line between thumbnails
+        text: @tr("Divider lines");
+        lift: root.y;
+        checkable: true;
+        checked: StripLook.dividers;
+        activated => { StripLook.dividers = !StripLook.dividers; root.chosen(); }
+    }
+    PopLine { }
+    PopItem {
+        text: @tr("Hide filmstrip");
+        lift: root.y;
+        activated => { root.hide-strip(); }
+    }
+}

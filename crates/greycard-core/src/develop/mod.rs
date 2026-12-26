@@ -4566,8 +4566,9 @@ pub(crate) mod tests {
             })
             .collect();
         assert!(flagged.iter().any(|&f| f));
-        // Within 16 of a flagged photosite, each way.
-        const REACH: usize = 16;
+        // Within 20 of a flagged photosite, each way: the demosaic's 16,
+        // and the pixels the resample's shift reads past them.
+        const REACH: usize = 20;
         let rows: Vec<bool> = (0..w * h)
             .map(|i| {
                 let (x, y) = (i % w, i / w);

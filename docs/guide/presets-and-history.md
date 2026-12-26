@@ -44,6 +44,12 @@ greycard comes with three film presets:
 They are built from the ordinary sliders, so you can see and change
 everything they set.
 
+### A default preset
+
+To start every raw from a preset without applying it, choose it under
+**Settings > Editing > New edits > Preset**. See
+[Settings](settings.md#preset).
+
 ### Saving your own
 
 1. Edit a frame until you like it.
@@ -370,8 +376,10 @@ type a name and press Enter, or press Esc to keep "Version 2". Its
 history starts with one row, "From the original" (or "From" the
 version it was copied from).
 
-**New version from the original** starts from greycard's defaults
-instead, for an edit that has nothing to do with the first.
+**New version from the original** starts as an unedited frame does
+instead: from greycard's defaults, or a raw from your
+[default preset](settings.md#preset) if you have one. It is for an edit
+that has nothing to do with the first.
 
 The version's cell sits right after the frame's, with its name on a
 tag at the top left of the picture. In the grid, the name above the

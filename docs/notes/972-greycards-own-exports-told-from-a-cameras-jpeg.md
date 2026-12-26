@@ -72,3 +72,17 @@ export one time.
 - An export copied in with its raw by a tool that sets both times to
   one moment shows folded under the raw until the index has read it.
   Delete still reads it.
+
+## Since: a record by name is enough to leave a picture (2026-12-26)
+
+For a delete or a move, a picture is now left where it is when a
+sidecar records an export under its name in that folder, whatever its
+bytes: another program's retouch changes the size and the hash and can
+strip the mark, and with plain export names (§1052) such a picture
+would otherwise go with its raw as the camera's JPEG. The folder is
+matched by its own name, without case, since one folder has many
+paths; a folder with no name, a drive's root, matches any. Every raw
+of the stem in the folder is asked, not only the one the picture pairs
+with. Writing over a file still asks for the recorded size and hash:
+a name alone only ever keeps a file.
+

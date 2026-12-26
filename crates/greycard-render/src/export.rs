@@ -35,15 +35,19 @@ pub enum Format {
     /// 8-bit, lossless; WebP's lossy mode is libwebp's, a C library,
     /// and not here.
     WebP,
+    /// 16-bit, lossy with a quality, and lossless at the quality's top
+    /// ([`jxl::distance`]).
+    JpegXl,
 }
 
 impl Format {
-    pub const ALL: [Format; 5] = [
+    pub const ALL: [Format; 6] = [
         Format::Jpeg,
         Format::Png,
         Format::Tiff8,
         Format::Tiff,
         Format::WebP,
+        Format::JpegXl,
     ];
 
     /// The name the panel shows.
@@ -54,6 +58,7 @@ impl Format {
             Format::Tiff => "TIFF 16-bit",
             Format::Tiff8 => "TIFF 8-bit",
             Format::WebP => "WebP",
+            Format::JpegXl => "JPEG XL",
         }
     }
 
@@ -67,7 +72,13 @@ impl Format {
             Format::Png => "png",
             Format::Tiff | Format::Tiff8 => "tif",
             Format::WebP => "webp",
+            Format::JpegXl => "jxl",
         }
+    }
+
+    /// Whether the sheet's Quality says anything of the file.
+    pub fn has_quality(self) -> bool {
+        matches!(self, Format::Jpeg | Format::JpegXl)
     }
 
     /// The format a path's extension asks for: a `.tif` is the 16-bit
@@ -79,6 +90,7 @@ impl Format {
             "png" => Some(Format::Png),
             "tif" | "tiff" => Some(Format::Tiff),
             "webp" => Some(Format::WebP),
+            "jxl" => Some(Format::JpegXl),
             _ => None,
         }
     }
@@ -102,6 +114,7 @@ impl Format {
             Format::Png => &["*.png"],
             Format::Tiff | Format::Tiff8 => &["*.tif", "*.tiff"],
             Format::WebP => &["*.webp"],
+            Format::JpegXl => &["*.jxl"],
         }
     }
 }
@@ -453,6 +466,7 @@ impl Space {
 }
 
 pub mod file_profile;
+pub mod jxl;
 pub use file_profile::{FileProfile, Refused};
 
 /// What an export's values are in: one of our spaces, or an RGB matrix
@@ -1060,7 +1074,7 @@ pub fn render_framed(
         };
     }
     let (pixels, (width, height), picture) = match settings.format {
-        Format::Tiff if grey => {
+        Format::Tiff | Format::JpegXl if grey => {
             let (p, size, picture) = finished!(|px, _, _| [grey_sample::<u16>(px, &space)]);
             (Pixels::Sixteen(p), size, picture)
         }
@@ -1069,7 +1083,7 @@ pub fn render_framed(
                 finished!(|px, x, y| [eight(space.recode(0, luma(px)), x, y, 0)]);
             (Pixels::Eight(p), size, picture)
         }
-        Format::Tiff => {
+        Format::Tiff | Format::JpegXl => {
             let (p, size, picture) =
                 finished!(|px: [f32; 3], _, _| [0, 1, 2]
                     .map(|k| (space.recode(k, px[k]) * 65535.0).round() as u16));
@@ -1450,7 +1464,7 @@ pub fn scene_framed(
         for y in 0..h {
             for x in 0..w {
                 let (u, v) = position(x, y);
-                out.push(g.at(u * sw, v * sw));
+                out.push(g.at(u * sw, v * sw, finish::guide_luminance(image.pixel(x, y))));
             }
         }
         out
@@ -1743,20 +1757,26 @@ impl Settings {
         }
     }
 
-    /// Whether the file carries its profile: always but in sRGB, where
-    /// the switch decides. A file in any other space without its
+    /// Whether the file says its color: always but in sRGB, where the
+    /// switch decides, and in a JPEG XL, whose header names a space
+    /// whatever is asked. A file in any other space without its
     /// profile is read as sRGB by every viewer, flat and washed out,
     /// so the switch's off is taken only where nothing is lost. The
     /// space is the file's ([`Settings::file_space`]): a grey WebP is
     /// sRGB's.
     pub fn embeds_profile(&self) -> bool {
-        self.embed_profile || self.file_space() != Space::Srgb
+        self.embed_profile || self.forces_profile()
+    }
+
+    /// Whether the file says its color whatever the switch says.
+    pub fn forces_profile(&self) -> bool {
+        self.format == Format::JpegXl || self.file_space() != Space::Srgb
     }
 
     /// What the sheet asked for, in words, for the export's XMP.
     pub fn describe(&self) -> String {
         let mut s = self.format.name().to_string();
-        if self.format == Format::Jpeg {
+        if self.format.has_quality() {
             s.push_str(&format!(" quality {}", self.quality));
         }
         match self.long_edge {
@@ -1955,6 +1975,13 @@ pub fn encode(
             // One channel goes in as three equal ones (`file_space`).
             let kind = if grey { ColorType::L8 } else { ColorType::Rgb8 };
             enc.encode(p, w, h, kind)?;
+        }
+        (Pixels::Sixteen(p), Format::JpegXl) => {
+            let said = jxl::Said {
+                exif: payload,
+                xmp: packet(None).map(String::into_bytes),
+            };
+            bytes = jxl::encode(p, (w, h), grey, &settings.space, settings.quality, said)?;
         }
         _ => bail!("the pixels are not the format's"),
     }
@@ -2530,6 +2557,7 @@ mod tests {
                     .any(|b| b == want)
                     .then(|| want.to_vec())
             }
+            Format::JpegXl => jxl_tests::open(&std::fs::read(path).unwrap()).1,
             _ => {
                 let mut decoder = image::ImageReader::open(path)
                     .unwrap()
@@ -2542,7 +2570,8 @@ mod tests {
 
     /// With the switch off, a file in any space but sRGB still carries
     /// its profile, in every format: without it every viewer reads the
-    /// values as sRGB's. An sRGB file goes without.
+    /// values as sRGB's. An sRGB file goes without, but for a JPEG XL,
+    /// which names its color always ([`jxl_tests`]).
     #[test]
     fn only_an_srgb_file_goes_without_its_profile() {
         let (w, h) = (8usize, 6usize);
@@ -2553,7 +2582,7 @@ mod tests {
         };
         let dir = scratch("embed-off");
         for space in Space::ALL.into_iter().chain(Space::GREY) {
-            for format in Format::ALL {
+            for format in Format::ALL.into_iter().filter(|f| *f != Format::JpegXl) {
                 let settings = Settings {
                     format,
                     space: space.into(),
@@ -3456,7 +3485,8 @@ mod tests {
             // sizes the tiff crate's buffers by the picture, and refuses a
             // packet longer than this small one's pixels; exiv2 reads it).
             let xmp = match format {
-                Format::Tiff | Format::Tiff8 => bytes.clone(),
+                // Its box is as it is in the file too.
+                Format::Tiff | Format::Tiff8 | Format::JpegXl => bytes.clone(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3479,7 +3509,7 @@ mod tests {
             );
             // The camera and the software, wherever the container keeps them.
             let exif = match format {
-                Format::Tiff | Format::Tiff8 => bytes,
+                Format::Tiff | Format::Tiff8 | Format::JpegXl => bytes,
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3493,8 +3523,9 @@ mod tests {
             assert!(carries(&exif, b"EOS R6m2"), "{}", format.name());
             assert!(carries(&exif, SOFTWARE.as_bytes()), "{}", format.name());
             // The picture still opens.
-            let back = image::open(&path).unwrap();
-            assert_eq!((back.width(), back.height()), source);
+            let back = greycard_core::picture::decode_picture_path(&path).unwrap();
+            let size = (back.image.width as u32, back.image.height as u32);
+            assert_eq!(size, source);
         }
         crate::testing::remove_dir_retry(&dir);
     }
@@ -3720,6 +3751,8 @@ mod tests {
             let icc = settings.space.icc().unwrap();
             let profile = match format {
                 Format::Tiff | Format::Tiff8 => carries(&bytes, &icc),
+                // Named, not carried.
+                Format::JpegXl => jxl_tests::open(&bytes).1.is_some(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3805,8 +3838,9 @@ mod tests {
             );
             let bytes = std::fs::read(&path).unwrap();
             let xmp = match format {
-                // The TIFF's packet lies in the file as it is.
-                Format::Tiff | Format::Tiff8 => bytes.clone(),
+                // The TIFF's packet lies in the file as it is, and the
+                // JPEG XL's.
+                Format::Tiff | Format::Tiff8 | Format::JpegXl => bytes.clone(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -5204,6 +5238,8 @@ mod file_profile_tests;
 mod grain_tests;
 #[cfg(test)]
 mod grey_tests;
+#[cfg(test)]
+mod jxl_tests;
 #[cfg(test)]
 mod output_sharpen_tests;
 #[cfg(test)]

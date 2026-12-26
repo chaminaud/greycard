@@ -49,7 +49,7 @@ pub struct Sheet {
     pub subfolder: String,
     /// The pattern each file is named by: `{name}`, `{num}`, `{seq}`,
     /// `{date}`, `{yyyy}`, `{mm}`, `{dd}`, `{hours}`, `{mins}`, `{secs}`,
-    /// `{ms}`, and `{camera}` among literal text.
+    /// `{ms}`, `{camera}`, and `{title}` among literal text.
     #[serde(rename = "export_name")]
     pub name: String,
     /// All, No edit or None.
@@ -264,7 +264,7 @@ impl Sheet {
         let step = |v: f32| (v * 10.0).round() / 10.0;
         let mut s = self.clone();
         s.quality = s.quality.round();
-        if s.format != export::Format::Jpeg.name() {
+        if !export::Format::from_name(&s.format).is_some_and(export::Format::has_quality) {
             s.quality = 0.0;
         }
         if s.size != export::CUSTOM {
@@ -586,6 +586,32 @@ mod tests {
         assert_eq!(back.sheet.settings().format, export::Format::WebP);
         assert!(
             Sheet {
+                quality: 60.0,
+                ..back.sheet.clone()
+            }
+            .same(&back.sheet)
+        );
+    }
+
+    /// A JPEG XL preset keeps its format by name, and its quality is one
+    /// of its choices, as a JPEG's is.
+    #[test]
+    fn a_jpeg_xl_preset_round_trips() {
+        let preset = ExportPreset {
+            name: "Archive".into(),
+            sheet: Sheet {
+                format: export::Format::JpegXl.name().into(),
+                quality: 100.0,
+                ..web()
+            },
+        };
+        let json = serde_json::to_string(&preset).unwrap();
+        assert!(json.contains(r#""export_format":"JPEG XL""#), "{json}");
+        let back: ExportPreset = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, preset);
+        assert_eq!(back.sheet.settings().format, export::Format::JpegXl);
+        assert!(
+            !Sheet {
                 quality: 60.0,
                 ..back.sheet.clone()
             }

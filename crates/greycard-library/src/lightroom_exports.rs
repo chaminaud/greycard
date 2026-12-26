@@ -147,7 +147,7 @@ pub struct Step {
 /// The long side over the short; none for an empty shape.
 fn long_over_short(w: f64, h: f64) -> Option<f64> {
     let (long, short) = if w >= h { (w, h) } else { (h, w) };
-    (short > 0.0).then(|| long / short)
+    (short > 0.0).then_some(long / short)
 }
 
 pub use greycard_edit_io::lightroom::crop::Crop;

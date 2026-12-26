@@ -310,7 +310,7 @@ fn a_grey_file_is_the_light_of_the_srgb_export_made_grey() {
     cases.extend(toned());
     for (name, image, edit) in &cases {
         for format in [Format::Png, Format::Tiff] {
-            let levels = if format == Format::Tiff {
+            let levels = if matches!(format, Format::Tiff | Format::JpegXl) {
                 65535.0
             } else {
                 255.0
@@ -431,9 +431,12 @@ fn a_grey_file_is_one_channel_under_its_profile() {
             let words = settings.describe();
             assert!(words.ends_with(space.name()), "{words}");
             assert!(carries(&bytes, words.as_bytes()), "{what}");
-            let back = image::open(&path).unwrap();
+            let back = match format {
+                Format::JpegXl => super::jxl_tests::open(&bytes).0,
+                _ => image::open(&path).unwrap(),
+            };
             let color = match format {
-                Format::Tiff => image::ColorType::L16,
+                Format::Tiff | Format::JpegXl => image::ColorType::L16,
                 Format::WebP => image::ColorType::Rgb8,
                 _ => image::ColorType::L8,
             };
@@ -452,6 +455,7 @@ fn a_grey_file_is_one_channel_under_its_profile() {
             let icc = wrote.icc().unwrap();
             let embedded = |path: &Path, bytes: &[u8]| match format {
                 Format::Tiff | Format::Tiff8 => carries(bytes, &icc).then(|| icc.clone()),
+                Format::JpegXl => super::jxl_tests::open(bytes).1,
                 _ => {
                     let mut d = image::ImageReader::open(path)
                         .unwrap()
@@ -547,7 +551,7 @@ fn the_border_and_the_mark_on_a_grey_picture() {
             assert!(r.is_grey(), "{}", format.name());
             let px = samples(&r);
             let (cx, cy) = (r.width as usize / 2, r.height as usize / 2);
-            let levels = if format == Format::Tiff {
+            let levels = if matches!(format, Format::Tiff | Format::JpegXl) {
                 65535.0
             } else {
                 255.0

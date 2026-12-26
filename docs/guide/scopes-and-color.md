@@ -47,6 +47,17 @@ set in the Export menu, not the camera's raw data. For Adobe RGB
 they read the value on the sRGB curve, not the file's own gamma, so
 the clipping ends are the same and the shadows read differently.
 
+### Dragging the histogram
+
+In Develop's Edit tab, drag left or right on the **RGB** histogram to
+adjust the tone zone under the pointer. From left to right, the zones
+are **Blacks**, **Shadows**, **Exposure**, **Highlights**, and
+**Whites**. Hovering highlights the active zone and shows its name and
+value at the bottom left. The matching slider in LIGHT updates live,
+each drag records a single history step, and holding **Alt** (**Option**
+on a Mac) shows the clipping preview for that zone. Histogram dragging
+is inactive while LIGHT is off or a mask is selected.
+
 ### Pinned RGB readouts
 
 Right-click the picture in Develop and choose **Add RGB readout** to
@@ -96,6 +107,20 @@ saturated one at the edge of the output space.
 The lamps say what the exported file will clip after the tone curve,
 not what the camera's sensor clipped. The painted warning always
 covers the whole frame, even with **Selection** on.
+
+### Per-channel clipping preview
+
+Hold **Alt** (**Option** on a Mac) while dragging a tone slider,
+**Dehaze**, or the RGB histogram to isolate clipped channels:
+
+| Dragging | Background | Clipped pixels |
+|---|---|---|
+| **Exposure**, **Highlights**, **Whites** | black | channels at 255: white when all three clip; red, green, or blue for one channel; yellow, magenta, or cyan for two |
+| **Shadows**, **Blacks**, **Dehaze** | white | channels at 0: black when all three clip; cyan, magenta, or yellow when red, green, or blue alone clips; blue, green, or red for two |
+
+A colored pixel still has unclipped detail in at least one channel,
+which is normal in saturated areas. Releasing Alt or the mouse button
+restores the normal view.
 
 ## Focus peaking
 

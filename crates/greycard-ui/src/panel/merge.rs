@@ -110,7 +110,7 @@ struct Merge {
     files: Vec<PathBuf>,
     /// Each frame's edit as the window holds it, where the window has
     /// read its sidecar; none for one read from disk on the thread.
-    edits: Vec<Option<Edit>>,
+    edits: Vec<Option<HeldEdit>>,
     /// Each frame the window holds whose masks wait on a shape nothing
     /// can measure (§724): its edit goes into no new file, so a merge
     /// whose file would start from it is refused.
@@ -146,7 +146,7 @@ struct Remerge {
 /// unturned. A line holding no state carries the frame's lift, read
 /// from its head as any read of it does, so the merge is the one an
 /// opened anchor gives.
-fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: Fresh) -> anyhow::Result<Edit> {
+fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: &Fresh) -> anyhow::Result<HeldEdit> {
     use greycard_edit_io::on_disk::Lift;
     let sidecar = if write_sidecars {
         greycard_edit_io::on_disk::read_edit_fresh(
@@ -159,10 +159,7 @@ fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: Fresh) -> anyhow::Resu
     } else {
         greycard_edit_io::on_disk::fresh_sidecar_lifted(path, fresh, Lift::Read)
     };
-    match sidecar.ready() {
-        Some(edit) => Ok(edit.clone()),
-        None => Err(waits_on_shape(path)),
-    }
+    HeldEdit::of(&sidecar).ok_or_else(|| waits_on_shape(path))
 }
 
 /// Why a merge whose file would start from the frame at `path` was
@@ -204,7 +201,7 @@ struct Made {
     /// Its content hash, for the stack; none when it would not read.
     hash: Option<String>,
     /// Its edit, when no sidecar was written for it.
-    edit: Option<Edit>,
+    edit: Option<HeldEdit>,
 }
 
 /// The frame menu's Merge to HDR, Merge to Panorama, or Merge to Focus
@@ -245,9 +242,9 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
             .then(|| st.sidecars.get(f))
             .flatten()
     }
-    let edits: Vec<Option<Edit>> = cells
+    let edits: Vec<Option<HeldEdit>> = cells
         .iter()
-        .map(|&c| held(st, c).and_then(|s| s.ready().cloned()))
+        .map(|&c| held(st, c).and_then(HeldEdit::of))
         .collect();
     let waiting: Vec<bool> = cells
         .iter()
@@ -531,7 +528,7 @@ impl Merge {
             let edit_of = |k: usize| match self.edits[k].clone() {
                 Some(edit) => Ok(edit),
                 None if self.waiting[k] => Err(waits_on_shape(&self.files[k])),
-                None => edit_on_disk(&self.files[k], self.write_sidecars, self.fresh),
+                None => edit_on_disk(&self.files[k], self.write_sidecars, &self.fresh),
             };
             let progress = |step: Step| said(step_line(step));
             let (out, headroom_stops, seconds, warnings, merged_edit, learned_skipped) =
@@ -547,11 +544,11 @@ impl Merge {
                         let known = focus::reference_of(self.files.len(), options.reference);
                         let walked = match known {
                             Some(k) => edit_of(k)?,
-                            None => Edit::default(),
+                            None => Edit::default().into(),
                         };
                         let r = focus::stack(
                             &self.files,
-                            &walked,
+                            &walked.edit,
                             &options,
                             &mut greycard_engine::walk::NoModels,
                             &progress,
@@ -578,7 +575,7 @@ impl Merge {
                             r.headroom_stops,
                             r.seconds,
                             warnings,
-                            focus::edit_for_stack(&edit),
+                            edit.made(focus::edit_for_stack),
                             r.learned_skipped,
                         )
                     }
@@ -586,7 +583,7 @@ impl Merge {
                         let edit = &edit_of(merge::reference_of(&self.files, None)?)?;
                         let r = merge::hdr(
                             &self.files,
-                            edit,
+                            &edit.edit,
                             &Options::default(),
                             &mut greycard_engine::walk::NoModels,
                             &progress,
@@ -596,7 +593,7 @@ impl Merge {
                             r.headroom_stops,
                             r.seconds,
                             r.warnings,
-                            merge::edit_for_merge(edit),
+                            edit.made(merge::edit_for_merge),
                             r.learned_skipped,
                         )
                     }
@@ -642,7 +639,7 @@ impl Merge {
                                 ),
                             }
                         };
-                        let first = run(edit, None, FIRST)?;
+                        let first = run(&edit.edit, None, FIRST)?;
                         // The reference is the middle of the turn, which the
                         // list's middle need not be. One frame walks the
                         // panorama and gives it its edit: when the two
@@ -653,10 +650,10 @@ impl Merge {
                             (first, edit.clone())
                         } else {
                             let other = edit_of(first.reference)?;
-                            if pano::walks_alike(edit, &other) {
+                            if pano::walks_alike(&edit.edit, &other.edit) {
                                 (first, other)
                             } else {
-                                match run(&other, Some(first.reference), SECOND) {
+                                match run(&other.edit, Some(first.reference), SECOND) {
                                     // The first goes with the folder.
                                     Ok(second) => (second, other),
                                     Err(e) => {
@@ -678,7 +675,7 @@ impl Merge {
                             r.headroom_stops,
                             r.seconds,
                             r.warnings,
-                            pano::edit_for_pano(&look),
+                            look.made(pano::edit_for_pano),
                             r.learned_skipped,
                         )
                     }
@@ -697,7 +694,8 @@ impl Merge {
             );
             let kept = if self.write_sidecars {
                 let mut sidecar = Sidecar {
-                    line: Line::of(merged_edit, 0)
+                    line: merged_edit
+                        .line(0)
                         .expect("a merge's edit is made, never a waiting copy"),
                     ..Sidecar::default()
                 };
@@ -711,7 +709,7 @@ impl Merge {
                     // window's to say.
                     Err(e) => {
                         tracing::warn!("merge: {}: the edit not written: {e}", out.display());
-                        Some(sidecar.line.current().clone())
+                        Some(merged_edit)
                     }
                 }
             } else {
@@ -743,7 +741,7 @@ impl Remerge {
         let made = (|| -> anyhow::Result<Made> {
             let edit = match &self.edit {
                 Some(edit) => (**edit).clone(),
-                None => edit_on_disk(&self.reference, true, self.fresh)?,
+                None => edit_on_disk(&self.reference, true, &self.fresh)?.edit,
             };
             let overrides = merge::Overrides {
                 denoise: Some(self.tier.clone()),
@@ -1009,7 +1007,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
         let mut held = state.borrow_mut();
         let st: &mut State = &mut held;
         if let Some(edit) = made.edit {
-            st.work.merge_edits.insert(made.out.clone(), edit.into());
+            st.work.merge_edits.insert(made.out.clone(), edit);
         }
         if let Some(index) = &st.views.index {
             index.file(made.out.clone());
@@ -1061,16 +1059,53 @@ fn swapped(
 
 /// An edit held in memory for a file just made: a merge's, as its frame
 /// stands; or a raw tool's file's, with the turn it was placed under,
-/// which the file stands under from then on.
+/// which the file stands under from then on. And a frame's, as a merge
+/// takes it.
 #[derive(Debug, Clone)]
 pub(crate) struct HeldEdit {
     pub(crate) edit: Edit,
     pub(crate) turn: Option<u8>,
+    /// Whether the frame it came from was at a default preset's start:
+    /// then it is the made file's start, and the file is untouched.
+    pub(crate) at_start: bool,
+}
+
+impl HeldEdit {
+    /// The edit of the frame whose sidecar is `sidecar`; none for one
+    /// whose masks wait on its shape (§724).
+    fn of(sidecar: &Sidecar) -> Option<Self> {
+        Some(HeldEdit {
+            edit: sidecar.ready()?.clone(),
+            turn: None,
+            at_start: sidecar.at_preset_start(None),
+        })
+    }
+
+    /// The edit a file made from this frame starts from, as `make` has it.
+    fn made(&self, make: impl FnOnce(&Edit) -> Edit) -> Self {
+        HeldEdit {
+            edit: make(&self.edit),
+            ..self.clone()
+        }
+    }
+
+    /// The first line of the file made.
+    fn line(&self, turn: u8) -> Option<Line> {
+        if self.at_start {
+            Line::of_start(self.edit.clone(), turn)
+        } else {
+            Line::of(self.edit.clone(), turn)
+        }
+    }
 }
 
 impl From<Edit> for HeldEdit {
     fn from(edit: Edit) -> Self {
-        HeldEdit { edit, turn: None }
+        HeldEdit {
+            edit,
+            turn: None,
+            at_start: false,
+        }
     }
 }
 
@@ -1091,8 +1126,8 @@ pub(crate) fn held(st: &mut State) {
         .filter(|(_, f)| !st.sidecars[*f].read_only())
         .collect();
     for (path, f) in listed {
-        if let Some(HeldEdit { edit, turn }) = st.work.merge_edits.remove(&path) {
-            if let Some(turn) = turn {
+        if let Some(held) = st.work.merge_edits.remove(&path) {
+            if let Some(turn) = held.turn {
                 // Developed meanwhile: what the user did stands.
                 if st.sidecars[f].line.recorded() {
                     tracing::info!(
@@ -1106,7 +1141,7 @@ pub(crate) fn held(st: &mut State) {
             // The merge's edit as the frame stands, as the line it
             // replaces was.
             let turn = st.sidecars[f].turn;
-            let Some(line) = Line::of(edit, turn) else {
+            let Some(line) = held.line(turn) else {
                 tracing::warn!(
                     "{}: its first edit waits on its raw's shape, and is not given to it",
                     crate::panel::browser::file_name(&path)

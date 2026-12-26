@@ -42,6 +42,9 @@ struct Params {
 @group(0) @binding(1) var src: texture_2d_array<f32>;
 // One band of rows of the output, from `p.y0`.
 @group(0) @binding(2) var dst: texture_storage_2d<rgba32float, write>;
+// The whole output as a picture's three planes, for a correction after
+// this one to read.
+@group(0) @binding(3) var whole: texture_storage_2d_array<r32float, write>;
 
 // The picture's three planes, a layer each (`crate::Image`).
 fn pixel(at: vec2<i32>) -> vec3<f32> {
@@ -279,18 +282,13 @@ fn channel_at(c: u32, ox: f32, oy: f32) -> f32 {
     return v;
 }
 
-@compute @workgroup_size(16, 16)
-fn correct(@builtin(global_invocation_id) id: vec3<u32>) {
-    let rows = textureDimensions(dst).y;
-    let y = id.y + p.y0;
-    if id.x >= p.size.x || id.y >= rows || y >= p.size.y {
-        return;
-    }
-    let ox = f32(id.x) + 0.5;
+// The corrected pixel at `x`, `y` of the picture.
+fn corrected(x: u32, y: u32) -> vec3<f32> {
+    let ox = f32(x) + 0.5;
     let oy = f32(y) + 0.5;
     var px: vec3<f32>;
     if p.moves == 0u {
-        px = pixel(vec2<i32>(i32(id.x), i32(y)));
+        px = pixel(vec2<i32>(i32(x), i32(y)));
         if p.vignetting != 0u {
             px *= gain_at(ox, oy);
         }
@@ -306,5 +304,30 @@ fn correct(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
         px = vec3<f32>(channel_at(0u, ox, oy), channel_at(1u, ox, oy), channel_at(2u, ox, oy));
     }
-    textureStore(dst, vec2(id.x, id.y), vec4(px, 1.0));
+    return px;
+}
+
+// The last correction, into its band.
+@compute @workgroup_size(16, 16)
+fn correct(@builtin(global_invocation_id) id: vec3<u32>) {
+    let rows = textureDimensions(dst).y;
+    let y = id.y + p.y0;
+    if id.x >= p.size.x || id.y >= rows || y >= p.size.y {
+        return;
+    }
+    textureStore(dst, vec2(id.x, id.y), vec4(corrected(id.x, y), 1.0));
+}
+
+// A correction with another after it, into the whole picture's place.
+@compute @workgroup_size(16, 16)
+fn correct_whole(@builtin(global_invocation_id) id: vec3<u32>) {
+    let y = id.y + p.y0;
+    if id.x >= p.size.x || y >= p.size.y {
+        return;
+    }
+    let px = corrected(id.x, y);
+    let at = vec2(id.x, y);
+    textureStore(whole, at, 0, vec4(px.x, 0.0, 0.0, 1.0));
+    textureStore(whole, at, 1, vec4(px.y, 0.0, 0.0, 1.0));
+    textureStore(whole, at, 2, vec4(px.z, 0.0, 0.0, 1.0));
 }

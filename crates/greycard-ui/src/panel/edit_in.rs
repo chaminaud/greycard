@@ -65,9 +65,6 @@ const RAW_TRIES: u8 = 3;
 /// How long after its last save was taken a file is let go.
 const KEEP_AFTER: Duration = Duration::from_secs(60 * 60);
 
-/// What goes after the frame's name.
-pub(crate) const SUFFIX: &str = "-edit";
-
 /// Edit in as the window holds it.
 #[derive(Default)]
 pub(crate) struct EditIn {
@@ -89,6 +86,9 @@ pub(crate) struct EditIn {
     /// The arguments that app is launched with, taken with it at the
     /// press, so a list changed meanwhile never changes them.
     frame_args: Vec<String>,
+    /// The name that app goes by, taken with them, for when it will
+    /// not start.
+    frame_name: String,
     /// The files handed to the app, one a name, shared with the
     /// thread that watches them; it lets go when this does.
     pub(crate) watches: Arc<Mutex<Vec<Watch>>>,
@@ -582,19 +582,24 @@ pub(crate) fn stem_of(source: &Path) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "export".into());
-    format!("{stem}{SUFFIX}")
+    format!("{stem}{}", how::SUFFIX)
 }
 
 /// Where the export of `source` (a version named `version`) goes, as
-/// the set names it: beside the file, under [`stem_of`].
-pub(crate) fn out_of(source: &Path, version: Option<&str>) -> PathBuf {
+/// the set names it under `settings`: beside the file, under [`stem_of`].
+pub(crate) fn out_of(
+    source: &Path,
+    version: Option<&str>,
+    settings: &crate::export::Settings,
+) -> PathBuf {
     queue::named_as(
         &[(source.to_path_buf(), version.map(str::to_string))],
         &[stem_of(source)],
         None,
         None,
-        Format::Tiff,
+        settings,
         OnExists::Increment,
+        &|_| None,
     )
     .into_iter()
     .next()
@@ -930,7 +935,11 @@ fn start(
     let mut st = state.borrow_mut();
     let source = frame.0.clone();
     let version = frame.4.clone();
-    let out = out_of(&source, version.as_ref().map(|v| v.name.as_str()));
+    let out = out_of(
+        &source,
+        version.as_ref().map(|v| v.name.as_str()),
+        &settings,
+    );
     tracing::info!("edit in: {} to {}", source.display(), out.display());
     let set = crate::panel::deliver::start_set(
         &mut st,
@@ -949,11 +958,14 @@ fn start(
         .is_some()
         .then(|| (source, version.map(|v| v.id), chosen.path));
     st.work.edit_in.frame_args = chosen.args;
+    st.work.edit_in.frame_name = chosen.name;
     st.work.edit_in.set = set;
 }
 
 /// A frame of `set` done: when it is Edit in's and was written, the
-/// file is handed to the app and watched.
+/// file is handed to the app and watched. An app that will not start is
+/// said on the status line, and the file stays, watched all the same: a
+/// save over it from an app opened by hand comes back too.
 pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done: &queue::Done) {
     if let queue::Done::Exported { path, .. } = done {
         wrote(st, path);
@@ -992,13 +1004,17 @@ pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done:
         watch(app, Arc::downgrade(&edit_in.watches));
     }
     let args = std::mem::take(&mut edit_in.frame_args);
+    let name = std::mem::take(&mut edit_in.frame_name);
     match hand_over(&chosen, &args, path) {
         Ok(()) => tracing::info!("edit in: {} handed to {}", path.display(), chosen.display()),
-        Err(e) => tracing::warn!(
-            "edit in: {} would not start for {}: {e}",
-            chosen.display(),
-            path.display()
-        ),
+        Err(e) => {
+            tracing::warn!(
+                "edit in: {} would not start for {}: {e}",
+                chosen.display(),
+                path.display()
+            );
+            app.set_status(tr!("{app} would not start", app = name).into());
+        }
     }
 }
 
@@ -1006,8 +1022,9 @@ pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done:
 thread_local! {
     /// The commands a test's Edit in would have started.
     pub(crate) static LAUNCHED: RefCell<Vec<how::Launch>> = const { RefCell::new(Vec::new()) };
-    /// The launch of a hand-over, counted from 0, at which a test's raw
-    /// app will not start (none: every launch starts).
+    /// The launch of a hand-over, counted from 0, at which a test's app
+    /// will not start (none: every launch starts). A TIFF's hand-over is
+    /// one launch.
     pub(crate) static WONT_START: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
@@ -1018,6 +1035,9 @@ fn hand_over(chosen: &Path, args: &[String], file: &Path) -> std::io::Result<()>
     let launch = how::launch_with(chosen, args, file, Platform::this());
     #[cfg(test)]
     {
+        if WONT_START.with(|w| w.get()) == Some(0) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
         LAUNCHED.with(|l| l.borrow_mut().push(launch));
         Ok(())
     }
@@ -1368,6 +1388,7 @@ fn result_started(
                     let held = crate::panel::merge::HeldEdit {
                         edit: *edit,
                         turn: Some(f.turn),
+                        at_start: false,
                     };
                     st.work.merge_edits.insert(f.file.clone(), held);
                 }

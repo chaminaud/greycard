@@ -683,6 +683,8 @@ impl Shelf {
         held.kept.shelve();
         held.planes = None;
         held.printed = None;
+        held.edges = None;
+        held.for_edges = None;
         held.from_shelf = false;
         let decoded = decoded.filter(|d| matches!(d.input, Input::Raw(_)) && file.frame.is_some());
         let mut put = Shelved::new(file, held, decoded);
@@ -1028,6 +1030,26 @@ mod tests {
             },
             ..Edit::default()
         }
+    }
+
+    /// The corners past the edge and the picture they are made of are
+    /// counted while the frame is open, and stay behind as it is shelved.
+    #[test]
+    fn a_frame_leaves_its_corners_as_it_is_shelved() {
+        let mut held = base(&Edit::default(), 0, 32, 24);
+        let bare = held.bytes();
+        let picture = greycard_core::image::WorkingImage::new(32, 24);
+        held.for_edges = Some(Arc::new(greycard_render::halves::Halves::from_image(
+            &picture, None,
+        )));
+        assert_eq!(held.bytes(), bare + 32 * 24 * 8);
+        held.edges = Some((Default::default(), Err(crate::ai::NoFill::Later)));
+        let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+        shelf.put(file("a.CR3"), held, false);
+        let kept = shelf
+            .take(&file("a.CR3"), &Edit::default(), 0, (false, false), None)
+            .expect("shelved");
+        assert!(kept.edges.is_none() && kept.for_edges.is_none());
     }
 
     /// The learned denoiser as the plain demosaic, for a pair to be had

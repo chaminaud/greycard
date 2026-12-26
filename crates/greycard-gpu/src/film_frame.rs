@@ -316,6 +316,8 @@ struct Halation {
 struct Layer {
     q: [f32; 4],
     key: u32,
+    /// A draw's swing from its mean, one the film's own.
+    swing: f32,
 }
 
 struct Grain {
@@ -333,6 +335,8 @@ struct Grain {
     micro: Option<([u32; 3], f32, f32, Kernel)>,
     density_min: [f32; 3],
     last: Kernel,
+    /// The grained density's share of the film's.
+    share: f32,
 }
 
 struct Glare {
@@ -397,6 +401,23 @@ pub enum FilmStage {
     Grain,
     /// `Film::scan` on `Path::Folded`, on its density.
     Scan,
+}
+
+/// The seconds a megapixel a device's last whole print took, its bits;
+/// zero while none is known ([`Context::film_seconds_per_megapixel`]).
+/// Its clones are one rate.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct FilmRate(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl FilmRate {
+    /// [`Context::note_film_seconds_per_megapixel`].
+    pub fn note(&self, seconds: f64) {
+        if seconds.is_finite() && seconds > 0.0 {
+            self.0
+                .store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 impl Context {
@@ -485,6 +506,7 @@ impl Context {
                                 plans.seed,
                                 stream::GRAIN + 3 * g.stream_channel(c) + sl as u32,
                             ),
+                            swing: l.swing as f32,
                         }
                     })
                 });
@@ -513,6 +535,7 @@ impl Context {
                     micro,
                     density_min: g.density_min.map(|v| v as f32),
                     last: Kernel::of(&g.last, &mut data),
+                    share: g.share,
                 })
             }
         };
@@ -695,7 +718,7 @@ impl Context {
     /// first. Held by the context, so a new device, or one made again
     /// after a loss, starts with none.
     pub fn film_seconds_per_megapixel(&self) -> Option<f64> {
-        let bits = self.film_rate.load(std::sync::atomic::Ordering::Relaxed);
+        let bits = self.film_rate.0.load(std::sync::atomic::Ordering::Relaxed);
         (bits != 0).then(|| f64::from_bits(bits))
     }
 
@@ -703,10 +726,14 @@ impl Context {
     /// the latest stands, slower or quicker than the last. A figure not
     /// finite or not above zero is not noted.
     pub fn note_film_seconds_per_megapixel(&self, seconds: f64) {
-        if seconds.is_finite() && seconds > 0.0 {
-            self.film_rate
-                .store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
-        }
+        self.film_rate.note(seconds);
+    }
+
+    /// A hold of that rate, to note one without the context in hand, for
+    /// a test whose context is a worker's.
+    #[doc(hidden)]
+    pub fn film_rate(&self) -> FilmRate {
+        self.film_rate.clone()
     }
 
     /// The pixels of the print this device's free memory was last too
@@ -1386,7 +1413,9 @@ impl Run<'_> {
 
     /// The grain on the density, per dye: each sublayer's grains drawn
     /// and their clouds blurred, summed, times the micro-structure where
-    /// it acts, less the fog, and the last blur (`frame::grainy`).
+    /// it acts, less the fog, and the last blur, then blended with the
+    /// density before it where its share is under one
+    /// (`frame::grainy`).
     fn grain(&mut self, density: [Plane; 3]) -> Result<[Plane; 3]> {
         let passes = self.passes.expect("passes");
         let Some(g) = &passes.grain else {
@@ -1400,7 +1429,7 @@ impl Run<'_> {
                 let q = Q {
                     offs: [g.axis[c], g.points[c], g.sub[sl][c], layer.key],
                     f: layer.q,
-                    g: [g.sign, 0.0, 0.0, 0.0],
+                    g: [g.sign, layer.swing, 0.0, 0.0],
                     ..Q::default()
                 };
                 let grains = self.one(K::Particles, &d, None, q, 40.0)?;
@@ -1411,7 +1440,13 @@ impl Run<'_> {
                     self.give(old);
                 }
             }
-            self.give(d);
+            // The density before the grain, kept only for a blend.
+            let before = if g.share < 1.0 {
+                Some(d)
+            } else {
+                self.give(d);
+                None
+            };
             let sum = sum.expect("three sublayers");
             let mut q = Q {
                 f: [g.density_min[c], 0.0, 0.0, 0.0],
@@ -1437,7 +1472,20 @@ impl Run<'_> {
             self.give(sum);
             let last = self.blurred(&fogless, g.last)?;
             self.give(fogless);
-            out.push(last);
+            // The scatter's kernel: `(1 - s) a + s b`, as here.
+            out.push(match before {
+                Some(d) => {
+                    let q = Q {
+                        f: [g.share, 0.0, 0.0, 0.0],
+                        ..Q::default()
+                    };
+                    let mixed = self.one(K::ScatterMix, &d, Some(&last), q, 1.0)?;
+                    self.give(d);
+                    self.give(last);
+                    mixed
+                }
+                None => last,
+            });
         }
         Ok(out.try_into().ok().expect("three planes"))
     }

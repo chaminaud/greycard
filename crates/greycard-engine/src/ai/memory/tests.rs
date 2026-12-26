@@ -194,8 +194,8 @@ fn the_denoiser_and_the_masks_need_their_peaks_free() {
     assert!(short_of("c", 2 * GIB, mask_needs(MaskModel::Sky), "m", None).is_none());
     assert!(short_of("c", 5 * GIB, mask_needs(MaskModel::People), "m", None).is_none());
     assert!(short_of("c", 6 * GIB, mask_needs(MaskModel::Subject), "m", None).is_some());
-    // The Depth model's 2.3 GiB and the margin.
-    assert!(short_of("c", 27 * GIB / 10, mask_needs(MaskModel::Depth), "m", None).is_some());
+    // The Depth model's 1.9 GiB, rounded up, and the margin.
+    assert!(short_of("c", 24 * GIB / 10, mask_needs(MaskModel::Depth), "m", None).is_some());
     assert!(short_of("c", 3 * GIB, mask_needs(MaskModel::Depth), "m", None).is_none());
     let why = short_of(
         "the card",

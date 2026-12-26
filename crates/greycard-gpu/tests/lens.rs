@@ -293,3 +293,93 @@ fn the_bands_meet_without_a_seam() {
         assert_eq!(banded, whole, "bands of {rows}");
     }
 }
+
+/// Corrections one after another on the device, uploaded once and read
+/// back once, are what a trip each makes, to the bit, and the
+/// reference's within its bound.
+#[test]
+fn corrections_at_once_are_a_trip_each_to_the_bit() {
+    let Some(ctx) = context() else { return };
+    let profile = LensCorrection {
+        distortion: Some(Distortion::Ptlens {
+            a: 0.012,
+            b: -0.035,
+            c: 0.01,
+        }),
+        chromatic_aberration: Some(CA),
+        vignetting: Some(VIGNETTING),
+        ..Default::default()
+    };
+    let manual = LensCorrection {
+        distortion: Some(Distortion::Poly3 { k1: -0.06 }),
+        ..Default::default()
+    };
+    let third = LensCorrection {
+        distortion: Some(Distortion::Poly5 { k1: 0.03, k2: 0.01 }),
+        vignetting: Some(VIGNETTING),
+        ..Default::default()
+    };
+    let vignetting = LensCorrection {
+        vignetting: Some(VIGNETTING),
+        ..Default::default()
+    };
+    // The last is taller than a band of 64 MB, so its corrections are
+    // drawn in more than one submission each.
+    for (w, h) in [(301, 203), (170, 257), (3000, 1500)] {
+        let image = scene(w, h);
+        for list in [
+            vec![profile, manual],
+            vec![profile, manual, third],
+            vec![third, vignetting, profile, manual],
+            vec![manual],
+        ] {
+            let mut trips = image.clone();
+            let mut trips_stats = Vec::new();
+            let mut cpu = image.clone();
+            for c in &list {
+                let (made, stats) = ctx.correct_lens(&trips, c).expect("a trip");
+                trips = made;
+                trips_stats.push(stats);
+                cpu = correct(&cpu, c).0;
+            }
+            let (once, stats) = ctx.correct_lenses(&image, &list).expect("at once");
+            assert_eq!(stats, trips_stats);
+            assert!(once == trips, "{w}x{h}, {} at once", list.len());
+            // Off the picture's border, where a source position a hair
+            // either side of it is a value or a zero: a correction after
+            // that spreads it by its resample's reach.
+            let bound = resample_tolerance(w, h) * list.len() as f32 * 2.0;
+            let far = cpu
+                .data
+                .iter()
+                .zip(&once.data)
+                .filter(|(a, b)| (**a - **b).abs() > bound)
+                .count();
+            println!("{w}x{h}, {} at once: {far} past {bound:.1e}", list.len());
+            assert!(far * 1000 < cpu.data.len(), "{far} past {bound}");
+        }
+    }
+    let (same, stats) = ctx.correct_lenses(&scene(40, 30), &[]).expect("none");
+    assert!(same == scene(40, 30) && stats.is_empty());
+}
+
+/// A card without the memory for the second picture makes the
+/// corrections one trip each, the same picture.
+#[test]
+fn a_card_short_of_a_second_picture_makes_a_trip_each() {
+    let Some(ctx) = context() else { return };
+    let image = scene(130, 77);
+    let c = LensCorrection {
+        distortion: Some(Distortion::Poly3 { k1: -0.06 }),
+        ..Default::default()
+    };
+    let (whole, _) = ctx.correct_lenses(&image, &[c, c]).expect("at once");
+    ctx.fail_memory_next(1);
+    let (trips, stats) = ctx.correct_lenses(&image, &[c, c]).expect("a trip each");
+    assert_eq!(ctx.memory_failures(), 1, "the card failed the first ask");
+    assert_eq!(stats.len(), 2);
+    assert!(trips == whole);
+    // One correction has nothing to step down to.
+    ctx.fail_memory_next(1);
+    assert!(ctx.correct_lenses(&image, &[c]).is_err());
+}

@@ -2918,7 +2918,18 @@ fn the_settings_sheet_holds_the_focus() {
         app.invoke_settings_asked();
         crate::testing::settle(&app);
         walk_holds(&app, &state, |a| a.get_settings_open(), None, back, 80);
+        // The walk's last arrow may have opened a row's list, which takes
+        // the first Escape, and nothing else does.
+        use slint::private_unstable_api::re_exports::{WindowInner, WindowKind};
+        let list = WindowInner::from_pub(app.window())
+            .active_popups()
+            .iter()
+            .any(|p| !matches!(p.window_kind, WindowKind::ToolTip));
         press(&app, Key::Escape);
+        assert_eq!(app.get_settings_open(), list, "back: {back}");
+        if list {
+            press(&app, Key::Escape);
+        }
         assert!(!app.get_settings_open());
         slint::platform::update_timers_and_animations();
         press(&app, "g");
@@ -3158,6 +3169,36 @@ fn the_menu_shows_a_chord_with_a_modifier_as_bound_now() {
     assert_eq!(menu_chord_keys("Ctrl++"), Some(keys(&["Control", "+"])));
     assert_eq!(menu_chord_keys("Shift+A"), None);
     assert_eq!(menu_chord_keys("Ctrl+"), None);
+}
+
+/// On a Russian layout, which has no Latin letter and no apostrophe,
+/// Windows' menu refuses those chords: the menu shows none for them, and
+/// keeps the ones the layout has. The Windows key it never takes.
+#[test]
+fn the_menu_leaves_out_a_chord_the_layout_has_no_key_for() {
+    let keys = |parts: &[&str]| slint::Keys::from_parts(parts.iter().copied()).unwrap();
+    let russian = |k: &slint::Keys| {
+        layout::refused(k, |c| {
+            char::from_u32(c.into()).is_some_and(|c| c.is_ascii_digit() || " ,.".contains(c))
+        })
+    };
+    let shown = |chord: &str| menu_keys_but(chord, true, false, russian);
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    for gone in ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+A", "Ctrl+'"] {
+        assert_ne!(
+            menu_keys_but(gone, true, false, |_| false),
+            slint::Keys::default(),
+            "{gone}"
+        );
+        assert_eq!(shown(gone), slint::Keys::default(), "{gone}");
+    }
+    assert_eq!(shown("Ctrl+,"), keys(&["Control", ","]));
+    assert_eq!(shown("Ctrl+1"), keys(&["Control", "1"]));
+    assert_eq!(shown("Alt+Left"), keys(&["Alt", "LeftArrow"]));
+    assert_eq!(shown("Tab"), keys(&["Tab"]));
+    assert_eq!(shown("F5"), keys(&["F5"]));
+    assert!(layout::refused(&keys(&["Meta", "1"]), |_| true));
+    assert!(!layout::refused(&keys(&["Control", "Z"]), |_| true));
 }
 
 /// Held, Tab and F5 to F9 toggle once, as the window hears the key

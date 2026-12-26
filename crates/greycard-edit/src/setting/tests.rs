@@ -27,6 +27,11 @@ fn populated() -> Edit {
     });
     e.highlight_fill = Some("hl-1".into());
     e.lift = Some(1.0);
+    e.vignette.center = [0.4, 0.6];
+    e.vignette.place = crate::vignette::Place::Display;
+    e.grain.roughness = 0.8;
+    e.film.set_halation(1.5);
+    e.film.set_grain(0.5);
     let mut look = Look::default();
     look.light.exposure = -1.0;
     e.adjustments.push(Adjustment {
@@ -104,26 +109,65 @@ fn a_mask_is_looked_into_by_its_id_and_one_added_is_structural() {
     assert!(moved(&a, &d)[0].structural());
 }
 
+/// A field left out at its default, moved off it or back, is a setting
+/// of its own like the fields written beside it: how a field is
+/// written decides nothing of what one setting is. So a section's
+/// other controls stay apart from it, in a step and in a compress.
 #[test]
-fn a_field_left_out_at_its_default_makes_its_object_one_setting() {
+fn a_field_left_out_at_its_default_is_a_setting_of_its_own() {
     let a = populated();
     let mut b = a.clone();
-    // The opacity is left out at whole: the mask's keys differ.
+    // The opacity is left out at whole.
     b.adjustments[0].opacity = 1.0;
-    assert_eq!(paths(&a, &b), ["adjustments/#7"]);
+    assert_eq!(paths(&a, &b), ["adjustments/#7/opacity"]);
+    assert_eq!(paths(&b, &a), ["adjustments/#7/opacity"]);
     b.adjustments[0].look.light.exposure = 0.3;
-    assert_eq!(paths(&a, &b), ["adjustments/#7"]);
-    // The mask holds its Exposure, which a move of that alone is.
-    let mut c = a.clone();
-    c.adjustments[0].look.light.exposure = 0.3;
-    let (mask, exposure) = (&moved(&a, &b)[0], &moved(&a, &c)[0]);
-    assert_eq!(exposure.path(), "adjustments/#7/look/light/exposure");
-    assert!(mask.holds(exposure) && mask.meets(exposure) && exposure.meets(mask));
-    assert!(!exposure.holds(mask));
-    // And the outermost of the two is the mask.
-    let held = outermost([mask.clone(), exposure.clone()]);
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].path(), "adjustments/#7");
+    assert_eq!(
+        paths(&a, &b),
+        [
+            "adjustments/#7/look/light/exposure",
+            "adjustments/#7/opacity"
+        ]
+    );
+    let base = Edit::default();
+    type Change = fn(&mut Edit);
+    let left_out: [(Change, &str); 6] = [
+        (|e| e.vignette.center = [0.4, 0.5], "vignette/center"),
+        (
+            |e| e.vignette.place = crate::vignette::Place::Display,
+            "vignette/place",
+        ),
+        (|e| e.grain.roughness = 0.8, "grain/roughness"),
+        (|e| e.film.set_halation(1.5), "film/halation_amount"),
+        (|e| e.film.set_grain(0.5), "film/grain_amount"),
+        (|e| e.lift = Some(1.0), "lift"),
+    ];
+    for (change, path) in left_out {
+        let mut b = base.clone();
+        change(&mut b);
+        assert_eq!(paths(&base, &b), [path]);
+        assert_eq!(paths(&b, &base), [path]);
+        // Beside another control of its section, two settings, and
+        // neither holds the other.
+        b.vignette.feather = 0.75;
+        b.grain.size = 1.5;
+        b.film.paper = "paper".into();
+        let found = moved(&base, &b);
+        assert!(found.iter().any(|s| s.path() == path), "{path}: {found:?}");
+        assert_eq!(outermost(found.clone()), found, "{path}");
+    }
+}
+
+/// The grain's Type is named `kind`, as a tagged enum's tag is, but it
+/// is a field: the grain's other controls are not in its setting.
+#[test]
+fn a_field_named_as_a_tag_is_a_setting_of_its_own() {
+    let base = Edit::default();
+    let mut b = base.clone();
+    b.grain.kind = crate::grain::Kind::Tabular;
+    assert_eq!(paths(&base, &b), ["grain/kind"]);
+    b.grain.amount = 0.5;
+    assert_eq!(paths(&base, &b), ["grain/amount", "grain/kind"]);
 }
 
 #[test]
@@ -171,9 +215,11 @@ fn put_back_takes_the_settings_from_the_base_and_the_rest_from_the_edit() {
 
 /// Every leaf of a populated edit moved in turn: each move is a setting
 /// [`moved`] finds, the same either way, and one whose path leads to
-/// the leaf or holds it; and [`put_back`] of what it found makes either
-/// edit of the other, exactly. So no field is outside every setting,
-/// and no path reads or writes the wrong place.
+/// the leaf or holds it, but never an object round it outside
+/// [`WHOLE`]; and [`put_back`] of what it found makes either edit of the
+/// other, exactly. So no field is outside every setting, none takes
+/// the fields beside it into its setting, and no path reads or writes
+/// the wrong place.
 #[test]
 fn every_leaf_moved_is_found_and_put_back_exactly() {
     let base = populated();
@@ -185,42 +231,87 @@ fn every_leaf_moved_is_found_and_put_back_exactly() {
         if ["/version", "/process"].contains(&pointer.as_str()) {
             continue;
         }
+        // The leaf moved, and the leaf taken out of its object: read
+        // back at its default, which a field left out at its default
+        // is not written at either.
+        let mut changes = Vec::new();
         let mut changed = tree.clone();
         let leaf = changed.pointer_mut(&pointer).unwrap();
-        *leaf = match leaf {
-            Value::Bool(b) => Value::Bool(!*b),
-            Value::Number(n) if n.is_u64() => Value::from(n.as_u64().unwrap() + 1),
-            Value::Number(n) if n.is_i64() => Value::from(n.as_i64().unwrap() + 1),
-            Value::Number(n) => Value::from(n.as_f64().unwrap() + 0.25),
-            _ => continue,
+        let to = match leaf {
+            Value::Bool(b) => Some(Value::Bool(!*b)),
+            Value::Number(n) if n.is_u64() => Some(Value::from(n.as_u64().unwrap() + 1)),
+            Value::Number(n) if n.is_i64() => Some(Value::from(n.as_i64().unwrap() + 1)),
+            Value::Number(n) => Some(Value::from(n.as_f64().unwrap() + 0.25)),
+            _ => None,
         };
-        let Ok(other) = serde_json::from_value::<Edit>(changed) else {
-            continue;
-        };
-        if other == base {
-            continue;
+        if let Some(to) = to {
+            *leaf = to;
+            changes.push(changed);
         }
-        let found = moved(&base, &other);
-        assert!(!found.is_empty(), "{pointer}: nothing found");
-        assert_eq!(found, moved(&other, &base), "{pointer}: either way");
-        assert!(
-            found.iter().any(|s| leads_to(&s.path(), &pointer)),
-            "{pointer}: found {:?}",
-            found.iter().map(Setting::path).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            put_back(&other, &found, &base).as_ref(),
-            Some(&base),
-            "{pointer}: put back onto the moved edit"
-        );
-        assert_eq!(
-            put_back(&base, &found, &other).as_ref(),
-            Some(&other),
-            "{pointer}: put back onto the base"
-        );
-        checked += 1;
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        let mut taken = tree.clone();
+        if let Some(Value::Object(o)) = taken.pointer_mut(parent) {
+            o.remove(key);
+            changes.push(taken);
+        }
+        for changed in changes {
+            let Ok(other) = serde_json::from_value::<Edit>(changed) else {
+                continue;
+            };
+            if other == base {
+                continue;
+            }
+            let found = moved(&base, &other);
+            assert!(!found.is_empty(), "{pointer}: nothing found");
+            assert_eq!(found, moved(&other, &base), "{pointer}: either way");
+            assert!(
+                found.iter().any(|s| leads_to(&s.path(), &pointer)),
+                "{pointer}: found {:?}",
+                found.iter().map(Setting::path).collect::<Vec<_>>()
+            );
+            // Found at the leaf, or at the list without ids it is in, and
+            // never as an object round it, but for a variant changed (a
+            // tag taken out, read back as another) and the sections that
+            // are one setting whole.
+            let other_tree = crate::sparse::full_value(&other);
+            for s in &found {
+                if s.path
+                    .first()
+                    .is_some_and(|k| *k == Seg::Key(WHOLE[0].into()))
+                    || s.path
+                        .first()
+                        .is_some_and(|k| *k == Seg::Key(WHOLE[1].into()))
+                {
+                    continue;
+                }
+                if let (Some(Value::Object(x)), Some(Value::Object(y))) =
+                    (walk(&tree, &s.path), walk(&other_tree, &s.path))
+                    && variant_moved(x, y)
+                {
+                    continue;
+                }
+                for t in [&tree, &other_tree] {
+                    assert!(
+                        !walk(t, &s.path).is_some_and(Value::is_object),
+                        "{pointer}: found as the object {}",
+                        s.path()
+                    );
+                }
+            }
+            assert_eq!(
+                put_back(&other, &found, &base).as_ref(),
+                Some(&base),
+                "{pointer}: put back onto the moved edit"
+            );
+            assert_eq!(
+                put_back(&base, &found, &other).as_ref(),
+                Some(&other),
+                "{pointer}: put back onto the base"
+            );
+            checked += 1;
+        }
     }
-    assert!(checked > 100, "only {checked} leaves checked");
+    assert!(checked > 200, "only {checked} moves checked");
 }
 
 fn collect_leaves(v: &Value, pointer: String, out: &mut Vec<String>) {
@@ -255,8 +346,8 @@ fn leads_to(path: &str, pointer: &str) -> bool {
 /// A mask's shapes, compared as they are and kept out of its JSON
 /// ([`adjustment`]), give the settings the whole mask's JSON gives: a
 /// shape moved, added, taken out or all of them gone, alone and with a
-/// slider, the mask's switch, its Refine edge or its opacity (which
-/// left out at their defaults make their objects one setting).
+/// slider, the mask's switch, its Refine edge or its opacity (each
+/// left out at its default, a key on one side only).
 #[test]
 fn a_masks_shapes_kept_out_of_its_json_are_found_as_in_it() {
     let a = populated();

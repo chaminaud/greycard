@@ -77,24 +77,6 @@ pub fn admit(v: f32) -> f32 {
     }
 }
 
-#[cfg(test)]
-mod admit_tests {
-    use super::*;
-
-    #[test]
-    fn a_sample_is_let_in_finite_and_a_negative_is_carried() {
-        assert_eq!(admit(f32::NAN), 0.0);
-        assert_eq!(admit(-f32::NAN), 0.0);
-        assert_eq!(admit(f32::INFINITY), SAMPLE_LIMIT);
-        assert_eq!(admit(f32::NEG_INFINITY), -SAMPLE_LIMIT);
-        assert_eq!(admit(1e6), SAMPLE_LIMIT);
-        assert_eq!(admit(-0.25), -0.25);
-        assert_eq!(admit(3.5), 3.5);
-        // A half float's largest: (2 - 2^-10) * 2^15.
-        assert_eq!(SAMPLE_LIMIT, (2.0 - 2f32.powi(-10)) * 2f32.powi(15));
-    }
-}
-
 /// A demosaiced image still in camera space: levels normalized to 0..1, no
 /// white balance, no matrix. Interleaved, row-major, one `f32` per channel.
 ///
@@ -131,5 +113,23 @@ impl CameraImage {
 
     pub fn pixels(&self) -> impl Iterator<Item = &[f32; 3]> {
         self.data.as_chunks::<3>().0.iter()
+    }
+}
+
+#[cfg(test)]
+mod admit_tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_is_let_in_finite_and_a_negative_is_carried() {
+        assert_eq!(admit(f32::NAN), 0.0);
+        assert_eq!(admit(-f32::NAN), 0.0);
+        assert_eq!(admit(f32::INFINITY), SAMPLE_LIMIT);
+        assert_eq!(admit(f32::NEG_INFINITY), -SAMPLE_LIMIT);
+        assert_eq!(admit(1e6), SAMPLE_LIMIT);
+        assert_eq!(admit(-0.25), -0.25);
+        assert_eq!(admit(3.5), 3.5);
+        // A half float's largest: (2 - 2^-10) * 2^15.
+        assert_eq!(SAMPLE_LIMIT, (2.0 - 2f32.powi(-10)) * 2f32.powi(15));
     }
 }

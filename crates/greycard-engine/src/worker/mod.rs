@@ -23,6 +23,9 @@ mod depth;
 #[cfg(test)]
 mod depth_tests;
 mod develop;
+mod edges;
+#[cfg(test)]
+mod edges_tests;
 mod engine;
 mod export;
 #[cfg(test)]
@@ -79,7 +82,8 @@ use self::{
     thumbs::{cached_thumbnail_noting, thumb_lookup},
 };
 
-pub(crate) use self::base::{learned_failure, network, run_tiling};
+pub use self::base::{cached, run_tiling};
+pub(crate) use self::base::{learned_failure, network};
 #[cfg(any(test, feature = "testing"))]
 pub use self::prefetch::{behind_prefetch, claim};
 pub use self::thumbs::{
@@ -269,6 +273,16 @@ pub enum Job {
     /// the open picture's develop `generation` drawn without one: made
     /// from the base in hand, answered with `MaskPicture`.
     MaskPicture { edit: Box<Edit>, generation: u64 },
+    /// What the open picture's develop `generation` leaves empty past its
+    /// edge, filled to `reach`: made of the picture in hand once its fills
+    /// and its whole sharpen are done and the editor is quiet, answered
+    /// with `Edges`. `again` for one asked after a failure or a making cut
+    /// short, by turning the fill on.
+    Edges {
+        reach: greycard_render::edges::Reach,
+        generation: u64,
+        again: bool,
+    },
     /// `frame` was saved under `edit` at `turn`: when it is the open
     /// frame and its develop is in hand, the edit's pictures are made
     /// from it and kept (`edited`); when the develop is still to land,
@@ -282,6 +296,10 @@ pub enum Job {
         /// The frame's ISO from its row, which the learned blend is
         /// judged against in saying whether this is an edit at all.
         iso: crate::edited_pictures::Iso,
+        /// The start the frame's line noted (`Sidecar::noted_start`),
+        /// which it is judged against with it; none for one begun at
+        /// what a frame starts from with no default preset.
+        start: Option<Box<Edit>>,
     },
     /// Make the learned masks' rasters of a frame under its line's edit
     /// and put them in the mask cache, so the reduced develop of its
@@ -333,6 +351,7 @@ impl Job {
             Job::People => "finding people",
             Job::Landscape => "the landscape masks",
             Job::MaskPicture { .. } => "the refined masks' picture",
+            Job::Edges { .. } => "the crop's corners",
             Job::Keep { .. } => "a save",
             Job::MasksFor(_) => "another frame's masks",
             Job::PersonOn(_) => "a person on another frame",
@@ -791,6 +810,15 @@ pub enum Outcome {
         generation: u64,
         picture: Option<Arc<greycard_render::refine::MaskPicture>>,
     },
+    /// What lies past the edge of the develop `generation`'s picture, to
+    /// `reach` (`Job::Edges`), or why it is left empty.
+    /// [`crate::ai::NoFill::GivenUp`] for one something else asked for
+    /// was ahead of: to be asked for again, if it is still wanted.
+    Edges {
+        generation: u64,
+        reach: greycard_render::edges::Reach,
+        edges: Result<Arc<greycard_render::edges::Edges>, crate::ai::NoFill>,
+    },
     /// A file of a model (or of the runtime) coming: its bytes so far
     /// and in all, zero when the server did not say.
     Fetching {
@@ -849,6 +877,13 @@ pub enum Outcome {
     /// asks for its picture again.
     EditedKept {
         frame: Frame,
+    },
+    /// A frame's reduced develop did not produce a picture: failed
+    /// (`error: Some(...)`) or left aside (`error: None`, e.g. missing
+    /// model).
+    EditedFailed {
+        frame: Frame,
+        error: Option<String>,
     },
     /// The thumbnails' pool is making pictures the cache did not have
     /// (camera thumbnails, local previews, the edit's pictures): how
@@ -998,6 +1033,9 @@ struct Queue {
     /// The refined masks' picture is wanted (`Job::MaskPicture`), the
     /// newest ask replacing an older.
     mask_picture: Option<Job>,
+    /// The crop's corners are wanted filled (`Job::Edges`), the newest
+    /// ask replacing an older.
+    edges: Option<Job>,
     /// The saves of the open frame (`Job::Keep`), the newest a frame,
     /// taken ahead of a develop or an open queued after them, so a frame
     /// left at once still has its picture in hand when its save is seen.
@@ -1081,6 +1119,9 @@ struct Queue {
     /// dropped, as a test has them (`Ai::free_memory_by_test`).
     #[cfg(test)]
     free_by_test: Option<(u64, u64)>,
+    /// What LaMa answers everywhere, for a test (`Ai::fill_by_test`).
+    #[cfg(test)]
+    lama_by_test: Option<f32>,
     /// Bytes of the card a test's window holds (`Ai::held_by_test`).
     #[cfg(test)]
     held_by_test: Option<Arc<std::sync::atomic::AtomicU64>>,
@@ -1150,14 +1191,15 @@ struct Queue {
     settle_fails_by_test: Option<Job>,
 }
 
-/// Where a test has an open panic: in the read of its file, or once it
-/// has read it and taken in any develop asked meanwhile, before the
-/// file is the worker's.
+/// Where a test has an open panic: in the read of its file, once it
+/// has read it and taken in any develop asked meanwhile, or last of all
+/// before the file is the worker's, the frame left on the shelf.
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum OpenPanic {
     Reading,
     Landing,
+    Taking,
 }
 
 /// The words a job that panicked fails with: the window's, for the
@@ -1235,6 +1277,7 @@ struct Keep {
     edit: Edit,
     turn: u8,
     iso: crate::edited_pictures::Iso,
+    start: Option<Box<Edit>>,
 }
 
 /// The develop the viewport shows, as a texture the engine's GPU ops
@@ -1353,6 +1396,13 @@ impl FrameDevelop {
         })
     }
 
+    /// What the finish reads beside the picture, for a test that changes
+    /// it.
+    #[cfg(test)]
+    pub(crate) fn finish_input(&self) -> crate::finish::FinishInput {
+        self.input.clone()
+    }
+
     /// The developed picture before its finish, in the working space:
     /// for a test that renders it another way.
     #[cfg(test)]
@@ -1379,6 +1429,7 @@ impl FrameDevelop {
                 camera: None,
                 eight_bit: false,
                 own_curve: None,
+                edges: None,
             },
             lift: None,
             left_out: Vec::new(),
@@ -1478,6 +1529,7 @@ enum Blame {
     People,
     Landscape,
     PersonOn(u64, Frame),
+    Edges(u64, greycard_render::edges::Reach),
     Nobody,
 }
 
@@ -1496,6 +1548,9 @@ impl Blame {
             Job::Mask { key, .. } => Blame::Mask(*key),
             Job::People => Blame::People,
             Job::Landscape => Blame::Landscape,
+            Job::Edges {
+                generation, reach, ..
+            } => Blame::Edges(*generation, *reach),
             Job::PersonOn(job) => Blame::PersonOn(job.batch, job.frame.clone()),
             Job::Thumbnail { .. }
             | Job::CachedThumbnail { .. }
@@ -1530,6 +1585,11 @@ impl Blame {
                 batch,
                 frame,
                 found: Err(message),
+            },
+            Blame::Edges(generation, reach) => Outcome::Edges {
+                generation,
+                reach,
+                edges: Err(crate::ai::NoFill::Failed(message)),
             },
             Blame::Nobody => return None,
         })

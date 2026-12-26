@@ -497,6 +497,9 @@ pub(crate) fn refresh_presets(st: &mut State, app: &App) {
     crate::panel::preset_list::prune(st);
     show_presets(st, app);
     show_presets_missing(st, app);
+    // The default preset may be the one saved over, moved, or gone.
+    crate::panel::prefs::starts_changed(st, app);
+    crate::panel::prefs::show_default_preset(st, app);
 }
 
 /// The settings' PRESETS row: which shipped presets the store is

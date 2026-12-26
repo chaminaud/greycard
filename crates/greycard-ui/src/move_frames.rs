@@ -1081,6 +1081,48 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&root);
     }
 
+    /// An export retouched in a program that drops our mark stays when
+    /// its raw moves, by the record's name and folder, with the index's
+    /// rows and without; the camera's JPEGs go. Moved on and back, the
+    /// raw still takes nothing of the export's.
+    #[test]
+    fn a_retouched_export_stays_when_its_raw_moves() {
+        use crate::delete::known::*;
+        let root = scratch("retouched");
+        for by_index in [false, true] {
+            let at = root.join(if by_index { "known" } else { "blind" });
+            let (src, dst) = (at.join("src"), at.join("dst"));
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            let raws = retouched_shoot(&src);
+            let (lib, marks) = indexed(&at.join("library.sqlite"), &[&src]);
+            let opts = MoveOptions {
+                marks: by_index.then_some(&marks),
+                ..MoveOptions::default()
+            };
+            let res = move_to_folder_with(&raws, &raws, &dst, false, &opts);
+            assert_eq!(res.moved.len(), 3);
+            assert_eq!(names_under(&src), ["P.jpg"], "by index: {by_index}");
+            let there = names_under(&dst);
+            assert!(there.contains(&"Q.JPG".to_string()), "{there:?}");
+            assert!(there.contains(&"R.JPG".to_string()), "{there:?}");
+            // Back beside its export, and away again.
+            let raw = dst.join("P.CR3");
+            let back = move_to_folder(
+                std::slice::from_ref(&raw),
+                std::slice::from_ref(&raw),
+                &src,
+                false,
+            );
+            assert_eq!(back.moved.len(), 1);
+            let again = move_to_folder(&raws[..1], &raws[..1], &dst, false);
+            assert_eq!(again.moved.len(), 1);
+            assert_eq!(names_under(&src), ["P.jpg"], "by index: {by_index}");
+            drop(lib);
+        }
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
     /// Issue 469, a shoot copied with its exports by a copy that keeps
     /// no times: a move of the raws leaves the export of ours by its
     /// packet and the one the sidecar records, and takes the camera's

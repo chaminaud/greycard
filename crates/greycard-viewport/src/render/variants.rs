@@ -70,12 +70,15 @@ impl Features {
     /// The grain.
     pub const GRAIN: Features = Features(1 << 9);
 
+    /// What is past the picture's edge, filled or mirrored.
+    pub const EDGE: Features = Features(1 << 10);
+
     /// Every part: the full shader.
-    pub const ALL: Features = Features((1 << 10) - 1);
+    pub const ALL: Features = Features((1 << 11) - 1);
     pub const NONE: Features = Features(0);
 
     /// Each part's name in the source's markers.
-    pub const NAMES: [(&'static str, Features); 10] = [
+    pub const NAMES: [(&'static str, Features); 11] = [
         ("MASKS", Self::MASKS),
         ("OKLAB", Self::OKLAB),
         ("BW", Self::BW),
@@ -86,6 +89,7 @@ impl Features {
         ("GAMUT", Self::GAMUT),
         ("OSHARP", Self::OSHARP),
         ("GRAIN", Self::GRAIN),
+        ("EDGE", Self::EDGE),
     ];
 
     pub fn contains(self, other: Features) -> bool {

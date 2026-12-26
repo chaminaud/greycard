@@ -153,27 +153,29 @@ impl Unwritten {
             greycard_render::export::Pixels::Eight(p) => p.len() as u64,
             greycard_render::export::Pixels::Sixteen(p) => 2 * p.len() as u64,
         };
-        let settings = &self.written.settings;
-        let packet = settings.metadata != greycard_render::export::Metadata::None;
-        pixels.saturating_add(encoded_reckoning(settings.format, pixels, packet))
+        pixels.saturating_add(encoded_reckoning(&self.written.settings, pixels))
     }
 }
 
 /// What an encode of `pixels` bytes holds in memory beside them, at
-/// most, in `format`, `packet` when the file carries metadata
-/// ([`greycard_render::export::write`]): a TIFF and a WebP (lossless
-/// here) as large as the pixels; a PNG as large, compressed or not, and
-/// a JPEG half as large at the most, each twice over when its XMP packet
-/// is put in, which copies the file.
-pub(super) fn encoded_reckoning(
-    format: greycard_render::export::Format,
-    pixels: u64,
-    packet: bool,
-) -> u64 {
-    use greycard_render::export::Format;
-    let copies = if packet { 2 } else { 1 };
-    match format {
+/// most, under `settings` ([`greycard_render::export::write`]): a TIFF
+/// and a WebP (lossless here) as large as the pixels; a PNG as large,
+/// compressed or not, and a JPEG half as large at the most, each twice
+/// over when its XMP packet is put in, which copies the file. A JPEG XL
+/// is its encoder's own working, measured over 24, 45, and 102 MP with
+/// jixel 0.5.17: 4.1 times the pixels at most when lossy, and 12.1 when
+/// lossless.
+pub(super) fn encoded_reckoning(settings: &greycard_render::export::Settings, pixels: u64) -> u64 {
+    use greycard_render::export::{Format, Metadata, jxl};
+    let copies = if settings.metadata != Metadata::None {
+        2
+    } else {
+        1
+    };
+    match settings.format {
         Format::Tiff | Format::Tiff8 | Format::WebP => pixels,
+        Format::JpegXl if settings.quality >= jxl::LOSSLESS_QUALITY => pixels.saturating_mul(13),
+        Format::JpegXl => pixels.saturating_mul(5),
         Format::Png => pixels.saturating_mul(copies),
         Format::Jpeg => (pixels / 2).saturating_mul(copies),
     }
@@ -467,7 +469,43 @@ pub(super) fn walk_for_export(
             started.elapsed().as_secs_f64()
         )
     );
+    fill_edges(&image, edit, &mut finish, models, &mut left_out)?;
     Ok((image, finish, left_out))
+}
+
+/// What `edit`'s crop leaves empty past the edge of the developed
+/// `image` filled, where it asks for that, for the finish to read:
+/// refused, it is written black, as it is with the fill off, and said
+/// among what was left out.
+pub(super) fn fill_edges(
+    image: &WorkingImage,
+    edit: &Edit,
+    finish: &mut crate::finish::FinishInput,
+    models: &mut WorkerModels<'_>,
+    left_out: &mut Vec<String>,
+) -> Result<(), String> {
+    use greycard_render::edges::Reach;
+    let why = match Reach::of(&edit.geometry, image.width, image.height, finish.camera) {
+        Ok(None) => return Ok(()),
+        Err(e) => e.to_string(),
+        Ok(Some(reach)) => {
+            let stop = models.stop.clone();
+            let wanted = Arc::new(move || !stop.is_stopped());
+            match models.ai.edges(image, reach, wanted) {
+                Ok(edges) => {
+                    finish.edges = Some(Arc::new(edges));
+                    return Ok(());
+                }
+                Err(crate::ai::NoFill::GivenUp) => {
+                    unless_stopped(&models.stop)?;
+                    crate::ai::no_edges_words(&crate::ai::NoFill::GivenUp)
+                }
+                Err(why) => crate::ai::no_edges_words(&why),
+            }
+        }
+    };
+    left_out.push(format!("the corners: {why}; written black"));
+    Ok(())
 }
 
 /// The file of `rendered`, finished under `edit`, as `written` says:
@@ -576,6 +614,15 @@ mod tests {
             unwritten(Format::WebP, Metadata::All, eight()).held(),
             2 * 15_000
         );
+        // A JPEG XL by its encoder's working, far more when lossless.
+        let mut jxl = unwritten(
+            Format::JpegXl,
+            Metadata::All,
+            Pixels::Sixteen(vec![0; 15_000]),
+        );
+        assert_eq!(jxl.held(), 6 * 30_000);
+        jxl.written.settings.quality = 100;
+        assert_eq!(jxl.held(), 14 * 30_000);
     }
 
     /// An export of a source naming no lens carries the lens picked;

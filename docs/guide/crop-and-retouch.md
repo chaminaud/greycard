@@ -85,6 +85,13 @@ when the slider rests.
 or a perspective correction. What the picture does not cover is
 exported black.
 
+**Fill the corners**, under it, fills what the picture does not cover
+instead, with the same model as Fill. While you crop, or move a slider,
+the picture is mirrored into the corners; the fill is made when you are
+done. A thin corner of sky, grass, or wall fills well. A deep one
+can look soft. Where the fill cannot be made, because its model is not
+downloaded or memory is short, the corners stay black.
+
 ### Straightening
 
 In **ROTATE**:

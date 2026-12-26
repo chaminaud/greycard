@@ -13,18 +13,26 @@
 //! green is interpolated at the red and blue sites, and the sub-pixel
 //! offset that minimizes the variance of the red-minus-green (and
 //! blue-minus-green) difference along each axis is solved for in closed
-//! form, since that variance is quadratic in the offset. Tiles vote,
-//! outliers are dropped by a 3x3 median and a variance gate, and a
-//! fourth-order polynomial in tile position is fitted to the survivors.
-//! Red and blue are then resampled from where the polynomial says they
+//! form, since that variance is quadratic in the offset. Tiles vote, and
+//! a 3x3 median and a variance gate decide whether enough of them agree
+//! on a shift to correct. The shift is then a lens's, fitted to the
+//! votes ([`super::ca_xtrans::Radial`]), or there is no correction.
+//! Red and blue are then resampled from where the lens's shift says they
 //! really landed, with a few guards against overshoot. Two iterations
 //! tighten the result, and a last step blurs the ratio of old to new
 //! values over a wide radius and applies it, so the local average color
 //! is what it was before.
 //!
-//! Departures: consistent corner reflection, zeroed buffers, a triple box
-//! blur standing in for the reference's recursive Gaussian in the
-//! color-shift step, and a reduced-order fit (used with fewer than 32
+//! The shift is not the reference's. It fits a fourth-order polynomial
+//! in tile position, each color and direction on its own, and nothing
+//! holds that to what a lens can do: on a frame half of smooth, colored
+//! sky, whose tiles vote shifts of pixels that no lens made, it ran to
+//! the limit over half the frame and drew the fringes it is there to
+//! remove. We keep its gate and fit the lens instead.
+//!
+//! Other departures: consistent corner reflection, zeroed buffers, a
+//! triple box blur standing in for the reference's recursive Gaussian in
+//! the color-shift step, and a reduced-order fit (used with fewer than 32
 //! voting tiles) built from the right entries of the normal matrix, which
 //! the reference gets wrong. And one in evaluation order: green at a red
 //! or blue site, the reference's weighted mean of its four green
@@ -47,7 +55,7 @@
 //! same numbers and takes the same decisions this reference does; a
 //! difference between the two is then rounding, not a constant. The
 //! decisions between the data-parallel stages (the median, the gate,
-//! the fit and the solve) are `fit_votes`, which a GPU implementation
+//! the fits and the solves) are `fit_votes`, which a GPU implementation
 //! calls on the votes it reads back; `measure_votes` gives the
 //! reference's own votes for a check against them.
 //!
@@ -109,11 +117,14 @@ impl Default for CaOptions {
 /// What the correction found.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CaStats {
-    /// Whether a fit was made and applied on the last iteration.
+    /// Whether a fit was made and applied. On X-Trans, on the last
+    /// iteration; on Bayer on any, since a later pass that finds no lens
+    /// in what is left takes nothing from the ones before it.
     pub corrected: bool,
     /// Tiles that voted in the last fit, the smaller of red and blue.
     pub blocks: usize,
-    /// Order of the polynomial in the last fit: 4, or 2 with few votes.
+    /// Order of the polynomial the last fit's gate made: 4, or 2 with few
+    /// votes. The shift is the lens's, not the polynomial's.
     pub order: usize,
     /// Largest fitted shift magnitude in pixels, red then blue, over the
     /// first iteration: how much aberration there was to correct.
@@ -141,7 +152,7 @@ pub fn correct_ca(
 }
 
 /// A correction as one frame fitted it, for another frame of the same
-/// size and pattern: each pass's polynomial, and the color-shift
+/// size and pattern: each pass's shift, and the color-shift
 /// avoidance's blurred factors. Frames of one scene that differ in
 /// noise and exposure (a bracket) fit corrections that differ; one fit
 /// applied to all of them corrects them alike.
@@ -222,12 +233,16 @@ pub fn fit_ca(
         if it == 0 {
             stats.max_shift = pass.max_shift;
         }
+        let Some(made) = made else {
+            // A later pass with no fit leaves what the earlier made.
+            if it == 0 {
+                stats.blocks = pass.blocks;
+            }
+            break;
+        };
         stats.corrected = pass.corrected;
         stats.blocks = pass.blocks;
         stats.order = pass.order;
-        let Some(made) = made else {
-            break;
-        };
         fit.passes.push(made);
         current = next;
     }
@@ -264,18 +279,20 @@ pub fn fit_ca_carrying(
     }
     let mut current_m = measured.to_vec();
     let mut current_n = samples.to_vec();
-    let mut corrected = false;
     for it in 0..options.iterations.max(1) {
         let (next_m, pass, made) = one_pass(&current_m, width, height, pattern)?;
         if it == 0 {
             stats.max_shift = pass.max_shift;
         }
+        let Some(made) = made else {
+            if it == 0 {
+                stats.blocks = pass.blocks;
+            }
+            break;
+        };
         stats.corrected = pass.corrected;
         stats.blocks = pass.blocks;
         stats.order = pass.order;
-        let Some(made) = made else {
-            break;
-        };
         let redo = tiles_reaching(&current_m, &current_n, width, height);
         let image = Image {
             samples: &current_n,
@@ -287,9 +304,8 @@ pub fn fit_ca_carrying(
         resample_tiles(&image, &made, &redo, &mut next_n);
         current_m = next_m;
         current_n = next_n;
-        corrected = true;
     }
-    if corrected && options.avoid_color_shift && stats.corrected {
+    if options.avoid_color_shift && stats.corrected {
         let factors = color_shift_factors(measured, &current_m, width, height, pattern);
         apply_color_shift(&mut current_n, &factors, width, pattern);
     }
@@ -1093,6 +1109,10 @@ pub enum NoFit {
     TooFew { blocks: usize },
     /// The normal equations had no solution.
     Singular { blocks: usize },
+    /// The votes fit no lens: too few plausible ones, no solution, or
+    /// one no lens could make of them
+    /// ([`super::ca_xtrans::Radial::fit`]).
+    NoLens { blocks: usize },
 }
 
 impl NoFit {
@@ -1101,12 +1121,13 @@ impl NoFit {
     pub fn blocks(self) -> usize {
         match self {
             Self::NoVotes => 0,
-            Self::TooFew { blocks } | Self::Singular { blocks } => blocks,
+            Self::TooFew { blocks } | Self::Singular { blocks } | Self::NoLens { blocks } => blocks,
         }
     }
 }
 
-/// The polynomial in block position fitted to the votes. Shared.
+/// The shift fitted to the votes: the lens's, and the polynomial in block
+/// position that decided there was one to fit. Shared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fit {
     /// `[color][direction]`, `order * order` coefficients in use.
@@ -1126,9 +1147,10 @@ pub struct Fit {
     /// implementation wants to see this margin beside its vote
     /// differences.
     pub gate_margin: f64,
-    /// On X-Trans, the lens's shift fitted to the votes
-    /// ([`super::ca_xtrans::Radial`]), which the shifts are read from
-    /// in the polynomial's place; none on Bayer.
+    /// The lens's shift fitted to the votes
+    /// ([`super::ca_xtrans::Radial`]), which the shifts are read from in
+    /// the polynomial's place. Always there on Bayer; none on X-Trans
+    /// where no lens fits, and the polynomial is read.
     pub(super) radial: Option<super::ca_xtrans::Radial>,
 }
 
@@ -1177,13 +1199,33 @@ impl Fit {
     }
 }
 
-/// The decisions between the data-parallel stages, from the tiles'
-/// votes in row-major order (`tiles_down` rows of `tiles_across`): the
-/// variance of the plausible shifts, the 3x3 median over a grid with a
-/// one-block border copied from the nearest interior, the variance
-/// gate, the weighted normal equations in double, and the solve.
-/// Shared.
+/// The decisions between the data-parallel stages, from the votes of a
+/// `width` by `height` mosaic's tiles in row-major order: whether enough
+/// of them agree on a shift to correct ([`gate_votes`]), and the lens's
+/// shift fitted to them ([`super::ca_xtrans::Radial`]). Where no lens
+/// fits there is no fit, and nothing is corrected: the polynomial the
+/// gate makes would follow votes the picture cast, not the lens. Shared.
 pub fn fit_votes(
+    votes: &[BlockVote],
+    width: usize,
+    height: usize,
+) -> std::result::Result<Fit, NoFit> {
+    let (down, across) = (origins(height).len(), origins(width).len());
+    let mut fit = gate_votes(votes, down, across)?;
+    let Some(lens) = super::ca_xtrans::Radial::fit(votes, across, width, height) else {
+        return Err(NoFit::NoLens { blocks: fit.blocks });
+    };
+    fit.radial = Some(lens);
+    fit.max_shift = fit.largest_shift(down, across);
+    Ok(fit)
+}
+
+/// The reference's decision on the tiles' votes, and the polynomial it
+/// makes of them, `tiles_down` rows of `tiles_across`: the variance of
+/// the plausible shifts, the 3x3 median over a grid with a one-block
+/// border copied from the nearest interior, the variance gate, the
+/// weighted normal equations in double, and the solve.
+pub(super) fn gate_votes(
     votes: &[BlockVote],
     tiles_down: usize,
     tiles_across: usize,
@@ -1498,7 +1540,7 @@ fn one_pass(
         .collect();
 
     let votes: Vec<BlockVote> = votes.into_iter().map(|(_, v)| v).collect();
-    let fit = match fit_votes(&votes, tops.len(), lefts.len()) {
+    let fit = match fit_votes(&votes, width, height) {
         Ok(fit) => fit,
         Err(no) => {
             return Ok((
@@ -2094,7 +2136,7 @@ pub(crate) mod tests {
         let votes = measure_votes(&shifted, w, h, &p).unwrap();
         let sums = measure_coefficients(&shifted, w, h, &p).unwrap();
         assert_eq!(votes, sums.into_iter().map(vote_of).collect::<Vec<_>>());
-        let fit = fit_votes(&votes, origins(h).len(), origins(w).len()).unwrap();
+        let fit = fit_votes(&votes, w, h).unwrap();
         let (out, cond) = resample_with(&shifted, w, h, &p, &fit).unwrap();
         assert_eq!(out, pass);
         for (i, c) in cond.iter().enumerate() {
@@ -2185,6 +2227,171 @@ pub(crate) mod tests {
             correct_ca(&small, 100, 100, &CfaPattern::rggb(), &CaOptions::default()).unwrap();
         assert_eq!(out, small);
         assert!(!stats.corrected);
+    }
+
+    /// Red magnified by `red` and blue by `blue` about the center move a
+    /// tile's middle by its distance from the center times that: how far
+    /// the fit is from it, at its farthest tile, in pixels.
+    fn off_the_lens(fit: &Fit, (w, h): (usize, usize), [red, blue]: [f64; 2]) -> f64 {
+        let mut worst = 0.0f64;
+        for v in 0..origins(h).len() {
+            for x in 0..origins(w).len() {
+                let at = [(v * STEP + STEP / 2) as f64, (x * STEP + STEP / 2) as f64];
+                if at[0] >= h as f64 || at[1] >= w as f64 {
+                    continue;
+                }
+                let got = fit.shift_at(v + 1, x + 1);
+                for (c, by) in [red, blue].into_iter().enumerate() {
+                    for d in 0..2 {
+                        let middle = [h, w][d] as f64 / 2.0;
+                        let want = (middle - at[d]) * by;
+                        worst = worst.max((got[c][d] - want).abs());
+                    }
+                }
+            }
+        }
+        worst
+    }
+
+    /// Lateral CA of up to 0.86 px in red and 0.56 px in blue comes back
+    /// from one pass's votes within 0.05 px at every tile.
+    #[test]
+    fn the_lens_is_recovered_from_a_mosaic() {
+        let (w, h) = (1400, 1000);
+        let (_, shifted) = aberrated(w, h, 0.001, -0.00065);
+        let votes = measure_votes(&shifted, w, h, &CfaPattern::rggb()).unwrap();
+        let fit = fit_votes(&votes, w, h).unwrap();
+        let off = off_the_lens(&fit, (w, h), [0.001, -0.00065]);
+        assert!(off < 0.05, "{off} px, {fit:?}");
+    }
+
+    /// [`aberrated`] with its upper half a faint, smooth, colored sky,
+    /// whose red and blue vary apart from its green: the tiles there
+    /// vote, for shifts of pixels that no lens made.
+    fn under_a_sky(w: usize, h: usize, red: f32, blue: f32) -> Vec<f32> {
+        let (_, mut mosaic) = aberrated(w, h, red, blue);
+        let pattern = CfaPattern::rggb();
+        for y in 0..h / 2 {
+            for x in 0..w {
+                let (fx, fy) = (x as f32, y as f32);
+                let wave = |px: f32, py: f32| {
+                    0.004 * (((fx + px) * 0.045).sin() + ((fy + py) * 0.05).cos())
+                };
+                mosaic[y * w + x] = match pattern.color_at(y, x) {
+                    CfaColor::Red => 0.35 + wave(3.0, 2.5 + fx * 0.002),
+                    CfaColor::Blue => 0.75 + wave(-2.0 - fy * 0.003, 3.0),
+                    _ => 0.55 + wave(0.0, 0.0),
+                };
+            }
+        }
+        mosaic
+    }
+
+    /// A sky's votes leave the fit within a quarter of a pixel of the
+    /// lens, where they bend the reference's polynomial off it by more
+    /// than two.
+    #[test]
+    fn a_skys_votes_do_not_move_the_fit() {
+        let (w, h) = (1400, 1000);
+        let mosaic = under_a_sky(w, h, 0.001, -0.00065);
+        let votes = measure_votes(&mosaic, w, h, &CfaPattern::rggb()).unwrap();
+        let polynomial = gate_votes(&votes, origins(h).len(), origins(w).len()).unwrap();
+        let fit = fit_votes(&votes, w, h).unwrap();
+        let [bent, off] = [&polynomial, &fit].map(|f| off_the_lens(f, (w, h), [0.001, -0.00065]));
+        assert!(bent > 2.0, "the sky bends the polynomial: {bent} px");
+        assert!(off < 0.25, "{off} px, {fit:?}");
+    }
+
+    /// A flat frame but for a block of tiles `side` by `side` near a corner,
+    /// red and blue moved in each by up to 3 px either way, as `seed`
+    /// throws them: enough of them vote for the gate, and the lens fitted
+    /// to so little of the frame runs away over the rest.
+    fn scattered(w: usize, h: usize, seed: u64, side: usize) -> Vec<f32> {
+        let (tex, pattern) = (texture(w, h), CfaPattern::rggb());
+        let moved = |v: usize, x: usize, k: u64| {
+            let z = (v as u64 * 100 + x as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (seed * 10 + k).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let unit = (z.wrapping_mul(0x94d0_49bb_1331_11eb) >> 40) as f32 / (1u32 << 24) as f32;
+            (2.0 * unit - 1.0) * 3.0
+        };
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let (v, t) = (y / STEP, x / STEP);
+                if !(1..=side).contains(&v) || !(1..=side).contains(&t) {
+                    return 0.5;
+                }
+                let k = match pattern.color_at(y, x) {
+                    CfaColor::Red => 0,
+                    CfaColor::Blue => 2,
+                    _ => return tex[i],
+                };
+                let (dx, dy) = (moved(v, t, k), moved(v, t, k + 1));
+                sample(&tex, w, h, x as f32 + dx, y as f32 + dy)
+            })
+            .collect()
+    }
+
+    /// Votes that fit no lens correct nothing: the mosaic comes back as
+    /// it was, on every path to a correction.
+    #[test]
+    fn a_refused_fit_corrects_nothing() {
+        let (w, h) = (1400, 1000);
+        let p = CfaPattern::rggb();
+        let mosaic = scattered(w, h, 26, 6);
+        let votes = measure_votes(&mosaic, w, h, &p).unwrap();
+        let gated = gate_votes(&votes, origins(h).len(), origins(w).len()).unwrap();
+        assert!(gated.max_shift[0] > 3.0, "{gated:?}");
+        assert_eq!(
+            fit_votes(&votes, w, h),
+            Err(NoFit::NoLens {
+                blocks: gated.blocks
+            })
+        );
+        let options = CaOptions::default();
+        let (out, stats) = correct_ca(&mosaic, w, h, &p, &options).unwrap();
+        assert!(!stats.corrected, "{stats:?}");
+        assert_eq!(stats.max_shift, [0.0; 2]);
+        assert!(out == mosaic);
+        let (out, fit) = fit_ca(&mosaic, w, h, &p, &options).unwrap();
+        assert!(out == mosaic && fit.passes.is_empty() && fit.factors.is_none());
+        let (out, carried) = fit_ca_carrying(&mosaic, &mosaic, w, h, &p, &options).unwrap();
+        assert!(out == mosaic);
+        assert_eq!(carried, stats);
+    }
+
+    /// A first pass fits a lens, and what is left after it fits none: the
+    /// first pass's correction stays, and its color guard with it, on
+    /// every path to a correction.
+    #[test]
+    fn a_refused_second_pass_keeps_the_first() {
+        let (w, h) = (1400, 1000);
+        let p = CfaPattern::rggb();
+        let mosaic = scattered(w, h, 47, 4);
+        let one = CaOptions {
+            iterations: 1,
+            avoid_color_shift: false,
+        };
+        let (first, once) = correct_ca(&mosaic, w, h, &p, &one).unwrap();
+        assert!(once.corrected && first != mosaic, "{once:?}");
+        let left = measure_votes(&first, w, h, &p).unwrap();
+        assert!(
+            matches!(fit_votes(&left, w, h), Err(NoFit::NoLens { .. })),
+            "the second pass is refused"
+        );
+        let options = CaOptions::default();
+        let mut guarded = first.clone();
+        avoid_color_shift(&mosaic, &mut guarded, w, h, &p);
+        assert!(guarded != first, "the guard acts");
+        let (out, stats) = correct_ca(&mosaic, w, h, &p, &options).unwrap();
+        assert_eq!(stats, once);
+        assert!(out == guarded);
+        let (out, fit) = fit_ca(&mosaic, w, h, &p, &options).unwrap();
+        assert!(out == guarded && fit.passes.len() == 1 && fit.factors.is_some());
+        assert_eq!(fit.stats, once);
+        let (out, stats) = fit_ca_carrying(&mosaic, &mosaic, w, h, &p, &options).unwrap();
+        assert_eq!(stats, once);
+        assert!(out == guarded);
     }
 
     /// A fit applied to the frame it was made on is that frame's

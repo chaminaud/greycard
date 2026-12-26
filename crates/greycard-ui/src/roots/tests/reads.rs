@@ -88,7 +88,7 @@ fn a_list_read_out_across_the_lens_switch_lands_as_it_says_now() {
         Held {
             sidecar: greycard_edit_io::on_disk::fresh_sidecar(
                 &files[1],
-                greycard_edit_io::on_disk::Fresh { lens: true },
+                &greycard_edit_io::on_disk::Fresh::lens(true),
             ),
             from_row: rows::FromRow::read(),
             id: None,
@@ -97,7 +97,11 @@ fn a_list_read_out_across_the_lens_switch_lands_as_it_says_now() {
         },
     )]
     .into();
-    state.borrow_mut().window.lens_on_new = false;
+    {
+        let window = &mut state.borrow_mut().window;
+        window.lens_on_new = false;
+        window.read_starts(None);
+    }
     merge(
         &mut state.borrow_mut(),
         &app,

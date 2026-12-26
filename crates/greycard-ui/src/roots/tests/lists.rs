@@ -667,25 +667,10 @@ fn an_offline_frame_is_culled_from_its_local_preview_and_its_file_is_not_read() 
     assert!(!read(&z), "nothing of z's file read");
     assert!(!read(&zz), "nor of zz's");
     assert_eq!(disk_reads_under(&away), 0);
-    // Its words on the status line.
-    let named = [crate::panel::cull::Named {
-        file: zi,
-        size: (300, 200),
-        small: false,
-        own: true,
-        local: crate::cull::Origin::Local,
-        version: None,
-    }];
-    let line = crate::panel::cull::cull_status(
-        state.borrow().culling.cull.as_ref().unwrap(),
-        zi,
-        0.0,
-        true,
-        &named,
-    );
-    assert!(
-        line.starts_with("culling: the local preview, 300 \u{d7} 200, fitted"),
-        "{line}"
+    // Status line is empty at rest. The pill names the picture.
+    assert_eq!(
+        crate::panel::cull::cull_status(state.borrow().culling.cull.as_ref().unwrap(), zi),
+        ""
     );
     // The same view with a's root on a network mount: its frame
     // asks for its local preview and its file, every preview of

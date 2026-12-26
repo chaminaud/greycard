@@ -910,16 +910,18 @@ fn shapes_that_come_after_a_scroll_leave_the_sheet_where_it_was() {
     );
 }
 
-/// The strip's cells take their pictures' shapes, a portrait narrow
-/// and a landscape wide, and a shape that comes in for a frame left
-/// of the view moves nothing on screen: a click where a frame was
+/// A fitted strip's cells take their pictures' shapes, a portrait
+/// narrow and a landscape wide, and a shape that comes in for a frame
+/// left of the view moves nothing on screen: a click where a frame was
 /// is still that frame. A frame chosen past the right edge comes in
-/// with the frame after it and the pad beside that.
+/// with the frame after it, flush with the strip's right.
 #[test]
-fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
+fn a_fitted_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     use crate::panel::deliver::deliver;
     use i_slint_backend_testing::ElementHandle;
     let app = window(120);
+    app.global::<crate::StripLook>()
+        .set_tiling(crate::StripTiling::Fitted);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let files = crate::testing::folder(120);
@@ -942,8 +944,8 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
         Some((0, was_last)),
         cells::strip_layout(&app).shown(0.0, app.get_strip_view())
     );
-    // The first twenty portraits, each cell the floor's, narrower
-    // than the landscape's it was laid out as.
+    // The first twenty portraits, each cell its picture's 61,
+    // narrower than the landscape's it was laid out as.
     deliver(
         &app,
         crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(
@@ -969,9 +971,9 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     for row in was_last + 1..=last {
         assert!(cells::has_cell(&app, row as usize), "row {row} has no cell");
     }
-    // The cells drawn are the layout's: a portrait's the floor's
-    // around its picture's 61, and a frame whose shape has not come,
-    // laid out as a landscape, its picture's 137 in its ring.
+    // The cells drawn are the layout's: a portrait's its picture's
+    // 61, and a frame whose shape has not come, laid out as a
+    // landscape, its picture's 137.
     let el = app.get_edge_l();
     let drawn: Vec<(f32, f32)> = ElementHandle::find_by_element_id(&app, "Filmstrip::cell")
         .map(|e| (e.absolute_position().x, e.size().width))
@@ -982,11 +984,11 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     }
     assert_eq!(
         cells::strip_layout(&app).place(0).unwrap().1,
-        strip::cell_width(1.5, strip::PHOTO)
+        strip::photo_width(1.5, strip::PHOTO)
     );
     assert_eq!(
         cells::strip_layout(&app).place(20).unwrap().1,
-        strip::cell_width(2.0 / 3.0, strip::PHOTO)
+        strip::photo_width(2.0 / 3.0, strip::PHOTO)
     );
     // Along the strip, past frames whose pictures have not come.
     assert!(app.invoke_scroll_by(5000.0));
@@ -1016,16 +1018,13 @@ fn the_strips_cells_take_their_shapes_and_a_late_one_moves_nothing_in_view() {
     crate::testing::click(&app, x, y);
     assert_eq!(*clicks.borrow(), vec![first + 2]);
     // The first frame past the right edge, chosen: in view with the
-    // frame after it whole and the pad after that, at the strip's
-    // right.
+    // frame after it whole, flush with the strip's right, as a fitted
+    // strip has no pad.
     let past = last + 1;
     app.set_selected(past);
     press(&app, Key::Shift);
     let (left, width) = cells::strip_layout(&app).place(past + 1).unwrap();
-    assert_eq!(
-        left + width + strip::PAD,
-        app.get_strip_scroll() + app.get_strip_view()
-    );
+    assert_eq!(left + width, app.get_strip_scroll() + app.get_strip_view());
 }
 
 /// A strip of the test window's frames, the selected the first, its
@@ -1279,10 +1278,10 @@ fn a_right_click_does_not_move_the_strip_under_its_menu() {
     }
 }
 
-/// A portrait at the floor's width in a stack, under the pointer: its
-/// five stars are clear of the flags beside the stack's control (which
-/// give way where both cannot fit), so a click on the fifth star rates
-/// and does not flag.
+/// A tile at the floor's width, a short strip's, in a stack and under
+/// the pointer: its five stars are clear of the flags beside the
+/// stack's control (which give way where both cannot fit), so a click
+/// on the fifth star rates and does not flag.
 #[test]
 fn a_narrow_stacked_cells_stars_stay_clear_of_its_flags() {
     use crate::panel::deliver::deliver;
@@ -1305,6 +1304,7 @@ fn a_narrow_stacked_cells_stars_stay_clear_of_its_flags() {
     );
     let files = crate::testing::folder(3);
     let (_state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_strip_size(strip::LEAST_PHOTO);
     deliver(
         &app,
         crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(vec![portrait_for(
@@ -1378,6 +1378,7 @@ fn the_floor_holds_five_stars_both_flags_and_a_stacks_control() {
     );
     let files = crate::testing::folder(3);
     let (_state, _worker) = crate::testing::state_for(&app, files.clone());
+    app.set_strip_size(strip::LEAST_PHOTO);
     deliver(
         &app,
         crate::worker::Outcome::Thumbnails(crate::thumbpool::Batch::of(vec![portrait_for(
@@ -1427,14 +1428,16 @@ fn the_floor_holds_five_stars_both_flags_and_a_stacks_control() {
     assert!(stack.1 <= left + width, "{stack:?}");
 }
 
-/// A portrait's cell is the floor's width, with the picture and its
-/// ring centered in it. A landscape's cell is its picture's, the ring
-/// at its edges. Each has its name on the line above its picture.
+/// Every even tile is a landscape's width: a portrait's picture and its
+/// ring sit centered in it, a landscape's ring is at its edges. Each
+/// name runs its tile's width on the line above.
 #[test]
-fn a_portraits_cell_is_the_floors_and_a_landscapes_is_its_picture() {
+fn a_portrait_sits_centered_in_a_tile_as_wide_as_a_landscapes() {
     use crate::panel::deliver::deliver;
     use i_slint_backend_testing::ElementHandle;
     let app = window(10);
+    app.global::<crate::StripLook>()
+        .set_tiling(crate::StripTiling::Even);
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, 950.0));
     // Two cameras' names, the twelve characters the floor is for.
@@ -1468,15 +1471,11 @@ fn a_portraits_cell_is_the_floors_and_a_landscapes_is_its_picture() {
     let layout = cells::strip_layout(&app);
     let (p_left, p_width) = layout.place(0).unwrap();
     let (l_left, l_width) = layout.place(1).unwrap();
-    assert_eq!(p_width, strip::FLOOR);
-    assert_eq!(
-        l_width,
-        137.0 + 2.0 * strip::RING,
-        "the landscape as before"
-    );
+    assert_eq!(l_width, 137.0 + 2.0 * strip::RING);
+    assert_eq!(p_width, l_width);
     // The ring around each picture: the portrait's in the middle of
-    // its cell, the landscape's the cell's own.
-    let (p_inset, p_photo) = layout.photo(0).unwrap();
+    // its tile, the landscape's the tile's own.
+    let (p_inset, p_photo, _) = layout.photo(0).unwrap();
     assert!(p_inset > 0.0);
     let frames: Vec<_> = ElementHandle::find_by_element_id(&app, "Filmstrip::frame")
         .map(|e| (e.absolute_position().x, e.size().width, e))
@@ -1499,8 +1498,8 @@ fn a_portraits_cell_is_the_floors_and_a_landscapes_is_its_picture() {
         assert_eq!(ring.size().height, strip::PHOTO + 2.0 * strip::RING);
     }
     let ring_top = rings[0].absolute_position().y;
-    // Each name runs its cell's width, in 3 px from either edge, a
-    // portrait's the floor, on the line above the ring.
+    // Each name runs its tile's width, in 3 px from either edge, on
+    // the line above the ring.
     for (name, left, width) in [
         (names[0], el + p_left, p_width),
         (names[1], el + l_left, l_width),
@@ -1525,9 +1524,9 @@ fn a_portraits_cell_is_the_floors_and_a_landscapes_is_its_picture() {
 fn five_thousand_frames_make_cells_for_the_screen_alone() {
     let (app, state, _files) = five_thousand();
     // The strip between the two 48px sidebars (1404 wide) over square pictures,
-    // the floor's 124 a cell and 8 between: eleven cells on screen, plus margin
-    // either side.
-    assert_eq!(cells_on_screen(&app, "Filmstrip::cell"), 11);
+    // the floor's 124 a tile and the divider's 1 between: twelve on screen,
+    // plus margin either side.
+    assert_eq!(cells_on_screen(&app, "Filmstrip::cell"), 12);
     let strip = app.get_strip_cells().row_count();
     assert!(strip <= 14 + 2 * cells::STRIP_MARGIN, "{strip}");
     assert_eq!(app.get_cells_made() as usize, strip, "the grid is closed");
@@ -2358,9 +2357,10 @@ fn sidecars_for_the_numbers() {
             &files,
             &none,
             Some(greycard_edit::Placement::Beside),
-            Default::default(),
+            &Default::default(),
             None,
             greycard_edit_io::on_disk::frame_shape,
+            false,
         );
         let parallel = t.elapsed().as_secs_f64();
         assert_eq!(one.len(), pool.len());
@@ -3469,7 +3469,7 @@ fn an_xmp_turn_on_a_frame_with_a_mask_is_made_in_the_window() {
     let held = crate::rows::from_disk(
         &raw,
         Some(greycard_edit::Placement::Beside),
-        Default::default(),
+        &Default::default(),
     );
     let shown =
         |s: &Sidecar| greycard_library::pack_turns(s.current().geometry.shown_turns(s.turn));
@@ -3481,7 +3481,7 @@ fn an_xmp_turn_on_a_frame_with_a_mask_is_made_in_the_window() {
     let owed = greycard_library::held::from_disk(
         &raw,
         Some(greycard_edit::Placement::Beside),
-        Default::default(),
+        &Default::default(),
         |_, _| None,
         greycard_edit_io::on_disk::Lift::Read,
     )
@@ -3946,6 +3946,7 @@ fn unread_cell_shows_crop_and_denoise_marks_from_index_row() {
                 cropped: true,
                 denoised: false,
             },
+            owed: false,
         };
         assert!(crate::rows::apply_row(st, 2, &updated));
         super::show_badges(st, &app, 2);

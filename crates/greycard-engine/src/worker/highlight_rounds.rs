@@ -1200,14 +1200,14 @@ fn the_round_lets_go_of_the_picture_without_the_fill() {
     }
 }
 
-/// The variable a measurement's own process reads: a long edge, in
-/// pixels, for [`round_memory_measured`] to measure at.
+/// The variable a measurement's own process reads: a size in
+/// pixels, WxH, for [`round_memory_measured`] to measure at.
 const ROUND_MEMORY: &str = "GREYCARD_ROUND_MEMORY";
 
 /// The fill's rounds' memory as the worker's develop runs them, in a
 /// process of its own (the count is the whole process's, by this
-/// binary's counting allocator), at the long
-/// edge `GREYCARD_ROUND_MEMORY` names, 3:2, for an edit with the sharpen
+/// binary's counting allocator), at the size
+/// `GREYCARD_ROUND_MEMORY` names (6000x4000), for an edit with the sharpen
 /// off and one with the sharpen and the clarity: the fill-off develop's
 /// peak, one walk with the fill, the first round, and the fill round's
 /// over what the frame held when it began; and what was live when the
@@ -1216,17 +1216,18 @@ const ROUND_MEMORY: &str = "GREYCARD_ROUND_MEMORY";
 #[test]
 #[ignore = "run in a process of its own by the_rounds_memory_is_pinned, or by hand in release"]
 fn round_memory_measured() {
-    let Some(long) = std::env::var(ROUND_MEMORY)
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-    else {
+    let Some((w, h)) = std::env::var(ROUND_MEMORY).ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?))
+    }) else {
         return;
     };
-    let raw = Arc::new(clipped_raw(long, long * 2 / 3, 2000.0));
+    let raw = Arc::new(clipped_raw(w, h, 2000.0));
     let input = Input::Raw(raw);
     let mut r = Rounds::new(&input, None);
-    // The thread pool and the profile caches, made before the counts.
-    r.go(&plain(), 0, &mut None, &mut Round::first(), &NoHold);
+    // The thread pool, the profile caches, and the fill's weights, made
+    // before the counts.
+    r.go(&on(plain()), 0, &mut None, &mut Round::all(), &NoHold);
     COUNTING.store(true, std::sync::atomic::Ordering::SeqCst);
     for (label, edit) in [("plain", on(plain())), ("sharp", sharp())] {
         let off_edit = Edit {
@@ -1262,10 +1263,12 @@ fn round_memory_measured() {
     }
 }
 
-/// The fill's rounds' memory, measured in a process of its own at 1200
-/// by 800 through the worker's develop: the fill round holds less than
+/// The fill's rounds' memory, measured in a process of its own
+/// through the worker's develop, on a frame past 2048 pixels long (on a
+/// shorter one the fill's range grid is large beside the picture, and
+/// its peak level with a walk's): the fill round holds less than
 /// the first round and than one walk with the fill (no mosaic, no
-/// demosaic), for the edit with the sharpen off at most two and a half
+/// demosaic), for the edit with the sharpen off at most two
 /// pictures over what the frame held when it began (the camera
 /// picture's copy the fill works on, and the fill's analysis, or the
 /// filled base and the finish), and when it lets go of the picture without the
@@ -1281,7 +1284,10 @@ fn the_rounds_memory_is_pinned() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(ROUND_MEMORY, "1200")
+        .env(ROUND_MEMORY, "2052x400")
+        // The demosaic holds a scratch a thread, so a walk's peak would
+        // follow the machine's pool: the same few threads everywhere.
+        .env("RAYON_NUM_THREADS", "4")
         .output()
         .expect("the measurement runs");
     let said = String::from_utf8_lossy(&out.stdout);
@@ -1308,7 +1314,7 @@ fn the_rounds_memory_is_pinned() {
         eprintln!("{line}: one {one:.2}, first {first:.2}, round {round:.2}, let go {past:.2}");
         assert!(round < first && round < one, "{line}");
         if line.contains(" plain ") {
-            assert!(round < 2.5, "{line}");
+            assert!(round < 2.0, "{line}");
         }
         assert!(past < 0.6, "{line}: the picture without the fill let go");
     }

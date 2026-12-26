@@ -56,12 +56,10 @@ fn middle_of(raster: &Raster) -> Option<(f32, f32)> {
             }
         }
     }
-    (n > 0.0).then(|| {
-        (
-            (sx / n / w as f64) as f32,
-            (sy / n / h as f64) as f32 * raster.aspect,
-        )
-    })
+    (n > 0.0).then_some((
+        (sx / n / w as f64) as f32,
+        (sy / n / h as f64) as f32 * raster.aspect,
+    ))
 }
 
 /// Return the anchor position for component `c` of mask `id` in mask

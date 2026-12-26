@@ -27,8 +27,9 @@ use crate::render::Renderer;
 use crate::worker::{LensReport, WhiteBase};
 use crate::{MaskBox, MaskPick, PersonBox, Pt, ai, display, export, finish, panel, scope};
 
-/// A drag of Texture, Clarity, Structure, or Dehaze at fit, whose develops are
-/// reduced (`worker::Job::DevelopHeld`).
+/// A drag of Texture, Clarity, Structure, or Dehaze at fit, or of what a
+/// film's print is made by, whose develops are reduced
+/// (`worker::Job::DevelopHeld`).
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct HeldReduced {
     /// The factor its newest move is developed by; none for in full, as
@@ -38,6 +39,9 @@ pub(crate) struct HeldReduced {
     /// full is: owed only while it is the window's, as anything else
     /// that moves the generation on develops the edit itself.
     pub(crate) owed: Option<u64>,
+    /// Its slider has been still for a while since its last move, under
+    /// a film: the whole print is due (`edit::print_at_a_pause`).
+    pub(crate) paused: bool,
     /// What the log has said of this drag's factor.
     pub(crate) said: Option<Option<u32>>,
 }
@@ -86,6 +90,9 @@ pub(crate) struct Develop {
     /// The develop whose refined masks' picture was asked of the
     /// worker (`Job::MaskPicture`), so it is asked once.
     pub(crate) picture_asked: Option<u64>,
+    /// The crop's corners past the picture's edge: asked for, and made
+    /// (`panel::corners`).
+    pub(crate) corners: crate::panel::corners::Corners,
     /// The open raw's own white as a temperature and tint, as its
     /// decode read it: what the white balance sliders show under As
     /// shot. None until the decode lands, and for a picture.
@@ -116,9 +123,14 @@ pub(crate) struct Develop {
     /// screen. Set where the dropper is taken up, spent where the
     /// develop is asked for (`panel::edit`).
     pub(crate) send_now: bool,
-    /// What a held Detail slider has been drawn reduced by,
+    /// Counts a held slider's pause (`edit::print_at_a_pause`).
+    pub(crate) held_pause: slint::Timer,
+    /// What a held slider has been drawn reduced by,
     /// and the develop in full it owes (`edit::full_owed`).
     pub(crate) held_reduced: HeldReduced,
+    /// The engine's device is not trusted with a held slider's
+    /// reduced picture, so none is asked for (`startup::held_in_full_said`).
+    pub(crate) held_in_full: bool,
     /// Holds a sidecar write back until the sliders rest.
     pub(crate) save_timer: slint::Timer,
     /// The panel as the last change to it left it, what that change
@@ -346,6 +358,10 @@ pub(crate) struct Develop {
     /// section left out (`color::without_wheel`): anything else
     /// moving from this puts the wheel down.
     pub(crate) wheel_rest: Option<Edit>,
+    /// The same for the curve's dropper, its curves left out
+    /// (`curve::without_curves`); set again where another edit goes on
+    /// the panel, which leaves the dropper in hand.
+    pub(crate) curve_rest: RefCell<Option<Edit>>,
     /// A shape's handle being dragged.
     pub(crate) mask_drag: Option<MaskDrag>,
     /// The brushes' rasters, by adjustment id and component index,

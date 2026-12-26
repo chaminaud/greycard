@@ -945,7 +945,7 @@ fn wider_mean(
             }
         }
     }
-    (n > 0).then(|| sum / n as f32)
+    (n > 0).then_some(sum / n as f32)
 }
 
 #[cfg(test)]

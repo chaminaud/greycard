@@ -2,7 +2,8 @@ import { Tips } from "globals.slint";
 
 // A TouchArea for something that shows a picture and no words: after
 // the pointer has rested on it for a moment, `words` (one or two, the
-// absolute minimum) come up at the pointer through `Tips`, and go on
+// absolute minimum) come up through `Tips`, under the control and clear
+// of the pointer's arrow, or over it at the window's foot, and go on
 // leaving, on a press, and wherever the window takes the text down.
 // Empty words, no tip. The accessible label stays the control's own.
 export component TipArea inherits TouchArea {
@@ -19,7 +20,9 @@ export component TipArea inherits TouchArea {
         running: root.has-hover && !root.tipped && root.words != "";
         triggered => {
             root.tipped = true;
-            Tips.show(root.words, root.absolute-position.x, root.absolute-position.y + root.height + 2px);
+            Tips.show-or-over(root.words, root.absolute-position.x,
+                root.absolute-position.y + max(root.height + 2px, root.mouse-y + Tips.pointer-hangs),
+                root.absolute-position.y - 2px);
         }
     }
     /// A press of any button, after the tip is taken down.

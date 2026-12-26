@@ -2,10 +2,14 @@
 //! made once a drag, what is developed in full instead, and that the
 //! develop after it is the one it would have been.
 
-use super::held::{Held, develop_held};
+use super::develop::{Round, develop_round};
+use super::held::{Held, develop_held, print_up};
+use super::seen::Seen;
 use super::tests::{aberrated_frame, read_viewport, skipped};
 use super::*;
-use crate::stages::{Keep, Purpose, Stage, Step, held_factor, may_reduce_held, stages};
+use crate::stages::{
+    Keep, Purpose, Stage, Step, held_factor, held_purpose, may_reduce_held, stages,
+};
 use crate::walk::{Hold, NoHold};
 use greycard_core::develop::{dehaze, local_contrast};
 use greycard_render::reduce::reduce_to_cover;
@@ -74,14 +78,23 @@ impl Open {
             &(Arc::new(|_| {}) as Deliver),
         );
         let Outcome::Developed {
-            image: Developed::Texture(t),
+            image,
             settles: false,
             ..
         } = outcome
         else {
-            panic!("a whole develop on the device");
+            panic!("a whole develop");
         };
-        read_viewport(self.gpu.as_ref().unwrap(), &t)
+        match image {
+            Developed::Texture(t) => read_viewport(self.gpu.as_ref().unwrap(), &t),
+            // A film's print is back in memory.
+            Developed::Halves(h) if edit.film.acts() => {
+                let rgb = |p: &[half::f16; 4]| [p[0], p[1], p[2]].map(half::f16::to_f32);
+                let data = h.pixels.as_chunks().0.iter().flat_map(rgb).collect();
+                WorkingImage::from_data(h.width as usize, h.height as usize, data).unwrap()
+            }
+            _ => panic!("a whole develop on the device"),
+        }
     }
 
     fn try_held(&mut self, edit: &Edit, factor: u32, hold: &dyn Hold) -> Held {
@@ -289,6 +302,299 @@ fn a_drag_reduces_its_picture_once() {
     assert!(!Arc::ptr_eq(&first, &reduced(&open)), "the next drag's own");
 }
 
+/// [`start`] under a film, on greycard-film's made pack.
+fn printed(exposure: f32) -> Edit {
+    let pack = crate::film::use_made_pack();
+    let mut edit = start();
+    edit.light.exposure = exposure;
+    edit.film.enabled = true;
+    edit.film.negative = crate::film::default_negative(&pack).unwrap();
+    edit.film.paper = crate::film::default_paper(&pack, &edit.film.negative).unwrap();
+    edit.film.base = Some(-0.5);
+    edit
+}
+
+/// Under a film too the develop after a drag, of the Exposure, a Bloom,
+/// a film's own slider, or Clarity, is to the bit the one of a session
+/// without it.
+#[test]
+fn the_print_after_a_drag_is_the_one_without_it() {
+    let Some(mut dragged) = Open::new("the print after a held drag") else {
+        return;
+    };
+    let mut plain = Open::new("as the first").expect("as the first");
+    type Move = fn(&mut Edit, f32);
+    let drags: [(&str, Move); 4] = [
+        ("Exposure", |e, v| e.light.exposure = v),
+        ("the film's Exposure", |e, v| e.film.exposure = v),
+        ("Bloom", |e, v| {
+            e.effects.bloom.enabled = true;
+            e.effects.bloom.amount = v;
+        }),
+        ("Clarity", |e, v| e.detail.clarity = v),
+    ];
+    for (what, set) in drags {
+        let mut from = printed(0.2);
+        from.detail.clarity = 0.05;
+        let at = |v: f32| {
+            let mut edit = from.clone();
+            set(&mut edit, v);
+            edit
+        };
+        for open in [&mut dragged, &mut plain] {
+            open.full(&from);
+        }
+        let mut last = None;
+        for v in [0.3, 0.9, 0.6] {
+            let (held, _) = dragged.held(&at(v), 2);
+            assert!(last.is_none_or(|l| !same(&l, &held)), "{what}: moves");
+            last = Some(held);
+        }
+        let after = dragged.full(&at(0.7));
+        assert!(same(&after, &plain.full(&at(0.7))), "{what}");
+    }
+}
+
+/// A held picture under a film is, against the CPU's reference, the
+/// picture the Detail section starts from, reduced, and printed as the
+/// whole print is seen that small; it is drawn as a print, its regions
+/// placed among the print's own cells on the whole picture's plane; and
+/// neither the whole print's rate nor its room is judged by it.
+#[test]
+fn a_held_print_is_the_reduced_picture_s() {
+    use crate::film::{Applied, apply};
+    let Some(mut open) = Open::new("a held print against the CPU") else {
+        return;
+    };
+    open.full(&printed(0.2));
+    let edit = printed(0.8);
+    for factor in [2u32, 3] {
+        let facts = open.input.walked().facts(0);
+        let stage = |purpose: &Purpose| {
+            let steps = stages(&edit, purpose, &facts, None);
+            let film = steps.ops().find_map(|s| match s {
+                Stage::Film(f) => Some(f.clone()),
+                _ => None,
+            });
+            film.expect("printed")
+        };
+        let held = stage(&Purpose::Held(factor));
+        assert_eq!(held.reduced_by, factor);
+        let whole = stage(&Purpose::Viewport);
+        assert_eq!(whole.reduced_by, 1);
+        assert_eq!(
+            crate::film::FilmStage {
+                reduced_by: 1,
+                ..held.clone()
+            },
+            whole
+        );
+        let small = reduce_to_cover(
+            &open.base.as_ref().unwrap().patched_picture(),
+            factor as usize,
+        );
+        let Ok(Applied::Printed(want, _)) = apply(small, &held, &|| false) else {
+            panic!("printed on the CPU");
+        };
+        let ctx = open.gpu.as_ref().unwrap();
+        ctx.note_film_seconds_per_megapixel(7.0);
+        let Held::Made(outcome) = open.try_held(&edit, factor, &NoHold) else {
+            panic!("made reduced");
+        };
+        let Outcome::Developed {
+            image: Developed::Reduced { texture, .. },
+            kind,
+            guide,
+            ..
+        } = *outcome
+        else {
+            panic!("a reduced picture");
+        };
+        assert!(kind.is_film());
+        let ctx = open.gpu.as_ref().unwrap();
+        assert_eq!(ctx.film_seconds_per_megapixel(), Some(7.0), "not noted");
+        let got = read_viewport(ctx, &texture);
+        assert_eq!((got.width, got.height), (want.width, want.height));
+        // A grain's count tipped by one here and there, as the device's
+        // print of the whole frame has it: the mean, not the worst.
+        let off = (got.data.iter().zip(&want.data))
+            .map(|(a, b)| f64::from((a - b).abs()))
+            .sum::<f64>()
+            / got.data.len() as f64;
+        assert!(off < 1e-3, "by {factor}: {off} off the reference");
+        let scene = &open.base.as_ref().unwrap().guide;
+        assert_eq!((guide.width, guide.height), (scene.width, scene.height));
+        assert_eq!(guide.scale, scene.scale);
+        assert_eq!(guide.data, scene.data, "the scene's regions");
+        assert_ne!(guide.cells, scene.cells, "the print's cells");
+    }
+}
+
+/// A picture of a frame `full` as the viewport draws it at `zoom`, its
+/// green: `im` whole or reduced by a whole factor, read by bilinear taps,
+/// as many a side as a view pixel covers of the whole frame's, four at
+/// most (the shader's `footprint_mean`).
+fn viewed(im: &WorkingImage, full: (usize, usize), zoom: f32) -> Vec<f32> {
+    let k = full.0.div_ceil(im.width) as f32;
+    let taps = (1.0 / zoom).ceil().clamp(1.0, 4.0) as usize;
+    let size = |v: usize| (v as f32 * zoom) as usize;
+    let place = |v: usize, t: usize, view: usize, whole: usize| {
+        let at = v as f32 + (t as f32 + 0.5) / taps as f32 - view as f32 / 2.0;
+        (at / zoom + whole as f32 / 2.0) / k - 0.5
+    };
+    let read = |x: f32, y: f32| {
+        let at = |x: f32, y: f32| {
+            let side = |v: f32, n: usize| (v.max(0.0) as usize).min(n - 1);
+            im.pixel(side(x, im.width), side(y, im.height))[1]
+        };
+        let (l, t) = (x.floor(), y.floor());
+        let (fx, fy) = (x - l, y - t);
+        (at(l, t) * (1.0 - fx) + at(l + 1.0, t) * fx) * (1.0 - fy)
+            + (at(l, t + 1.0) * (1.0 - fx) + at(l + 1.0, t + 1.0) * fx) * fy
+    };
+    let (w, h) = (size(full.0), size(full.1));
+    (0..w * h)
+        .map(|i| {
+            let sum: f32 = (0..taps * taps)
+                .map(|t| {
+                    read(
+                        place(i % w, t % taps, w, full.0),
+                        place(i / w, t / taps, h, full.1),
+                    )
+                })
+                .sum();
+            sum / (taps * taps) as f32
+        })
+        .collect()
+}
+
+/// From a held print to the whole one the grain is as strong all along:
+/// the window shows the held one until the whole one lands, and never
+/// the quick print between them, whose grain is weaker. That one is
+/// still what a round makes where the held print is not the edit's.
+#[test]
+fn the_grain_is_as_strong_from_the_held_print_to_the_whole() {
+    const FULL: (usize, usize) = (1200, 800);
+    let seen = Seen {
+        rect: [0.0, 0.0, 1.0, 1.0],
+        zoom: 0.45,
+    };
+    let factor = held_factor(seen.zoom).unwrap();
+    /// What a round made, by name, and how it shows at the view.
+    type Shown = (&'static str, Vec<f32>);
+    // Each round's, with the grain and without.
+    let shown = |grain: bool, last: f32| -> Option<Vec<Shown>> {
+        let mut open = Open::new("the grain past a held print")?;
+        open.input = Input::Raw(Arc::new(aberrated_frame(FULL.0, FULL.1)));
+        let at = |v: f32| {
+            let mut edit = printed(v);
+            edit.film.grain = grain;
+            edit
+        };
+        open.full(&at(0.2));
+        // Too slow for a whole print in a drag, as this device may not be.
+        (open.gpu.as_ref().unwrap()).note_film_seconds_per_megapixel(10.0);
+        let mut all = vec![("held", open.held(&at(last), factor).0)];
+        let up = print_up(open.held.as_ref(), &at(0.8), 0, Some(seen));
+        assert_eq!(up, last == 0.8, "of the edit's own value alone");
+        let mut round = Round::first_seen((!up).then_some(seen));
+        loop {
+            open.generation += 1;
+            let (outcome, _) = develop_round(
+                &open.input,
+                &at(0.8),
+                0,
+                open.generation,
+                &mut open.base,
+                &mut open.ai,
+                (None, None),
+                &mut open.gpu,
+                &(Arc::new(|_| {}) as Deliver),
+                &mut round,
+                &NoHold,
+            );
+            let Outcome::Developed {
+                image: Developed::Halves(h),
+                ..
+            } = outcome
+            else {
+                panic!("a print in memory");
+            };
+            let rgb = |p: &[half::f16; 4]| [p[0], p[1], p[2]].map(half::f16::to_f32);
+            let data = h.pixels.as_chunks().0.iter().flat_map(rgb).collect();
+            let image = WorkingImage::from_data(h.width as usize, h.height as usize, data).unwrap();
+            if round.quick.is_none() {
+                all.push(("whole", image));
+                break;
+            }
+            all.push(("quick", image));
+            round = Round::settle();
+        }
+        let view =
+            |(what, image): &(&'static str, WorkingImage)| (*what, viewed(image, FULL, seen.zoom));
+        Some(all.iter().map(view).collect())
+    };
+    let strengths = |last: f32| -> Option<Vec<(&'static str, f64)>> {
+        let (with, without) = (shown(true, last)?, shown(false, last)?);
+        let rms = |(a, b): (&Shown, &Shown)| {
+            assert_eq!(a.0, b.0);
+            let off: Vec<f64> = (a.1.iter().zip(&b.1))
+                .map(|(a, b)| f64::from(a - b))
+                .collect();
+            let n = off.len() as f64;
+            let mean = off.iter().sum::<f64>() / n;
+            let square = off.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n;
+            (a.0, square.sqrt())
+        };
+        let all: Vec<_> = with.iter().zip(&without).map(rms).collect();
+        let whole = all.last()?.1;
+        assert!(whole > 1e-4, "a grain to measure: {whole}");
+        Some(all.into_iter().map(|(what, s)| (what, s / whole)).collect())
+    };
+    let Some(after) = strengths(0.8) else {
+        return;
+    };
+    let order: Vec<_> = after.iter().map(|(what, _)| *what).collect();
+    assert_eq!(order, ["held", "whole"], "nothing between them");
+    assert!((0.88..1.12).contains(&after[0].1), "{after:?}");
+    // A drag whose last move was never printed.
+    let older = strengths(0.7).expect("as the first");
+    let order: Vec<_> = older.iter().map(|(what, _)| *what).collect();
+    assert_eq!(order, ["held", "quick", "whole"]);
+    assert!(older[1].1 < 0.8, "{older:?}");
+}
+
+/// The held print stands for the whole one only of its own edit, at its
+/// own turn, under a film, and on a view that shows it no larger than it
+/// is.
+#[test]
+fn a_held_print_is_up_for_its_own_edit_and_view() {
+    let Some(mut open) = Open::new("a held print left up") else {
+        return;
+    };
+    let seen = |zoom: f32| {
+        Some(Seen {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            zoom,
+        })
+    };
+    let edit = printed(0.8);
+    open.full(&printed(0.2));
+    assert!(!print_up(None, &edit, 0, seen(0.4)));
+    open.held(&edit, 2);
+    let held = open.held.as_ref();
+    assert!(print_up(held, &edit, 0, seen(0.4)));
+    assert!(print_up(held, &edit, 0, seen(0.5)));
+    assert!(!print_up(held, &edit, 0, seen(1.0)), "magnified");
+    assert!(!print_up(held, &edit, 0, None), "no view told of");
+    assert!(!print_up(held, &edit, 1, seen(0.4)), "another turn");
+    assert!(!print_up(held, &printed(0.7), 0, seen(0.4)));
+    let clarity = detail(0.4, 0.0);
+    open.full(&start());
+    open.held(&clarity, 2);
+    assert!(!print_up(open.held.as_ref(), &clarity, 0, seen(0.4)));
+}
+
 /// What has no picture kept to start from, or reads the whole one, is
 /// developed in full, and nothing of a drag is kept for it.
 #[test]
@@ -316,6 +622,16 @@ fn what_cannot_be_reduced_is_developed_in_full() {
     masked.adjustments.push(range_mask());
     assert!(!may_reduce_held(&masked));
     cannot(&mut open, &masked, "a range mask's picture");
+    let mut quiet = start();
+    quiet.adjustments.push(range_mask());
+    assert!(!quiet.samples_before_detail(), "it reads the developed one");
+    cannot(
+        &mut open,
+        &quiet,
+        "a range mask with the Detail section idle",
+    );
+    quiet.adjustments[0].enabled = false;
+    cannot(&mut open, &quiet, "switched off, which can still be shown");
     let mut banded = detail(0.3, 0.0);
     banded.adjustments.push(range_mask());
     banded.adjustments[0].mask.components[0].shape = greycard_edit::mask::Shape::Radial {
@@ -406,6 +722,42 @@ fn the_held_list_is_the_viewport_s_to_the_detail_section() {
     ));
     assert!(whole.ops().any(|s| matches!(s, Stage::Sharpen(..))));
     assert!(!held.ops().any(|s| matches!(s, Stage::Sharpen(..))));
+}
+
+/// A device that computes the reduced picture wrongly is given, at fit,
+/// the list a view at 1:1 is, with nothing reduced; every other device
+/// is given the reduced one at fit, as `held_factor` and
+/// `may_reduce_held` have it, and the viewport's anywhere else.
+#[test]
+fn a_device_not_trusted_with_the_reduce_walks_the_list_of_one_to_one() {
+    let facts = Input::Raw(Arc::new(aberrated_frame(64, 48)))
+        .walked()
+        .facts(0);
+    let list = |edit: &Edit, fit: Option<f32>, reduces: bool| {
+        stages(edit, &held_purpose(edit, fit, reduces), &facts, None).steps
+    };
+    let reduced =
+        |steps: &[Step]| (steps.iter()).any(|s| matches!(s, Step::Op(Stage::ReduceHeld(_))));
+    let mut all = detail(0.5, 0.4);
+    all.detail.texture = 0.3;
+    all.detail.structure = 0.6;
+    for edit in [detail(0.5, 0.0), detail(0.0, 0.5), all] {
+        let whole = stages(&edit, &Purpose::Viewport, &facts, None).steps;
+        assert_eq!(list(&edit, None, true), whole, "at 1:1");
+        for (zoom, factor) in [(0.5, 2), (0.378, 2), (0.3, 3), (0.196, 5)] {
+            let off = list(&edit, Some(zoom), false);
+            assert!(!reduced(&off));
+            assert_eq!(off, whole, "in full at {zoom}");
+            let on = list(&edit, Some(zoom), true);
+            assert!(reduced(&on));
+            let held = stages(&edit, &Purpose::Held(factor), &facts, None).steps;
+            assert_eq!(on, held, "reduced at {zoom}");
+        }
+        assert_eq!(list(&edit, Some(0.6), true), whole, "too large a view");
+    }
+    let mut masked = detail(0.3, 0.0);
+    masked.adjustments.push(range_mask());
+    assert_eq!(held_purpose(&masked, Some(0.3), true), Purpose::Viewport);
 }
 
 /// The factor never takes the picture under the size it is shown at: a

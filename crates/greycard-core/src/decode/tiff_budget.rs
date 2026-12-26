@@ -271,6 +271,60 @@ const RW2_RAW_DATA_OFFSET: u16 = 0x0118;
 /// What an RW2 opens with: a little-endian TIFF of magic 85.
 const RW2_MAGIC: &[u8] = b"IIU\0";
 
+/// An RW2's PanaWidth, PanaLength, BitsPerSample, and RawFormat.
+const RW2_WIDTH: u16 = 0x0002;
+const RW2_HEIGHT: u16 = 0x0003;
+const RW2_BITS: u16 = 0x000a;
+const RW2_FORMAT: u16 = 0x002d;
+
+/// What an RW2's directory says of its raw data, as rawler's RW2
+/// decoder reads it. Its StripByteCounts is not here: rawler never
+/// reads it, and a whole file's may claim more than the file holds.
+#[derive(Debug, Default, Clone, Copy)]
+struct Rw2 {
+    raw_data_offset: Option<u64>,
+    width: u64,
+    height: u64,
+    bits: u64,
+    format: u64,
+}
+
+impl Rw2 {
+    /// Where the raw data starts, and the fewest bytes rawler can
+    /// decode it from in a file of `len` bytes. rawler takes the data
+    /// to run to the end of the file. Without a RawDataOffset it tells
+    /// samples of two bytes and packed ones of 12 bits from how much
+    /// that is; the rest it decodes by RawFormat. `None` for a format
+    /// whose size the picture's does not give: 8, whose strips have a
+    /// table of their own that rawler holds to the file, and any rawler
+    /// does not read.
+    fn raw_data(&self, strip_offset: Option<u64>, len: u64) -> Option<(u64, u64)> {
+        let (w, h) = (self.width, self.height);
+        let pixels = w.saturating_mul(h);
+        let at = self.raw_data_offset.or(strip_offset)?;
+        let held = len.saturating_sub(at);
+        // Blocks of 16 bytes, each of some whole number of pixels.
+        let rows_of = |pixels_a_block: u64| (w / pixels_a_block * 16).saturating_mul(h);
+        let need = if self.raw_data_offset.is_none() && held >= pixels.saturating_mul(2) {
+            pixels.saturating_mul(2)
+        } else if self.raw_data_offset.is_none() && held >= pixels.saturating_mul(3) / 2 {
+            (w * 12 / 8 + (w + 2) / 10).saturating_mul(h)
+        } else {
+            match (self.format, self.bits) {
+                (3 | 4, _) => (w * 9 + w / 14 * 2).saturating_mul(h) / 8,
+                (5, 12) => pixels.div_ceil(1024 * 10).saturating_mul(0x4000),
+                (5, 14) => pixels.div_ceil(1024 * 9).saturating_mul(0x4000),
+                (6, 12) => rows_of(14),
+                (6, 14) => rows_of(11),
+                (7, 12) => rows_of(10),
+                (7, 14) => rows_of(9),
+                _ => return None,
+            }
+        };
+        (need > 0).then_some((at, need))
+    }
+}
+
 /// Where the main raw data of the TIFF-based file of `len` bytes lies:
 /// of the images its directories name with a NewSubfileType of 0 (or
 /// none), the one of the most bytes, as a NEF's raw, a CR2's fourth
@@ -430,7 +484,7 @@ fn walk(
             continue;
         };
         let (mut subfile, mut offsets, mut counts) = (0, None, None);
-        let mut rw2_offset = None;
+        let mut pana = Rw2::default();
         for (i, entry) in entries.as_chunks::<12>().0.iter().enumerate() {
             let tag = u16_of(&entry[0..2], dir.little);
             if let Some(images) = images.as_deref_mut()
@@ -448,8 +502,18 @@ fn walk(
                     STRIP_COUNTS | TILE_COUNTS => {
                         counts = numbers_of(&dir, entry, &mut piece, images)
                     }
-                    RW2_RAW_DATA_OFFSET if rw2 && dir.kind == Kind::Chain => {
-                        rw2_offset = numbers_of(&dir, entry, &mut piece, images)
+                    RW2_RAW_DATA_OFFSET | RW2_WIDTH | RW2_HEIGHT | RW2_BITS | RW2_FORMAT
+                        if rw2 && dir.kind == Kind::Chain =>
+                    {
+                        let value = numbers_of(&dir, entry, &mut piece, images)
+                            .and_then(|v| v.first().copied());
+                        match tag {
+                            RW2_RAW_DATA_OFFSET => pana.raw_data_offset = value,
+                            RW2_WIDTH => pana.width = value.unwrap_or(0),
+                            RW2_HEIGHT => pana.height = value.unwrap_or(0),
+                            RW2_BITS => pana.bits = value.unwrap_or(0),
+                            _ => pana.format = value.unwrap_or(0),
+                        }
                     }
                     _ => {}
                 }
@@ -529,14 +593,20 @@ fn walk(
                 queue.extend(note_dirs(&dir, value_at, &mut piece));
             }
         }
-        // A Panasonic DC-S1R's StripOffsets is 0xFFFFFFFF, beside a real
-        // StripByteCounts: the raw data is where its RawDataOffset says.
-        if let (Some(images), Some(offsets), Some(counts)) =
-            (images.as_deref_mut(), rw2_offset.or(offsets), counts)
+        // An RW2's lists are not to be believed: a DC-S1R's StripOffsets
+        // is 0xFFFFFFFF, and rawler reads no body's StripByteCounts.
+        if rw2 {
+            if let Some(images) = images.as_deref_mut()
+                && dir.kind == Kind::Chain
+                && let Some(raw) = pana.raw_data(offsets.and_then(|v| v.first().copied()), len)
+            {
+                images.found.push((0, vec![raw]));
+            }
+        } else if let (Some(images), Some(offsets), Some(counts)) =
+            (images.as_deref_mut(), offsets, counts)
             && offsets.len() == counts.len()
         {
-            // A piece of no length names nothing (a Panasonic RW2's
-            // StripByteCounts are 0, its StripOffsets anything).
+            // A piece of no length names nothing.
             let pieces: Vec<_> = offsets
                 .iter()
                 .zip(&counts)

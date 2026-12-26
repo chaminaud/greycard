@@ -43,7 +43,9 @@ pub const BAND: usize = 4;
 pub const GAP: usize = 8;
 pub const OUTER: usize = 8;
 
-/// The sectors round the hole's middle that each have a step. Their
+/// The sectors round the hole's middle that each have a step; where
+/// the hole is at the frame's edge, equal parts of the edge it has
+/// ([`along`]). Their
 /// mean is shrunk by how they scatter (see [`RESOLVED`]), so there must
 /// be enough of them for the scatter to say how well the mean is
 /// known: with eight, a fill that kept the picture's own texture could
@@ -317,25 +319,47 @@ fn read(
             None
         }
     };
-    let mut counts = [[0usize; SECTORS]; 2];
-    let mut middles = [(0.0f64, 0.0f64); SECTORS];
-    for i in 0..w * h {
-        if let Some(inside) = side(i) {
-            let at = place(origin.0 + i % w, origin.1 + i / w);
-            let s = sector(at);
-            counts[usize::from(inside)][s] += 1;
-            if inside {
-                middles[s].0 += at.0;
-                middles[s].1 += at.1;
+    let place_at = |i: usize| place(origin.0 + i % w, origin.1 + i / w);
+    // The band's pixels in a sector on each side, the fill's middle in
+    // each, and the sectors that count.
+    let share = |sector_of: &dyn Fn(usize) -> usize| {
+        let mut counts = [[0usize; SECTORS]; 2];
+        let mut middles = [(0.0f64, 0.0f64); SECTORS];
+        for i in 0..w * h {
+            if let Some(inside) = side(i) {
+                let at = place_at(i);
+                let s = sector_of(i);
+                counts[usize::from(inside)][s] += 1;
+                if inside {
+                    middles[s].0 += at.0;
+                    middles[s].1 += at.1;
+                }
             }
         }
+        let totals = counts.map(|c| c.iter().sum::<usize>() as f64);
+        let counted: Vec<usize> = (0..SECTORS)
+            .filter(|&s| {
+                (0..2).all(|side| {
+                    counts[side][s] > 0 && counts[side][s] as f64 >= SHARE * totals[side]
+                })
+            })
+            .collect();
+        (counts, middles, counted)
+    };
+    let (mut counts, mut middles, mut counted) = share(&|i| sector(place_at(i)));
+    // A hole at the frame's edge has no picture on that side: its
+    // sectors there are absent, not in doubt, so the edge it does have
+    // is shared out among all of them.
+    let mut open = None;
+    if counted.len() < COUNTED && at_border(hole, w, h) {
+        let angle = |i: usize| {
+            let (u, v) = place_at(i);
+            v.atan2(u)
+        };
+        let of = along(&inner, &outer, w, h, &angle);
+        (counts, middles, counted) = share(&|i| usize::from(of[i]));
+        open = Some(of);
     }
-    let totals = counts.map(|c| c.iter().sum::<usize>() as f64);
-    let counted: Vec<usize> = (0..SECTORS)
-        .filter(|&s| {
-            (0..2).all(|side| counts[side][s] > 0 && counts[side][s] as f64 >= SHARE * totals[side])
-        })
-        .collect();
     if counted.len() < COUNTED {
         return Err(Some(format!(
             "{} of its {SECTORS} sectors have band enough to compare",
@@ -359,7 +383,8 @@ fn read(
             let at = place(origin.0 + i % w, origin.1 + i / w);
             let from = if inside { fill } else { image };
             let z = std::array::from_fn(|k| f64::from(to_linear(from.data[i * 3 + k])));
-            Some((inside, sector(at), at, z))
+            let s = open.as_ref().map_or_else(|| sector(at), |of| of[i].into());
+            Some((inside, s, at, z))
         })
         .collect();
     // Each counted sector's level and step are parameters `TILT +
@@ -591,6 +616,73 @@ fn read(
     })
 }
 
+/// Whether `hole` reaches the `w` × `h` window's border, which it does
+/// only at the frame's own or against what the crop hides.
+fn at_border(hole: &[f32], w: usize, h: usize) -> bool {
+    let row = |y: usize| hole[y * w..(y + 1) * w].iter().any(|&m| m > 0.0);
+    row(0) || row(h - 1) || (0..h).any(|y| hole[y * w] > 0.0 || hole[(y + 1) * w - 1] > 0.0)
+}
+
+/// The sector of each of the band's pixels where the hole's edge does
+/// not close round it: the fill's side (`inner`) shared out in equal
+/// parts by `angle` round the hole's middle, begun past the widest
+/// angle that holds none of it, and the picture's (`outer`) by the
+/// nearest of the fill's. Any other pixel's is not to be read.
+fn along(
+    inner: &[bool],
+    outer: &[bool],
+    w: usize,
+    h: usize,
+    angle: &dyn Fn(usize) -> f64,
+) -> Vec<u8> {
+    let mut order: Vec<(f64, usize)> = (0..w * h)
+        .filter(|&i| inner[i])
+        .map(|i| (angle(i), i))
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let n = order.len();
+    let gap = |k: usize| {
+        let before = if k == 0 {
+            order[n - 1].0 - 2.0 * PI
+        } else {
+            order[k - 1].0
+        };
+        order[k].0 - before
+    };
+    let first = (0..n)
+        .max_by(|&a, &b| gap(a).total_cmp(&gap(b)))
+        .unwrap_or(0);
+    const NONE: u8 = u8::MAX;
+    let mut of = vec![NONE; w * h];
+    for k in 0..n {
+        of[order[(first + k) % n].1] = (k * SECTORS / n) as u8;
+    }
+    // Out from the fill's side a pixel at a time, as far as the
+    // picture's reaches.
+    let mut front: Vec<usize> = order.iter().map(|o| o.1).collect();
+    front.sort_unstable();
+    for _ in 0..GAP + OUTER {
+        let mut next = Vec::new();
+        for &i in &front {
+            let (x, y) = (i % w, i / w);
+            for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                    let j = ny * w + nx;
+                    if of[j] == NONE {
+                        of[j] = of[i];
+                        next.push(j);
+                    }
+                }
+            }
+        }
+        front = next;
+    }
+    for (o, _) in of.iter_mut().zip(outer).filter(|(o, _)| **o == NONE) {
+        *o = 0;
+    }
+    of
+}
+
 /// A box of a window: the hole's box grown by a reach, held to the
 /// window.
 pub(super) struct Crop {
@@ -620,6 +712,16 @@ impl Crop {
             height: y1 - y0 + 1,
             stride: width,
         })
+    }
+
+    /// The part of the box from `at` in it, `width` × `height`.
+    pub(super) fn part(&self, at: (usize, usize), width: usize, height: usize) -> Crop {
+        Crop {
+            origin: (self.origin.0 + at.0, self.origin.1 + at.1),
+            width,
+            height,
+            stride: self.stride,
+        }
     }
 
     /// The window's index of the box's pixel `i`.
@@ -942,6 +1044,70 @@ mod tests {
             }
             let v = to_linear(out.at(120, 90)[0]);
             assert!((v - near).abs() < 2e-4, "{f}: {v}");
+        }
+    }
+
+    /// The holes at the frame's four corners and along its four edges,
+    /// `deep` deep: picture on one or two sides only.
+    fn open_holes(deep: f32) -> Vec<(&'static str, Vec<f32>)> {
+        let (r, b) = (W as f32 - 1.0, H as f32 - 1.0);
+        let of = |f: &dyn Fn(f32, f32) -> bool| -> Vec<f32> {
+            (0..W * H)
+                .map(|i| f32::from(u8::from(f((i % W) as f32, (i / W) as f32))))
+                .collect()
+        };
+        // Wedges as a turned frame leaves them, longer than deep.
+        let wedge = |x: f32, y: f32| x / 3.0 + y < deep;
+        vec![
+            ("top left", of(&wedge)),
+            ("top right", of(&|x, y| wedge(r - x, y))),
+            ("bottom left", of(&|x, y| wedge(x, b - y))),
+            ("bottom right", of(&|x, y| wedge(r - x, b - y))),
+            ("top", of(&|_, y| y < deep)),
+            ("left", of(&|x, _| x < deep)),
+            ("bottom", of(&|_, y| b - y < deep)),
+            ("right", of(&|x, _| r - x < deep)),
+        ]
+    }
+
+    /// A fill at a frame's corner or edge, with picture on one side of
+    /// it only, is brought to the picture's level as one in the middle
+    /// is, on a graded sky under grain.
+    #[test]
+    fn a_fill_at_the_frames_edge_comes_back_to_the_picture() {
+        let sky = picture(|x, y| 0.3 + 0.0003 * x + 0.0002 * y);
+        for (name, hole) in open_holes(50.0) {
+            let truth = Rgbf::new(
+                W,
+                H,
+                (0..W * H * 3)
+                    .map(|i| to_srgb(to_linear(sky.data[i]) * grain_of(i / 3, 1, 0.02)))
+                    .collect(),
+            );
+            let fill = fill_of(&sky, &hole, |v, _| v * 0.9);
+            let (out, gains) = matched(&truth, &hole, &fill);
+            assert!(gains.is_some(), "{name}: left as it was");
+            let (off, _) = change(&out, &sky, |x, y| hole[y * W + x] > 0.0);
+            assert!(off.abs() < 0.02, "{name}: {off} off");
+        }
+    }
+
+    /// And one already at the picture's level, under its own grain, or
+    /// over a sky whose edge runs into a darker hill, moves by little.
+    #[test]
+    fn a_right_fill_at_the_frames_edge_moves_little() {
+        let sky = |x: f32, y: f32| 0.3 + 0.0003 * x + 0.0002 * y;
+        let hill = |x: f32, y: f32| if x > 150.0 { 0.06 } else { sky(x, y) };
+        for (name, hole) in open_holes(50.0) {
+            for ground in [&sky as &dyn Fn(f32, f32) -> f32, &hill] {
+                let truth =
+                    picture(|x, y| ground(x, y) * grain_of(y as usize * W + x as usize, 1, 0.02));
+                let fill =
+                    picture(|x, y| ground(x, y) * grain_of(y as usize * W + x as usize, 2, 0.02));
+                let (out, _) = matched(&truth, &hole, &fill);
+                let (moved, _) = change(&out, &fill, |x, y| hole[y * W + x] > 0.0);
+                assert!(moved.abs() < 0.01, "{name}: moved by {moved}");
+            }
         }
     }
 

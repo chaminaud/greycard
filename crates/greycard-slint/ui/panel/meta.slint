@@ -125,6 +125,10 @@ export component MetaSection inherits Section {
     /// a geotag or Paste position; empty for none, Mixed where two
     /// differ.
     in property <string> frame-position;
+    /// The artist and the copyright the frames chosen have in their own
+    /// files: read-only, and empty or Mixed as the position is.
+    in property <string> frame-author;
+    in property <string> frame-copyright;
     /// The fields' texts and which were typed in since they were last
     /// put out or sent; the window's own, so a click on a frame can
     /// send them first (`commit-texts` in app.slint).
@@ -397,6 +401,26 @@ export component MetaSection inherits Section {
     if root.frame-position != "": FieldName { text: @tr("metadata" => "Position"); }
     if root.frame-position != "": Text {
         text: root.frame-position;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    // The name and the notice in the files' own EXIF, read-only. What
+    // Settings writes into every export instead is not said here.
+    if root.frame-author != "": Rectangle { height: Theme.space-1; }
+    // METADATA section: the read-only line of the camera's author name
+    if root.frame-author != "": FieldName { text: @tr("Author"); }
+    if root.frame-author != "": author-text := Text {
+        text: root.frame-author;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if root.frame-copyright != "": Rectangle { height: Theme.space-1; }
+    // METADATA section: the read-only line of the camera's copyright
+    if root.frame-copyright != "": FieldName { text: @tr("Copyright"); }
+    if root.frame-copyright != "": copyright-text := Text {
+        text: root.frame-copyright;
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         wrap: word-wrap;

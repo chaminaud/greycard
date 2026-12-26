@@ -41,6 +41,19 @@ fn go(
     round: &mut Round,
     hold: &dyn Hold,
 ) -> Outcome {
+    go_with(&mut Ai::new(), input, edit, base, gpu, round, hold)
+}
+
+/// [`go`] with the worker's models `ai`.
+fn go_with(
+    ai: &mut Ai,
+    input: &Input,
+    edit: &Edit,
+    base: &mut Option<FrameKept>,
+    gpu: &mut Option<greycard_gpu::Context>,
+    round: &mut Round,
+    hold: &dyn Hold,
+) -> Outcome {
     let deliver: Deliver = Arc::new(|_| {});
     develop_round(
         input,
@@ -48,7 +61,7 @@ fn go(
         0,
         1,
         base,
-        &mut Ai::new(),
+        ai,
         (None, None),
         gpu,
         &deliver,
@@ -462,6 +475,113 @@ fn a_room_decline_in_a_drags_walk_leaves_the_quick_print() {
         "the device asked for the frame's own, the CPU's the quick one"
     );
     assert!(round.quick.is_some(), "the settle follows");
+    assert!(gpu.is_some(), "a decline keeps the device");
+}
+
+/// A card short of the film's print with a model's session kept on it
+/// has the idle sessions let go, whichever of the worker's models keeps
+/// them, and prints on the card. One in use, on another thread or by a
+/// merge, or a UNet being opened, is left, and every other with it, and
+/// the CPU prints; so does it where the card is short still once they
+/// went, or offers less than the print whatever goes. With room nothing
+/// goes.
+#[test]
+fn a_film_short_of_the_card_has_the_idle_models_let_go() {
+    use crate::ai::{Elsewhere, MergeRunning, set_free_by_test};
+    use greycard_ai::Provider;
+    const GIB: u64 = 1 << 30;
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the film short of the card beside a kept model");
+        return;
+    };
+    let (input, full, _) = frame();
+    let need =
+        greycard_gpu::Context::film_print_bytes(full.0, full.1) + greycard_ai::remove::CARD_MARGIN;
+    let mut gpu = Some(ctx);
+    // A model holding a session of the test's on the card, or none.
+    let ai = |held: bool| {
+        let mut ai = Ai::for_test(
+            greycard_ai::Store::at("no-store"),
+            vec![Provider::WebGpu, Provider::Cpu],
+        );
+        ai.freed_by_test = if held { GIB } else { 0 };
+        ai
+    };
+    let mut print = |own: &mut Ai, free: &[u64]| {
+        take_prints();
+        set_free_by_test(Some(free.iter().map(|&f| Some(f)).collect()));
+        let out = go_with(
+            own,
+            &input,
+            &film_edit(0.0),
+            &mut None,
+            &mut gpu,
+            &mut Round::first(),
+            &NoHold,
+        );
+        set_free_by_test(None);
+        let last = take_prints().last().expect("a print").0;
+        (last, picture(&gpu, &out))
+    };
+    // Short, short once the ops' own sets went, and then with room.
+    let freed = [need - 1, need - 1, need];
+
+    let mut own = ai(true);
+    let (on, roomy) = print(&mut own, &[need]);
+    assert_eq!(on, Print::OnDevice);
+    assert!(own.holds_webgpu(), "kept where there is room");
+
+    // The walk's own, one lent to it, and an idle one on another thread.
+    for at in 0..3 {
+        let mut own = ai(at == 0);
+        own.lend_others(vec![None, Some(ai(at == 1))]);
+        let reducer = Arc::new(Mutex::new(ai(at == 2)));
+        own.set_elsewhere(vec![reducer.clone() as Arc<dyn Elsewhere>]);
+        let (on, made) = print(&mut own, &freed);
+        assert_eq!(on, Print::OnDevice, "kept at {at}");
+        assert!(made == roomy, "kept at {at}: the card's own print");
+        assert!(!own.holds_webgpu());
+        assert!(!own.take_others()[1].as_ref().unwrap().holds_webgpu());
+        assert!(!reducer.lock().unwrap().holds_webgpu());
+    }
+
+    // In use on another thread, its lock held for the run.
+    let mut own = ai(true);
+    let reducer = Arc::new(Mutex::new(ai(true)));
+    own.set_elsewhere(vec![reducer.clone() as Arc<dyn Elsewhere>]);
+    let running = reducer.lock().unwrap();
+    assert_eq!(print(&mut own, &freed).0, Print::OnCpu);
+    assert!(running.holds_webgpu() && own.holds_webgpu());
+    drop(running);
+
+    // A merge runs, whose sessions share the context.
+    let mut own = ai(true);
+    let merge = MergeRunning::new();
+    assert_eq!(print(&mut own, &freed).0, Print::OnCpu);
+    assert!(own.holds_webgpu());
+    drop(merge);
+
+    // A UNet is being opened ahead of a removal, in the same context.
+    let mut own = ai(true);
+    greycard_ai::remove::while_unet_opens_by_test(|| {
+        assert_eq!(print(&mut own, &freed).0, Print::OnCpu);
+        assert!(own.holds_webgpu(), "kept beside the UNet's opening");
+    });
+    assert_eq!(print(&mut own, &freed).0, Print::OnDevice, "opened or not");
+    assert!(!own.holds_webgpu());
+
+    // Short still once they went; and nothing held to let go.
+    let mut own = ai(true);
+    assert_eq!(print(&mut own, &[need - 1]).0, Print::OnCpu);
+    assert!(!own.holds_webgpu());
+    assert_eq!(print(&mut own, &freed).0, Print::OnCpu);
+
+    // A budget under the print: what we hold goes for nothing.
+    let mut own = ai(true);
+    own.free_memory_by_test = Some(need - 1);
+    own.budget_by_test = Some(need - 1);
+    assert_eq!(print(&mut own, &freed).0, Print::OnCpu);
+    assert!(own.holds_webgpu());
     assert!(gpu.is_some(), "a decline keeps the device");
 }
 

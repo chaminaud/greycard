@@ -161,7 +161,7 @@ fn listed_with_lens_on(
     let fresh = state.borrow().window.fresh();
     let held = files
         .iter()
-        .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), fresh))
+        .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &fresh))
         .collect();
     crate::panel::browser::open_loaded(&state, &app, &worker, files.clone(), held, false, 0);
     crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
@@ -254,7 +254,7 @@ fn frames_listed_with_the_lens_switch_off_follow_it_on() {
         let fresh = state.borrow().window.fresh();
         let held = files
             .iter()
-            .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), fresh))
+            .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &fresh))
             .collect();
         crate::panel::browser::open_loaded(&state, &app, &worker, files.clone(), held, false, 0);
     }
@@ -309,7 +309,7 @@ fn a_read_out_across_the_lens_switch_lands_as_it_says_now() {
     let (dir, files, app, state, _worker, _) = listed_with_lens_on("lens-read-out");
     let read_before = greycard_edit_io::on_disk::fresh_sidecar(
         &files[3],
-        greycard_edit_io::on_disk::Fresh { lens: true },
+        &greycard_edit_io::on_disk::Fresh::lens(true),
     );
     flip_lens_on_new(&app, false);
     let mut st = state.borrow_mut();
@@ -407,18 +407,414 @@ fn a_copy_taken_whole_after_the_flip_starts_as_the_switch_says() {
     let mut st = state.borrow_mut();
     let mut copy = greycard_edit_io::on_disk::fresh_sidecar(
         &files[3],
-        greycard_edit_io::on_disk::Fresh { lens: true },
+        &greycard_edit_io::on_disk::Fresh::lens(true),
     );
     crate::rows::held_start(&st, 3, &mut copy);
     assert!(!copy.line.current().lens.enabled);
     st.sidecars[3] = greycard_edit_io::on_disk::fresh_sidecar(
         &files[3],
-        greycard_edit_io::on_disk::Fresh { lens: true },
+        &greycard_edit_io::on_disk::Fresh::lens(true),
     );
     crate::sidecars::taken_from_disk(&mut st, 3);
     assert!(!st.sidecars[3].line.current().lens.enabled);
     assert!(!st.sidecars[3].line.recorded());
     drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// `listed_with_lens_on` with a store of two presets, each in the list:
+/// "Soft" of AgX and a contrast, and "Hard" of another contrast.
+fn listed_with_presets(
+    name: &str,
+) -> (
+    crate::testing::Scratch,
+    Vec<PathBuf>,
+    App,
+    Rc<Shared>,
+    Rc<Worker>,
+    greycard_edit::preset::Store,
+) {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on(name);
+    let store = greycard_edit::preset::Store::at(dir.join("presets"));
+    store.save(&contrasted("Soft", 1.3, true)).unwrap();
+    store.save(&contrasted("Hard", 1.8, false)).unwrap();
+    let mut st = state.borrow_mut();
+    st.develop.preset_store = Some(store.clone());
+    crate::panel::assets::refresh_presets(&mut st, &app);
+    drop(st);
+    (dir, files, app, state, worker, store)
+}
+
+/// A preset of Light at `contrast`, and of AgX when asked.
+fn contrasted(name: &str, contrast: f32, agx: bool) -> greycard_edit::Preset {
+    use greycard_edit::Section;
+    let mut edit = greycard_edit::Edit::default();
+    edit.light.tone.contrast = contrast;
+    let mut sections = vec![Section::Light];
+    if agx {
+        edit.display_curve = greycard_edit::DisplayCurve::Agx;
+        sections.push(Section::DisplayCurve);
+    }
+    greycard_edit::Preset::from_edit(name, &edit, &sections)
+}
+
+/// The default preset chosen by its name in the Settings row, through
+/// the row's own callback, and the frame on screen shown as it says.
+fn choose_default(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>, name: &str) {
+    let names = app.get_default_preset_names();
+    let at = (0..names.row_count())
+        .position(|i| names.row_data(i).unwrap() == name)
+        .unwrap_or_else(|| panic!("{name} in the row"));
+    app.set_default_preset_index(at as i32);
+    app.invoke_default_preset_chosen(at as i32);
+    show_settled(app, state, worker);
+}
+
+fn show_settled(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
+    let mut st = state.borrow_mut();
+    crate::panel::history::show_settled_pending(&mut st, app, worker);
+}
+
+/// Each frame's contrast, and whether it holds a recorded state.
+fn contrasts(state: &Rc<Shared>) -> Vec<(f32, bool)> {
+    let st = state.borrow();
+    st.sidecars
+        .iter()
+        .map(|s| (s.current().light.tone.contrast, s.line.recorded()))
+        .collect()
+}
+
+/// Whether frame `f` carries the edited mark, by its sidecar.
+fn edited(state: &Rc<Shared>, f: usize) -> bool {
+    let st = state.borrow();
+    greycard_library::develop_marks(&st.sidecars[f], &st.files[f], None).0
+}
+
+/// The row on the sheet's Editing page: none first, then the store's
+/// presets; one chosen there is held by its key, shown as chosen, and
+/// taken by the frames.
+#[test]
+fn the_default_preset_is_chosen_on_the_editing_page() {
+    use slint::platform::Key;
+    let (dir, _files, app, state, _worker, _) = listed_with_presets("default-row");
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    open_page(&app, "Editing");
+    crate::testing::settle(&app);
+    let names = app.get_default_preset_names();
+    let names: Vec<_> = (0..names.row_count())
+        .map(|i| names.row_data(i).unwrap().to_string())
+        .collect();
+    assert_eq!(names, [&crate::i18n::text("None"), "Hard", "Soft"]);
+    assert_eq!(app.get_default_preset_index(), 0);
+    let row = crate::testing::all_by_id(&app, "SettingsSheet::default-preset")
+        .into_iter()
+        .next()
+        .expect("the row");
+    row.invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    for _ in 0..2 {
+        crate::testing::press(&app, Key::DownArrow);
+    }
+    crate::testing::press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_default_preset_index(), 2);
+    assert_eq!(state.borrow().window.default_preset, "soft.gcp");
+    assert_eq!(contrasts(&state)[3], (1.3, false));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The default preset chosen, chosen otherwise, and taken off: every
+/// raw nobody developed follows, the open one and a rated one too, with
+/// nothing recorded, marked, or written; an edited one keeps its own.
+#[test]
+fn unedited_frames_follow_the_default_preset_and_an_edited_one_does_not() {
+    use greycard_edit::DisplayCurve;
+    let (dir, files, app, state, worker, _) = listed_with_presets("default-follow");
+    let rated = std::fs::read(Sidecar::path_in(&files[2], Placement::Beside)).unwrap();
+    let plain = greycard_edit::Edit::default().light.tone.contrast;
+    for (name, contrast) in [("Soft", 1.3), ("Hard", 1.8), ("None", plain)] {
+        let name = if name == "None" {
+            crate::i18n::text("None")
+        } else {
+            name.to_string()
+        };
+        choose_default(&app, &state, &worker, &name);
+        let want = [
+            (contrast, false),
+            (plain, true),
+            (contrast, false),
+            (contrast, false),
+        ];
+        assert_eq!(contrasts(&state), want, "{name}");
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.light.tone.contrast, contrast, "the panel");
+        let curve = st.develop.edit.display_curve;
+        assert_eq!(curve == DisplayCurve::Agx, contrast == 1.3);
+        assert_eq!(
+            st.sidecars[1].current().display_curve,
+            DisplayCurve::Channels
+        );
+        drop(st);
+        for f in [0, 2, 3] {
+            assert!(!edited(&state, f), "{name}: frame {f} is unedited");
+        }
+        assert!(edited(&state, 1));
+    }
+    assert!(Sidecar::find(&files[0]).is_none(), "nothing written");
+    assert!(Sidecar::find(&files[3]).is_none(), "nothing written");
+    assert_eq!(
+        std::fs::read(Sidecar::path_in(&files[2], Placement::Beside)).unwrap(),
+        rated
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The first change records the whole start under it, on the disk too:
+/// the default preset taken off, the frame keeps what it was, is
+/// edited, and its Reset to Original goes back to the start it had,
+/// where it is unedited again.
+#[test]
+fn a_first_change_keeps_the_default_preset_and_reset_goes_back_to_it() {
+    use crate::panel::reset;
+    let (dir, files, app, state, worker, _) = listed_with_presets("default-reset");
+    choose_default(&app, &state, &worker, "Soft");
+    let start = state.borrow().sidecars[0].current().clone();
+    assert!(reset::at_original(&state.borrow(), 0), "nothing to reset");
+    app.set_exposure(0.8);
+    {
+        let mut st = state.borrow_mut();
+        let edit = crate::panel::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+        crate::panel::edit::save_edit(&mut st, edit);
+    }
+    crate::testing::settle(&app);
+    choose_default(&app, &state, &worker, &crate::i18n::text("None"));
+    assert_eq!(contrasts(&state)[0], (1.3, true), "its own from then on");
+    assert_eq!(state.borrow().sidecars[0].current().light.exposure, 0.8);
+    assert!(edited(&state, 0));
+    let mut st = state.borrow_mut();
+    crate::panel::saves::save_for(&mut st, &[0], None);
+    assert!(crate::panel::saves::finish(&mut st, None));
+    let read = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+    assert_eq!(read.noted_start(None), Some(&start));
+    assert_eq!(reset::original_of(&st, 0), Some(start.clone()));
+    assert_eq!(reset::reset_onto(&mut st, &app, &worker, &[0]), [0]);
+    assert_eq!(st.sidecars[0].current(), &start);
+    drop(st);
+    assert!(!edited(&state, 0), "at its start, unedited");
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A line whose first state is no start (a merge's, a raw tool's file)
+/// is reset to the frame's start by the settings, the default preset in
+/// it, and is unedited there, whatever the setting says after.
+#[test]
+fn a_reset_with_no_start_known_takes_the_default_preset() {
+    use crate::panel::reset;
+    let (dir, _files, app, state, worker, _) = listed_with_presets("default-reset-made");
+    let mut made = greycard_edit::Edit::default();
+    made.light.exposure = 0.7;
+    state.borrow_mut().sidecars[1].line = greycard_edit::Line::of(made, 0).unwrap();
+    choose_default(&app, &state, &worker, "Soft");
+    {
+        let mut st = state.borrow_mut();
+        assert!(!reset::at_original(&st, 1));
+        assert_eq!(reset::reset_onto(&mut st, &app, &worker, &[1]), [1]);
+        assert_eq!(st.sidecars[1].current().light.tone.contrast, 1.3);
+        assert_eq!(st.sidecars[1].current().light.exposure, 0.0);
+    }
+    choose_default(&app, &state, &worker, &crate::i18n::text("None"));
+    assert_eq!(contrasts(&state)[1], (1.3, true));
+    assert!(!edited(&state, 1), "at its start, unedited");
+    assert!(reset::at_original(&state.borrow(), 1));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An open edited frame that knows no start has its Original made by the
+/// settings: the one kept for `\` goes when the default changes.
+#[test]
+fn the_original_kept_follows_the_default_preset() {
+    use crate::panel::original::start_of;
+    let (dir, _files, app, state, worker, _) = listed_with_presets("default-original");
+    let mut made = greycard_edit::Edit::default();
+    made.light.exposure = 0.7;
+    state.borrow_mut().sidecars[1].line = greycard_edit::Line::of(made, 0).unwrap();
+    open_lens(&app, &state, &worker, 1);
+    let contrast = |state: &Rc<Shared>| {
+        start_of(&mut state.borrow_mut())
+            .unwrap()
+            .light
+            .tone
+            .contrast
+    };
+    let plain = greycard_edit::Edit::default().light.tone.contrast;
+    assert_eq!(contrast(&state), plain);
+    choose_default(&app, &state, &worker, "Soft");
+    assert_eq!(contrasts(&state)[1], (plain, true), "the edit its own");
+    assert_eq!(contrast(&state), 1.3);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A new version from the original starts at the default preset, and is
+/// unedited there.
+#[test]
+fn a_version_from_the_original_starts_at_the_default_preset() {
+    let (dir, _files, app, state, worker, _) = listed_with_presets("default-version");
+    choose_default(&app, &state, &worker, "Soft");
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true));
+    crate::panel::versions::new_version(&state, &app, &worker, true, false);
+    let st = state.borrow();
+    let line = &st.sidecars[1].versions[0].line;
+    assert_eq!(line.current().light.tone.contrast, 1.3);
+    assert_eq!(
+        st.sidecars[1].current().light.exposure,
+        0.5,
+        "the file's own"
+    );
+    let marks = greycard_library::version_marks(
+        &st.sidecars[1],
+        Some(&st.sidecars[1].versions[0].id),
+        &st.files[1],
+        None,
+    );
+    assert!(!marks.0, "unedited");
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The default preset goes with its file: moved to a group and the
+/// group renamed it is the same one; saved over, the frames take what it
+/// holds now; its file gone behind our back, they start plain, the
+/// setting kept, and the row says the name; removed here, the setting
+/// is none again.
+#[test]
+fn the_default_preset_goes_with_its_file() {
+    let (dir, _files, app, state, worker, store) = listed_with_presets("default-file");
+    choose_default(&app, &state, &worker, "Soft");
+    let row = |state: &Rc<Shared>, name: &str| {
+        let st = state.borrow();
+        let at = st
+            .develop
+            .presets
+            .iter()
+            .position(|e| e.preset.name == name);
+        at.expect("in the list") as i32
+    };
+    let shown = |app: &App| {
+        let at = app.get_default_preset_index() as usize;
+        app.get_default_preset_names().row_data(at).unwrap()
+    };
+    let key = |state: &Rc<Shared>| state.borrow().window.default_preset.clone();
+    app.invoke_preset_moved(row(&state, "Soft"), -1);
+    app.set_preset_group_sheet_name("Mine".into());
+    app.invoke_preset_group_sheet_done();
+    assert_eq!(key(&state), "Mine/soft.gcp");
+    app.invoke_preset_group_rename("Mine".into());
+    app.set_preset_group_sheet_name("Ours".into());
+    app.invoke_preset_group_sheet_done();
+    assert_eq!(key(&state), "Ours/soft.gcp");
+    assert_eq!(shown(&app), "Soft");
+    assert_eq!(contrasts(&state)[3], (1.3, false));
+
+    store.save(&contrasted("Soft", 1.6, false)).unwrap();
+    let refresh = || {
+        crate::panel::assets::refresh_presets(&mut state.borrow_mut(), &app);
+        show_settled(&app, &state, &worker);
+    };
+    refresh();
+    assert_eq!(contrasts(&state)[3], (1.6, false), "saved over");
+
+    let path = store.path_of("Ours/soft.gcp").unwrap();
+    let away = dir.join("away.gcp");
+    greycard_core::testing::rename_retry(&path, &away);
+    refresh();
+    let plain = greycard_edit::Edit::default().light.tone.contrast;
+    assert_eq!(contrasts(&state)[3], (plain, false), "gone");
+    assert_eq!(key(&state), "Ours/soft.gcp", "kept for its return");
+    assert_eq!(shown(&app), "soft");
+    greycard_core::testing::rename_retry(&away, &path);
+    refresh();
+    assert_eq!(contrasts(&state)[3], (1.6, false), "back");
+
+    app.invoke_preset_deleted(row(&state, "Soft"));
+    show_settled(&app, &state, &worker);
+    assert_eq!(key(&state), "");
+    assert_eq!(app.get_default_preset_index(), 0);
+    assert_eq!(contrasts(&state)[3], (plain, false));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A sync onto an unedited frame records its start, the default preset
+/// in it, under the step, and one from an unedited frame carries what
+/// the start gives it.
+#[test]
+fn a_sync_from_and_onto_an_unedited_frame_goes_by_the_default_preset() {
+    use greycard_edit::{DisplayCurve, Section};
+    let (dir, _files, app, state, worker, _) = listed_with_presets("default-sync");
+    choose_default(&app, &state, &worker, "Soft");
+    let sync = |from: usize, to: usize, section: Section| {
+        crate::panel::sync::sync_onto(
+            &mut state.borrow_mut(),
+            &app,
+            from,
+            &[to],
+            &greycard_edit::preset::Choice::whole(&[section]),
+            Default::default(),
+            &[],
+            |_, _| None,
+        );
+    };
+    let start = state.borrow().sidecars[3].current().clone();
+    sync(1, 3, Section::Grain);
+    // Frame 1's grain is the start's own, so nothing moved.
+    assert_eq!(contrasts(&state)[3], (1.3, false));
+    sync(1, 3, Section::DisplayCurve);
+    {
+        let st = state.borrow();
+        let s = &st.sidecars[3];
+        assert!(s.line.recorded());
+        assert_eq!(s.current().display_curve, DisplayCurve::Channels);
+        assert_eq!(s.current().light.tone.contrast, 1.3, "the rest its start's");
+        assert_eq!(s.noted_start(None), Some(&start));
+    }
+    assert!(edited(&state, 3));
+    sync(2, 1, Section::DisplayCurve);
+    {
+        let st = state.borrow();
+        let s = &st.sidecars[1];
+        assert_eq!(s.current().display_curve, DisplayCurve::Agx, "carried");
+        assert_eq!(s.current().light.exposure, 0.5, "the rest its own");
+        assert!(!st.sidecars[2].line.recorded(), "the source as it was");
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An export of the open frame rendered at a default preset's start,
+/// landing after the preset is taken off: recorded as rendered, the
+/// panel showing it, no step on leaving, and the frame still unedited.
+#[test]
+fn an_export_landing_after_the_default_preset_changes_is_no_edit() {
+    let (dir, files, app, state, worker, _) = listed_with_presets("default-export");
+    choose_default(&app, &state, &worker, "Soft");
+    let rendered = state.borrow().sidecars[0].current().clone();
+    choose_default(&app, &state, &worker, &crate::i18n::text("None"));
+    let written = dir.join("out").join("DSC_0000.jpg");
+    crate::panel::history::record_export(
+        &mut state.borrow_mut(),
+        &app,
+        &files[0],
+        &rendered,
+        None,
+        &written,
+        None,
+        Default::default(),
+    );
+    show_settled(&app, &state, &worker);
+    assert_eq!(contrasts(&state)[0], (1.3, true), "as rendered");
+    assert_eq!(state.borrow().develop.edit.light.tone.contrast, 1.3);
+    open_lens(&app, &state, &worker, 3);
+    assert!(state.borrow().sidecars[0].history.is_empty(), "no step");
+    assert!(!edited(&state, 0));
     crate::testing::remove_scratch(state, &dir);
 }
 

@@ -1169,11 +1169,23 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     // A line nobody developed holds no state (§724): the other copy's
     // line is the join, its start the newer's when neither has one.
     if !newer.recorded || !older.recorded {
-        let mut joined = if newer.recorded || !older.recorded {
-            newer.clone()
+        let (kept, other) = if newer.recorded || !older.recorded {
+            (newer, older)
         } else {
-            older.clone()
+            (older, newer)
         };
+        let mut joined = kept.clone();
+        // The exports of the start go with it: to the state with its
+        // edit, or, neither line having one, beside the other's own.
+        for records in records_of(other).filter(|r| !r.is_empty()) {
+            if joined.recorded {
+                joined.take_records(None, &other.current, records);
+            } else {
+                let (exports, handed) = (&mut joined.current_exports, &mut joined.current_handed);
+                add_records(exports, handed, records);
+                sort_records(exports, handed);
+            }
+        }
         joined.redo.clear();
         let held: HashSet<String> = joined.held_ids().into_iter().map(str::to_string).collect();
         joined.cleared = cleared.clone();
@@ -1687,6 +1699,7 @@ fn join_line(newer: &Line, older: &Line, host: Option<&str>, seen: bool) -> Line
     for state in states {
         joined.push_state(state);
     }
+    joined.join_start(newer, older);
 
     // The snapshots, by name, as §243 has it: one renamed on a copy is
     // kept under both names, the older copy's given an id of its own, so
@@ -4458,6 +4471,38 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// The exports of a frame nobody developed on one copy go with a join,
+    /// whichever copy is the newer: on the start of one developed on the
+    /// other, and beside the other's own where neither was.
+    #[test]
+    fn the_exports_of_a_start_join_the_other_copy() {
+        let export = |file: &str, at: u64| Exported {
+            file: file.into(),
+            at,
+            ..Exported::default()
+        };
+        let files = |e: &[Exported]| e.iter().map(|e| e.file.clone()).collect::<Vec<_>>();
+        let mut desk = Sidecar::default();
+        desk.line.record_export_of_start(export("/s/a.jpg", 1));
+        desk.line.record_export_of_start(export("/s/a.png", 3));
+        let mut developed = Sidecar::default();
+        developed.record(exposed(1.0));
+        let mut exported = Sidecar::default();
+        exported.line.record_export_of_start(export("/s/a.tif", 2));
+        for (a, b) in [(&desk, &developed), (&developed, &desk)] {
+            let j = join_line(&a.line, &b.line, None, true);
+            assert!(j.recorded());
+            assert_eq!(files(&j.history[0].exports), ["/s/a.jpg", "/s/a.png"]);
+            assert_eq!(j.last_export.map(|e| e.at), Some(3));
+        }
+        for (a, b) in [(&desk, &exported), (&exported, &desk)] {
+            let j = join_line(&a.line, &b.line, None, true);
+            assert!(!j.recorded());
+            let all = ["/s/a.jpg", "/s/a.tif", "/s/a.png"];
+            assert_eq!(files(&j.current_exports), all);
+        }
+    }
+
     /// The hand-overs of a raw join as its exports do, by the state they
     /// ride on, and one an older build's copy has dropped comes back
     /// from the other, once, whichever copy is the newer.
@@ -4741,6 +4786,9 @@ mod tests {
             hash: "0".into(),
             place: true,
             paths: true,
+            unturned: None,
+            said: None,
+            stood: None,
         };
         l.xmp = Some(mark.clone());
         l.turn_owed = None;

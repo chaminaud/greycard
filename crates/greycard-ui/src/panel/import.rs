@@ -103,6 +103,12 @@ pub(crate) const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_sec
 /// preset.
 const NONE: &str = "None";
 
+/// [`NONE`] as the window's language has it, for a preset picker's first
+/// row.
+pub(crate) fn no_preset() -> String {
+    crate::i18n::text(NONE)
+}
+
 fn path_text(p: &Option<PathBuf>) -> slint::SharedString {
     p.as_deref().map(tilde).unwrap_or_default().into()
 }
@@ -287,6 +293,7 @@ fn options(st: &State, app: &App) -> Option<Options> {
         subfolder: app.get_import_subfolder().to_string(),
         name: app.get_import_name().to_string(),
         preset,
+        fresh: st.window.fresh(),
         backup: st.import.backup.clone(),
         library: st.views.index_path.clone(),
         verify: app.get_import_verify(),
@@ -483,6 +490,7 @@ pub(crate) fn preview(
         subfolder,
         name,
         preset: None,
+        fresh: Default::default(),
         backup: None,
         library: None,
         placement: None,
@@ -863,9 +871,8 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
         .chain(names.clone())
         .collect();
-    let labels: Vec<slint::SharedString> = std::iter::once(crate::i18n::text(NONE).into())
-        .chain(names)
-        .collect();
+    let labels: Vec<slint::SharedString> =
+        std::iter::once(no_preset().into()).chain(names).collect();
     let index = keys
         .iter()
         .position(|k| *k == app.get_import_preset())
@@ -1416,6 +1423,7 @@ pub(crate) fn headless(opts: Options, preset: Option<&str>) -> Result<std::proce
         destination: import::resolve(&opts.destination),
         backup: opts.backup.as_deref().map(import::resolve),
         preset,
+        fresh: crate::settings::Shared::load().fresh(preset::Store::user().as_ref()),
         profiles: greycard_edit_io::profiles::list(),
         ..opts
     };
@@ -1479,6 +1487,7 @@ mod tests {
             total: 0,
             date_seq: 1,
             folder: String::new(),
+            title: String::new(),
         }
     }
 
@@ -1490,6 +1499,7 @@ mod tests {
             subfolder: String::new(),
             name: "{name}".into(),
             preset: None,
+            fresh: Default::default(),
             backup: backup.map(Path::to_path_buf),
             library: None,
             placement: None,

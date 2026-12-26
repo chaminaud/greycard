@@ -319,7 +319,7 @@ pub fn stamped(
 /// The companions the sheet found ([`stamped`]) as the confirm takes
 /// them: none listed as a frame of its own since (in `listed`), and each
 /// whose size or time changed since asked again
-/// ([`greycard_edit_io::ours::export_of`]), so a JPEG written over with
+/// ([`greycard_library::pairs::stays`]), so a JPEG written over with
 /// an export of ours while the sheet was open stays.
 pub fn still_companions(
     found: HashMap<PathBuf, Vec<(PathBuf, Stamp)>>,
@@ -332,9 +332,7 @@ pub fn still_companions(
             let with: Vec<PathBuf> = with
                 .into_iter()
                 .filter(|(c, _)| !listed.contains(c))
-                .filter(|(c, then)| {
-                    stamp(c) == *then || !greycard_edit_io::ours::export_of(&raw, c)
-                })
+                .filter(|(c, then)| stamp(c) == *then || !greycard_library::pairs::stays(&raw, c))
                 .map(|(c, _)| c)
                 .collect();
             (raw, with)
@@ -824,6 +822,25 @@ pub(crate) mod known {
         ["P.CR3", "Q.CR3", "R.CR3"].map(|n| dir.join(n))
     }
 
+    /// A shoot with a retouched export: `P.jpg`, recorded by `P.CR3`'s
+    /// sidecar as an export there and written over since by a program
+    /// that drops our mark; `Q.JPG`, the camera's, its raw exported into
+    /// another folder under the same name; and `R.JPG`, the camera's,
+    /// its raw with no sidecar. The raws.
+    pub(crate) fn retouched_shoot(dir: &Path) -> [PathBuf; 3] {
+        let raws = ["P.CR3", "Q.CR3", "R.CR3"].map(|n| dir.join(n));
+        for raw in &raws {
+            std::fs::write(raw, b"x").unwrap();
+        }
+        recorded_export(&raws[0], &dir.join("P.jpg"), b"P");
+        recorded_export(&raws[1], &dir.join("web").join("Q.jpg"), b"Q");
+        for name in ["P.jpg", "Q.JPG", "R.JPG"] {
+            std::fs::write(dir.join(name), exports::plain_jpeg()).unwrap();
+        }
+        set_times(dir, yesterday());
+        raws
+    }
+
     /// A library at `db` with `dirs` indexed, and its rows of them.
     pub(crate) fn indexed(
         db: &Path,
@@ -1287,6 +1304,70 @@ mod tests {
         greycard_render::testing::remove_dir_retry(&root);
     }
 
+    /// An export retouched in a program that drops our mark is neither
+    /// marked nor the bytes on record: a delete of its raw leaves it by
+    /// the record's name and folder, with the index's rows and without.
+    /// The camera's JPEG goes, its raw exported elsewhere or never.
+    #[test]
+    fn a_retouched_export_stays_when_its_raw_is_deleted() {
+        for by_index in [false, true] {
+            let root = scratch(if by_index {
+                "retouched-known"
+            } else {
+                "retouched"
+            });
+            let dir = root.join("shoot");
+            std::fs::create_dir_all(&dir).unwrap();
+            let raws = retouched_shoot(&dir);
+            let (lib, marks) = indexed(&root.join("library.sqlite"), &[&dir]);
+            let ok = allowed(std::slice::from_ref(&dir));
+            let found = companions_known(&raws, &[], false, by_index.then_some(&marks));
+            let p = plan_with(&raws, found, &ok);
+            assert!(p.refused.is_empty(), "{:?}", p.refused);
+            delete(&p, How::Permanent, &ok, never);
+            assert_eq!(all(&dir), ["P.jpg"], "by index: {by_index}");
+            drop(lib);
+            greycard_render::testing::remove_dir_retry(&root);
+        }
+    }
+
+    /// A `.dng` beside the camera's raw, exported and the export
+    /// retouched: a delete of the camera's raw, which the JPEG pairs with
+    /// by name, or of both raws, leaves it, with the index's rows and
+    /// without, and when the export was written while the sheet was open.
+    #[test]
+    fn a_retouched_export_of_the_dng_stays_when_the_cameras_raw_is_deleted() {
+        use greycard_core::testing::exports;
+        for (by_index, both) in [(false, false), (false, true), (true, false), (true, true)] {
+            let root = scratch("retouched-dng");
+            let dir = root.join("shoot");
+            std::fs::create_dir_all(&dir).unwrap();
+            let raws = [dir.join("P.CR3"), dir.join("P.DNG")];
+            for raw in &raws {
+                std::fs::write(raw, b"x").unwrap();
+            }
+            let jpeg = dir.join("P.jpg");
+            std::fs::write(&jpeg, exports::plain_jpeg()).unwrap();
+            let before = stamped(companions_known(&raws, &[], false, None));
+            assert_eq!(before[&raws[0]].len(), 1, "the camera's so far");
+            recorded_export(&raws[1], &jpeg, b"P");
+            let mut retouched = exports::plain_jpeg();
+            retouched.extend(b"retouched");
+            std::fs::write(&jpeg, &retouched).unwrap();
+            assert!(still_companions(before, &[]).is_empty());
+            set_times(&dir, yesterday());
+            let (lib, marks) = indexed(&root.join("library.sqlite"), &[&dir]);
+            let ok = allowed(std::slice::from_ref(&dir));
+            let chosen = if both { &raws[..] } else { &raws[..1] };
+            let found = companions_known(chosen, &[], false, by_index.then_some(&marks));
+            delete(&plan_with(chosen, found, &ok), How::Permanent, &ok, never);
+            assert!(!raws[0].exists());
+            assert!(jpeg.is_file(), "by index: {by_index}, both: {both}");
+            drop(lib);
+            greycard_render::testing::remove_dir_retry(&root);
+        }
+    }
+
     /// Issue 469: a raw whose `.gcd` will not parse, or a newer build
     /// wrote speaking of exports, keeps the JPEG beside it with the
     /// index's rows too: the row says the `.gcd` is not to be taken at
@@ -1618,14 +1699,15 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
-        // A JPEG and a sidecar that read: one that will not is left as
-        // an export of ours may be.
+        // A JPEG and sidecars that read, the ORI's too: where one will
+        // not, the JPEG is left as an export of ours may be.
         std::fs::write(
             dir.join("P.JPG"),
             greycard_core::testing::exports::plain_jpeg(),
         )
         .unwrap();
         std::fs::write(dir.join("P.ORF.gcd"), b"{}").unwrap();
+        std::fs::write(dir.join("P.ORI.gcd"), b"{}").unwrap();
         let ok = allowed(std::slice::from_ref(&dir));
         let ori = plan(&[dir.join("P.ORI")], &[], &ok, false);
         assert!(ori.frames[0].companions.is_empty());

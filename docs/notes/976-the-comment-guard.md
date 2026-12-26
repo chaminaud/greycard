@@ -93,4 +93,5 @@ can be seen first.
   again if it still matches.
 - Encoded commands, `mshta`, links to file hosts, "paste this into
   Win+R", a lure split over two comments, and reworded ones wait on
-  #766, as does a follow-up comment telling watchers.
+  #766. The follow-up comment telling watchers is
+  `docs/notes/comment-guard-warning.md`.

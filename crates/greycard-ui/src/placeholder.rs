@@ -22,8 +22,7 @@ use crate::{cull, tr};
 /// quarter of a gigabyte.
 pub const REACH: usize = 2;
 
-/// The word over the picture while the camera's JPEG stands in, and
-/// the name the status line gives it.
+/// Status line prefix while the camera JPEG stands in.
 pub fn word() -> String {
     tr!("camera preview")
 }
@@ -168,7 +167,7 @@ pub fn overlays(placeholder_up: bool) -> Overlays {
 /// develop view's words. `size` is the picture as shown, so it
 /// follows the frame's turn; `small` is a preview smaller than the
 /// camera's full frame; `at` is the view's zoom, 0 for fitted, and
-/// whether the copy is the full one (`cull::zoom_words`).
+/// whether the copy is the full one ([`zoom_words`]).
 pub fn status(
     size: (u32, u32),
     small: bool,
@@ -210,6 +209,25 @@ pub fn picture_words((w, h): (u32, u32), small: bool, from: cull::Origin) -> Str
     } else {
         tr!("the camera JPEG, {w} \u{d7} {h}", w = w, h = h)
     }
+}
+
+/// Pill label for the picture on screen: raw preview, companion JPEG,
+/// local preview, or edit preview. Returns `None` for non-raw files
+/// shown directly.
+pub fn pill(path: &std::path::Path, small: bool, from: cull::Origin) -> Option<String> {
+    Some(match (from, small) {
+        // On the photo: a kept picture of the frame's edit
+        (cull::Origin::Edit, _) => tr!("Edit preview"),
+        // On the photo: greycard's own kept copy
+        (cull::Origin::Local, _) => tr!("Local preview"),
+        // On the photo: the camera's JPEG file, not the raw's preview
+        (cull::Origin::Companion, false) => tr!("JPEG beside the raw"),
+        (cull::Origin::Companion, true) => tr!("Small JPEG beside the raw"),
+        (cull::Origin::Camera, _) if !greycard_core::decode::is_raw_path(path) => return None,
+        // On the photo: the JPEG inside the raw
+        (cull::Origin::Camera, false) => tr!("Camera preview"),
+        (cull::Origin::Camera, true) => tr!("Small camera preview"),
+    })
 }
 
 /// At what a camera's picture is shown, in the status line: fitted,
@@ -447,5 +465,20 @@ mod tests {
         assert_eq!(window(0, 20), 0..3);
         assert_eq!(window(19, 20), 17..20);
         assert_eq!(window(0, 0), 0..0);
+    }
+
+    #[test]
+    fn the_pill_names_the_camera_s_picture() {
+        use crate::cull::Origin;
+        let raw = std::path::Path::new("/x/IMG_0001.CR3");
+        let said = |small, from| pill(raw, small, from).unwrap();
+        assert_eq!(said(false, Origin::Camera), "Camera preview");
+        assert_eq!(said(true, Origin::Camera), "Small camera preview");
+        assert_eq!(said(false, Origin::Companion), "JPEG beside the raw");
+        assert_eq!(said(true, Origin::Companion), "Small JPEG beside the raw");
+        assert_eq!(said(false, Origin::Local), "Local preview");
+        assert_eq!(said(false, Origin::Edit), "Edit preview");
+        let jpeg = std::path::Path::new("/x/IMG_0002.JPG");
+        assert_eq!(pill(jpeg, false, Origin::Camera), None);
     }
 }

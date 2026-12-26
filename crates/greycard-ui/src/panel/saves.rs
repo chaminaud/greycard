@@ -146,6 +146,8 @@ fn failed_each(each: &[(usize, PathBuf, u64)], why: &str) -> Vec<Done> {
             asides: Default::default(),
             started: None,
             xmp: Owes::Nothing,
+            mark: None,
+            took: None,
             outcome: Outcome::Failed(why.into(), Why::Other),
         })
         .collect()
@@ -341,14 +343,16 @@ impl Claims {
 
     /// Whether batch `id` still holds `path`: a save queued behind
     /// another and superseded by a newer save of its file writes
-    /// nothing at all.
+    /// nothing at all. A commit of `path` under way is waited for, so
+    /// what it leaves ([`Self::record`]) is there for this save to carry.
     fn owns(&self, id: u64, path: &Path) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entries
-            .get(path)
-            .is_some_and(|c| c.owner == Some(id))
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match state.entries.get(path) {
+                Some(c) if c.owner == Some(id) && c.committing => state = self.wait(state),
+                c => return c.is_some_and(|c| c.owner == Some(id)),
+            }
+        }
     }
 
     /// `sidecar`, about to be saved to `raw`, told what the last save
@@ -379,20 +383,12 @@ impl Claims {
         }
     }
 
-    /// The record of `raw`'s last save let go: the file now holds a
-    /// join, which the next save meets for itself.
-    fn forget(&self, raw: &Path) {
-        self.carried
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(raw);
-    }
-
     /// What the save of `item` left on disk recorded for the next save
     /// of its file, while its commit is still held ([`CommitGuard`]):
     /// a save made here that waits on the commit, or a later save's
-    /// commit, finds it there, in the order the commits were made.
-    fn record(&self, item: &Item, to: Option<greycard_edit::OnDisk>) {
+    /// commit, finds it there, in the order the commits were made. `to`
+    /// is what is known of the sidecar after it, `xmp_to` of the XMP.
+    fn record(&self, item: &Item, to: Option<greycard_edit::OnDisk>, xmp_to: Option<xmp::Adopted>) {
         self.carried
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -402,7 +398,7 @@ impl Claims {
                     from: item.from.clone(),
                     xmp_from: item.xmp_from.clone(),
                     to,
-                    xmp_to: item.sidecar.xmp.clone(),
+                    xmp_to,
                 },
             );
     }
@@ -489,6 +485,29 @@ struct Item {
     /// the save was made, before anything was carried into it.
     from: Option<greycard_edit::OnDisk>,
     xmp_from: Option<xmp::Adopted>,
+    /// The mark the sidecar had before one for the XMP staged here took
+    /// its place, for a sidecar staged again or saved without that XMP.
+    xmp_had: Option<xmp::Adopted>,
+    took: Option<Took>,
+    /// Of a frame no longer listed ([`send_took`]): nothing is written
+    /// once the frame is gone, moved or deleted, its sidecar with it.
+    /// Looked at on the writer, the share being perhaps stalled.
+    let_go: bool,
+}
+
+/// What a save's XMP took of another program's: the meta and the turn
+/// the save was made with, those written in the XMP, and its mark. The
+/// sidecar written with it still says the first, its mark one no file
+/// matches ([`xmp::Adopted::behind`]), so a read takes the rest from the
+/// XMP;
+/// the window takes it as the save lands, and saves the sidecar again.
+/// So the file is exactly the revision the window made.
+#[derive(Debug)]
+struct Took {
+    sent: Meta,
+    quarters: u8,
+    written: xmp::Taken,
+    mark: xmp::Adopted,
 }
 
 /// Where a save's XMP stands.
@@ -498,7 +517,7 @@ enum Owes {
     Nothing,
     /// To be written still: not reached, or it would not read or write.
     Xmp,
-    /// Written, or no longer ours to write ([`changed_elsewhere`]).
+    /// Written.
     Paid,
 }
 
@@ -506,6 +525,9 @@ enum Owes {
 /// thread from what it already knows.
 struct XmpAsk {
     meta: Meta,
+    /// What the XMP and the window last agreed on
+    /// ([`Sidecar::xmp_base`]).
+    base: Option<xmp::Base>,
     quarters: u8,
     /// The camera's orientation tag when the window has it; read from
     /// the file on the batch's thread when not.
@@ -515,18 +537,14 @@ struct XmpAsk {
     taken: Option<String>,
     /// Asked for only because an earlier save landed without its XMP
     /// ([`Saves::xmp_late`]): it never keeps this save's edit from the
-    /// disk, and it is not written over an XMP another program has
-    /// changed since.
+    /// disk.
     late: bool,
-    /// The mark the sidecar had before one for the XMP staged here took
-    /// its place, for a sidecar saved without that XMP after all.
-    had: Option<Option<xmp::Adopted>>,
 }
 
 #[derive(Debug)]
 enum Outcome {
-    /// Renamed into place, with the mark for the XMP written beside it.
-    Saved(Option<xmp::Adopted>),
+    /// Renamed into place, the XMP beside it.
+    Saved,
     /// The file was saved by another writer since the window read it or
     /// last wrote it: what the check made of the two (the file taken,
     /// the meta joined, or the batch's with the kept file in its lineage:
@@ -563,6 +581,11 @@ struct Done {
     started: Option<Box<Sidecar>>,
     /// Where the XMP the save was to write stands.
     xmp: Owes,
+    /// The XMP's mark as the window had it at the save, and as it is
+    /// after: known whether or not the sidecar went into place.
+    mark: Option<(Option<xmp::Adopted>, Option<xmp::Adopted>)>,
+    /// What the XMP took, with the sidecar as the batch wrote it.
+    took: Option<(Took, Box<Sidecar>)>,
     outcome: Outcome,
 }
 
@@ -596,12 +619,26 @@ pub(crate) fn save_one(st: &mut State, file: usize, xmp: bool) -> bool {
     let Some((id, items)) = prepare(st, &[file], xmp) else {
         return false;
     };
+    send_one(st, id, items);
+    tracing::trace!(
+        "sidecars: a save sent to the writer, {:.2} ms on the window's thread",
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    #[cfg(test)]
+    if !tests::HOLD.get() {
+        finish(st, None);
+    }
+    true
+}
+
+/// [`save_one`]'s write, claimed as `id`, handed to its file's writer.
+fn send_one(st: &mut State, id: u64, items: Vec<Item>) {
     let files = items.iter().map(|i| i.raw.clone()).collect();
     let each: Vec<(usize, PathBuf, u64)> = items
         .iter()
         .map(|i| (i.file, i.raw.clone(), i.sidecar.saved))
         .collect();
-    let key = writer_key(st, &st.files[file]);
+    let key = writer_key(st, &items[0].raw);
     let placement = st.window.placement;
     let done = Arc::new(Mutex::new(None));
     let (finished, said) = mpsc::channel();
@@ -666,17 +703,7 @@ pub(crate) fn save_one(st: &mut State, file: usize, xmp: bool) -> bool {
     );
     if inline {
         land(st, id);
-        return true;
     }
-    tracing::trace!(
-        "sidecars: a save sent to the writer, {:.2} ms on the window's thread",
-        started.elapsed().as_secs_f64() * 1e3
-    );
-    #[cfg(test)]
-    if !tests::HOLD.get() {
-        finish(st, None);
-    }
-    true
 }
 
 /// Which writer takes `raw`'s saves: its root's, by the root's path, or
@@ -910,6 +937,9 @@ fn prepare(st: &mut State, files: &[usize], xmp: bool) -> Option<(u64, Vec<Item>
             raw,
             from: sidecar.on_disk.clone(),
             xmp_from: sidecar.xmp.clone(),
+            xmp_had: None,
+            took: None,
+            let_go: false,
             sidecar,
             owes: match xmp {
                 Some(_) => Owes::Xmp,
@@ -937,24 +967,10 @@ fn xmp_ask(st: &State, file: usize, late: bool) -> XmpAsk {
         tag: st.develop.stances.get(path).map(|s| s.orientation),
         quarters: st.sidecars[file].xmp_turn(),
         meta: st.sidecars[file].meta.clone(),
+        base: st.sidecars[file].xmp_base(),
         taken: crate::panel::time_shift::camera_time_kept(st, file),
         late,
-        had: None,
     }
-}
-
-/// Whether the XMP beside `raw` is not the one `had` marks: another
-/// program wrote it since the frame last read or wrote it. One that will
-/// not read or parse is not known to be, and [`stage`] cannot write it
-/// either: it is left as it is, and owed still.
-fn changed_elsewhere(raw: &Path, had: Option<&xmp::Adopted>) -> bool {
-    let Some(path) = xmp::path_of(raw) else {
-        return false;
-    };
-    greycard_core::fs::read_regular(&path, xmp::WRITE_MOST).is_ok_and(|bytes| {
-        !had.is_some_and(|had| had.same_file(&xmp::Adopted::of(&path, &bytes)))
-            && xmp::read(&String::from_utf8_lossy(&bytes)).is_ok()
-    })
 }
 
 type Staged = Result<(Option<xmp::Staged>, greycard_edit::Staged), (String, Why)>;
@@ -973,6 +989,11 @@ fn stage_all(
         .into_iter()
         .map(|mut item| {
             let staged = claims.owns(id, &item.raw).then(|| {
+                #[cfg(test)]
+                tests::slow(&item.raw, tests::At::Stage);
+                if item.let_go && matches!(item.raw.try_exists(), Ok(false)) {
+                    return None;
+                }
                 claims.carry_into(
                     &item.raw,
                     item.from.as_ref(),
@@ -980,10 +1001,9 @@ fn stage_all(
                     &mut item.sidecar,
                     true,
                 );
-                #[cfg(test)]
-                tests::slow(&item.raw, tests::At::Stage);
-                stage(&mut item, placement)
+                Some(stage(&mut item, placement))
             });
+            let staged = staged.flatten();
             moved.fetch_add(1, Ordering::Relaxed);
             (item, staged)
         })
@@ -1005,17 +1025,21 @@ fn commit_all(
         .map(|(mut item, staged)| {
             let saved = item.sidecar.saved;
             let committed = match staged {
-                None => (Committed::of(Outcome::TakenBack), None),
+                None => {
+                    // Not taken by a newer save, for a frame gone.
+                    claims.release_if_owner(id, &item.raw);
+                    (Committed::of(Outcome::TakenBack), None, None)
+                }
                 Some(Err((e, why))) => {
                     if claims.release_if_owner(id, &item.raw) {
-                        (Committed::of(Outcome::Failed(e, why)), None)
+                        (Committed::of(Outcome::Failed(e, why)), None, None)
                     } else {
-                        (Committed::of(Outcome::TakenBack), None)
+                        (Committed::of(Outcome::TakenBack), None, None)
                     }
                 }
                 Some(Ok(staged)) => match claims.begin_commit(id, &item.raw) {
                     // Dropped, its temporary files go with it.
-                    None => (Committed::of(Outcome::TakenBack), None),
+                    None => (Committed::of(Outcome::TakenBack), None, None),
                     Some(_guard) => {
                         #[cfg(test)]
                         tests::slow(&item.raw, tests::At::Rename);
@@ -1028,24 +1052,41 @@ fn commit_all(
                             &mut item.sidecar,
                             false,
                         );
+                        let knew = item.sidecar.on_disk.clone();
+                        let xmp_knew = match &item.xmp {
+                            Some(_) => item.xmp_had.clone(),
+                            None => item.sidecar.xmp.clone(),
+                        };
                         let committed = checked_commit(&mut item, staged, placement, moved);
                         let known = match (&committed.outcome, committed.bytes) {
-                            (Outcome::Saved(_) | Outcome::Remade(..), Some(bytes)) => {
+                            (Outcome::Saved | Outcome::Remade(..), Some(bytes)) => {
                                 Sidecar::drop_other(&item.raw, placement);
                                 item.sidecar.remember_written(committed.stat.clone(), bytes);
                                 item.sidecar.on_disk.clone()
                             }
                             _ => None,
                         };
-                        // Only our own written as it was: a join or a
-                        // file taken is met again by the next save,
-                        // which joins what is there.
-                        if matches!(committed.outcome, Outcome::Saved(_)) && known.is_some() {
-                            claims.record(&item, known.clone());
-                        } else if matches!(committed.outcome, Outcome::Remade(..)) {
-                            claims.forget(&item.raw);
-                        }
-                        (committed, known)
+                        // The XMP is the one written here whatever became
+                        // of the sidecar: a later save that did not know it
+                        // would take it for another program's.
+                        let xmp_to = if committed.xmp_in {
+                            item.sidecar.xmp.clone()
+                        } else {
+                            xmp_knew
+                        };
+                        // The sidecar's only when it is our own written as
+                        // it was: a join or a file taken is met again by
+                        // the next save, which joins what is there.
+                        let to = match committed.outcome {
+                            Outcome::Saved if known.is_some() => Some(known.clone()),
+                            Outcome::Remade(..) => Some(knew),
+                            _ => committed.xmp_in.then_some(knew),
+                        };
+                        let mark = to.map(|to| {
+                            claims.record(&item, to, xmp_to.clone());
+                            (item.xmp_from.clone(), xmp_to)
+                        });
+                        (committed, known, mark)
                     }
                 },
             };
@@ -1060,6 +1101,7 @@ fn commit_all(
                     ..
                 },
                 known,
+                mark,
             ) = committed;
             Done {
                 file: item.file,
@@ -1068,6 +1110,8 @@ fn commit_all(
                 asides,
                 started,
                 xmp: item.owes,
+                mark,
+                took: item.took.map(|t| (t, Box::new(item.sidecar))),
                 raw: item.raw,
                 outcome,
             }
@@ -1084,6 +1128,8 @@ struct Committed {
     bytes: Option<greycard_edit::Bytes>,
     /// The sidecar's staged file as a stat found it before the rename.
     stat: Option<greycard_edit::FileStat>,
+    /// The XMP went into place, whatever became of the sidecar.
+    xmp_in: bool,
     asides: greycard_edit::Asides,
     started: Option<Box<Sidecar>>,
 }
@@ -1094,6 +1140,7 @@ impl Committed {
             outcome,
             bytes: None,
             stat: None,
+            xmp_in: false,
             asides: Default::default(),
             started: None,
         }
@@ -1145,11 +1192,12 @@ fn checked_commit(
             if let Some(ask) = &mut item.xmp {
                 // The XMP staged was not put in place: a sidecar made
                 // from ours does not name it.
-                if let Some(had) = ask.had.take()
-                    && theirs.xmp == item.sidecar.xmp
-                {
-                    theirs.xmp = had;
+                if theirs.xmp == item.sidecar.xmp {
+                    theirs.xmp = item.xmp_had.clone();
                 }
+                // What the XMP there says, and not the one dropped.
+                ask.base = xmp::Base::of(item.xmp_had.as_ref(), ask.base.as_ref());
+                theirs.xmp_read = ask.base.clone().map(Box::new);
                 ask.meta = theirs.meta.clone();
                 ask.quarters = theirs.xmp_turn();
             }
@@ -1158,7 +1206,7 @@ fn checked_commit(
             done.outcome = match stage(item, placement) {
                 Err((e, why)) => Outcome::Failed(e, why),
                 Ok(staged) => match commit(item, staged, placement, &mut done, moved) {
-                    Outcome::Saved(_) => Outcome::Remade(Box::new(item.sidecar.clone()), checked),
+                    Outcome::Saved => Outcome::Remade(Box::new(item.sidecar.clone()), checked),
                     failed => failed,
                 },
             };
@@ -1180,22 +1228,47 @@ fn checked_commit(
 /// waits for the pair at the claims. An XMP that will not go into place
 /// keeps the sidecar from it too: the edit is not saved. Not one owed
 /// from an earlier save ([`XmpAsk::late`]): the sidecar is staged again
-/// without its mark and saved, and the XMP stays owed. What was written
-/// is put in `done`, for a save that landed.
+/// without its mark and saved, and the XMP stays owed. Nor one another
+/// program keeps writing, which is left to it. What was written
+/// is put in `done`: the XMP whatever became of the sidecar, which does
+/// not undo it.
 fn commit(
     item: &mut Item,
-    (xmp, mut sidecar): (Option<xmp::Staged>, greycard_edit::Staged),
+    (mut xmp, mut sidecar): (Option<xmp::Staged>, greycard_edit::Staged),
     placement: greycard_edit::Placement,
     done: &mut Committed,
     moved: &AtomicUsize,
 ) -> Outcome {
-    let mark = match xmp.map(xmp::Staged::commit).transpose() {
-        Ok(mark) => mark,
+    // Written by another program since it was staged (a batch stages all
+    // its files first): met again, with the sidecar that names it.
+    let mut again = 0;
+    // Whether the sidecar goes without an XMP that will not.
+    let mut left = item.xmp.as_ref().is_some_and(|ask| ask.late);
+    let renamed = loop {
+        let Some(staged) = xmp else { break Ok(None) };
+        match staged.commit() {
+            Ok(None) if again == xmp::MET_AGAIN => {
+                left = true;
+                break Err(std::io::Error::other(xmp::KEEPS_CHANGING));
+            }
+            Ok(None) => {}
+            done => break done,
+        }
+        again += 1;
+        item.sidecar.xmp = item.xmp_had.clone();
+        (xmp, sidecar) = match stage(item, placement) {
+            Ok(staged) => staged,
+            Err((e, why)) => return Outcome::Failed(e, why),
+        };
+        #[cfg(test)]
+        tests::slow(&item.raw, tests::At::Again);
+    };
+    match renamed {
+        Ok(mark) => done.xmp_in = mark.is_some(),
         Err(e) => {
-            let had = item.xmp.as_mut().filter(|a| a.late).map(|a| a.had.take());
-            let Some(had) = had else {
+            if !left {
                 return Outcome::Failed(format!("xmp: {e}"), Why::of_io(e.kind()));
-            };
+            }
             tracing::warn!(
                 "{}: xmp still not written: {e}",
                 crate::panel::browser::file_name(&item.raw)
@@ -1204,21 +1277,19 @@ fn commit(
             // The wait for a held XMP is over: a quit waiting on this
             // save sees it move, and gives the sidecar its own time.
             moved.fetch_add(1, Ordering::Relaxed);
-            if let Some(had) = had {
-                item.sidecar.xmp = had;
-            }
+            item.sidecar.xmp = item.xmp_had.clone();
+            item.took = None;
             sidecar = match item.sidecar.stage_in(&item.raw, placement) {
                 Ok(staged) => staged,
                 Err(e) => return Outcome::Failed(e.to_string(), Why::of(&e)),
             };
-            None
         }
-    };
+    }
     let (bytes, stat) = (sidecar.bytes(), sidecar.stat().ok());
     match sidecar.commit() {
         Ok(()) => {
             (done.bytes, done.stat) = (bytes, stat);
-            Outcome::Saved(mark)
+            Outcome::Saved
         }
         Err(e) => Outcome::Failed(e.to_string(), Why::of_io(e.kind())),
     }
@@ -1230,17 +1301,7 @@ fn commit(
 /// owed.
 fn stage(item: &mut Item, placement: greycard_edit::Placement) -> Staged {
     let mut xmp_staged = None;
-    if item.xmp.as_ref().is_some_and(|ask| ask.late)
-        && changed_elsewhere(&item.raw, item.sidecar.xmp.as_ref())
-    {
-        tracing::info!(
-            "{}: its xmp was changed elsewhere since it could not be written; left as it is",
-            crate::panel::browser::file_name(&item.raw)
-        );
-        item.xmp = None;
-        item.owes = Owes::Paid;
-    }
-    if let Some(ask) = &mut item.xmp {
+    if let Some(ask) = &item.xmp {
         item.owes = Owes::Xmp;
         let tag = ask.tag.or_else(|| {
             greycard_core::decode::stance_path(&item.raw)
@@ -1261,17 +1322,35 @@ fn stage(item: &mut Item, placement: greycard_edit::Placement) -> Staged {
                 .clone()
                 .or_else(|| greycard_library::export_record::camera_time_of(&item.raw))
         };
-        match xmp::stage_dated(&item.raw, &ask.meta, turn, taken, item.sidecar.xmp.as_ref()) {
+        item.xmp_had = item.sidecar.xmp.clone();
+        let (had, base) = (item.xmp_had.as_ref(), ask.base.as_ref());
+        match xmp::stage_merged(&item.raw, &ask.meta, turn, taken, had, base) {
             Ok(Some(staged)) => {
-                ask.had = Some(item.sidecar.xmp.replace(staged.mark().clone()));
+                let mark = staged.mark().clone();
+                item.took = staged.took().map(|written| Took {
+                    sent: ask.meta.clone(),
+                    quarters: ask.quarters,
+                    written: written.clone(),
+                    mark: mark.clone(),
+                });
+                item.sidecar.xmp = Some(match &item.took {
+                    Some(t) => {
+                        let stood = turn.map(xmp::Turn::shown);
+                        xmp::Adopted::behind(Path::new(&mark.file), &t.sent, stood)
+                    }
+                    None => mark,
+                });
                 item.owes = Owes::Paid;
                 xmp_staged = Some(staged);
             }
-            Ok(None) => item.owes = Owes::Paid,
-            Err(e) => tracing::warn!(
-                "{}: xmp not written: {e}",
-                crate::panel::browser::file_name(&item.raw)
-            ),
+            Ok(None) => {
+                item.took = None;
+                item.owes = Owes::Paid;
+            }
+            Err(e) => {
+                item.took = None;
+                xmp::not_written(&item.raw, &e);
+            }
         }
     }
     let sidecar = item
@@ -1314,7 +1393,7 @@ fn land(st: &mut State, id: u64) {
         // the sidecar saved without it, and it is owed still.
         if matches!(
             d.outcome,
-            Outcome::Saved(_) | Outcome::Remade(..) | Outcome::Took(_)
+            Outcome::Saved | Outcome::Remade(..) | Outcome::Took(_)
         ) && st.work.saves.xmp_owed.get(&d.raw) == Some(&id)
         {
             match d.xmp {
@@ -1343,12 +1422,17 @@ fn land(st: &mut State, id: u64) {
         // the window's thread since has said for itself whether the
         // edit is on disk, and this one says nothing over it.
         let latest = file.is_some_and(|f| st.sidecars[f].saved == d.saved);
+        if let (true, Some(f), Some((from, to))) = (latest, file, d.mark)
+            && st.sidecars[f].xmp == from
+        {
+            st.sidecars[f].xmp = to;
+        }
         let remade = match &d.outcome {
             Outcome::Remade(_, checked) => Some(*checked),
             _ => None,
         };
         match d.outcome {
-            Outcome::Saved(mark) => {
+            Outcome::Saved => {
                 saved += 1;
                 if latest {
                     crate::sidecars::landed(st, &d.raw);
@@ -1361,17 +1445,18 @@ fn land(st: &mut State, id: u64) {
                     }
                     crate::sync::after_disk_save(st, &d.raw);
                     crate::sidecars::landed_after_all(st, &d.raw);
+                    send_took(st, d.file, d.raw, d.took);
                     continue;
                 };
-                // The mark, and the file as written, only while the
-                // sidecar is the save written: a later save has its own.
+                // The file as written only while the sidecar is the save
+                // written: a later save has its own.
                 if latest {
-                    if mark.is_some() {
-                        st.sidecars[file].xmp = mark;
-                    }
                     st.sidecars[file].on_disk = d.known;
                 }
                 crate::library::sidecar_written(st, file);
+                if latest && let Some((took, _)) = d.took {
+                    land_took(st, file, took);
+                }
             }
             Outcome::Remade(sidecar, _) | Outcome::Took(sidecar) => {
                 saved += 1;
@@ -1404,6 +1489,7 @@ fn land(st: &mut State, id: u64) {
                         }
                         crate::sync::after_disk_save(st, &d.raw);
                         crate::sidecars::landed_after_all(st, &d.raw);
+                        send_took(st, d.file, d.raw, d.took);
                     }
                     continue;
                 };
@@ -1415,6 +1501,9 @@ fn land(st: &mut State, id: u64) {
                 st.sidecars[file] = sidecar;
                 crate::sidecars::taken_from_disk(st, file);
                 crate::library::sidecar_written(st, file);
+                if let Some((took, _)) = d.took {
+                    land_took(st, file, took);
+                }
             }
             Outcome::TakenBack => taken += 1,
             Outcome::Failed(e, why) => {
@@ -1467,6 +1556,51 @@ fn land(st: &mut State, id: u64) {
     }
 }
 
+/// What the save just landed took from another program's XMP, taken
+/// into the window's sidecar where nothing here has changed since, shown
+/// as a read shows it, and the sidecar saved with the XMP's mark. No
+/// step of the edit's history, and none of culling's undo, which leaves
+/// a frame that no longer carries what the step left on it.
+fn land_took(st: &mut State, file: usize, took: Took) {
+    let sidecar = &mut st.sidecars[file];
+    let (meta, _) = sidecar.meta.rebased(&took.sent, &took.written.meta);
+    // Turned here since, the frame stands as it was turned here.
+    let as_sent = sidecar.xmp_turn() == took.quarters;
+    let quarters = took.written.quarters.filter(|_| as_sent);
+    sidecar.xmp_written(took.mark, Some(xmp::Taken { meta, quarters }));
+    crate::sidecars::took_xmp(st, file);
+    crate::sidecars::save_file(st, file);
+}
+
+/// [`land_took`] for a frame let go with the list meanwhile: its
+/// sidecar as the save wrote it, sent again with what the XMP took, so
+/// that the next read has it all.
+fn send_took(st: &mut State, file: usize, raw: PathBuf, took: Option<(Took, Box<Sidecar>)>) {
+    let Some((took, mut sidecar)) = took else {
+        return;
+    };
+    sidecar.xmp_written(took.mark, Some(took.written));
+    sidecar.make_owed_turn(|_| None);
+    sidecar.advance(&greycard_edit::sync::Stamp::now());
+    let item = Item {
+        file,
+        raw,
+        from: sidecar.on_disk.clone(),
+        xmp_from: sidecar.xmp.clone(),
+        xmp_had: None,
+        took: None,
+        owes: Owes::Nothing,
+        let_go: true,
+        sidecar: *sidecar,
+        xmp: None,
+    };
+    let saves = &mut st.work.saves;
+    let id = saves.next;
+    saves.next += 1;
+    saves.claims.claim(id, std::iter::once(item.raw.as_path()));
+    send_one(st, id, vec![item]);
+}
+
 /// Take file `file` back from the batch that holds it, before the
 /// window saves it itself: the batch renames nothing over it after.
 /// A rename of it under way is waited for, so the window's write is
@@ -1488,10 +1622,19 @@ pub(crate) fn finish(st: &mut State, stall: Option<Duration>) -> bool {
     // In the order sent, so each writer's saves are waited for as it
     // takes them; once one of them is given up, those behind it on the
     // same writer are not waited for again, and other writers' are.
-    let mut ids: Vec<u64> = st.work.saves.out.keys().copied().collect();
-    ids.sort_unstable();
     let mut stuck: std::collections::HashSet<PathBuf> = Default::default();
-    for id in ids {
+    // One landed may send another ([`land_took`]), waited for in turn.
+    let mut after = None;
+    while let Some(id) = st
+        .work
+        .saves
+        .out
+        .keys()
+        .copied()
+        .filter(|&id| Some(id) > after)
+        .min()
+    {
+        after = Some(id);
         let writer = st
             .work
             .saves
@@ -1717,6 +1860,8 @@ pub(crate) mod tests {
     pub(crate) enum At {
         Stage,
         Rename,
+        /// Its XMP staged again, another program having written it.
+        Again,
         /// After the commit, its gate let go.
         Committed,
     }
@@ -1933,9 +2078,9 @@ pub(crate) mod tests {
             &st.work.saves.claims,
             &AtomicUsize::new(0),
         );
-        assert!(matches!(done[0].outcome, Outcome::Saved(None)));
+        assert!(matches!(done[0].outcome, Outcome::Saved));
         assert!(matches!(done[1].outcome, Outcome::Failed(..)));
-        assert!(matches!(done[2].outcome, Outcome::Saved(None)));
+        assert!(matches!(done[2].outcome, Outcome::Saved));
         assert_eq!(on_disk(&files[0]), 0.9);
         assert_eq!(on_disk(&files[1]), 0.1);
         assert_eq!(on_disk(&files[2]), 0.9);
@@ -1998,7 +2143,7 @@ pub(crate) mod tests {
     fn a_batch_over_a_newer_build_s_save_writes_nothing_and_goes_read_only() {
         let (_app, state, files, dir) = three("batch-newer", 0.0, 0.5);
         let mut st = state.borrow_mut();
-        let newer = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35, "light": {"exposure": -1.0}}, "saved": 50}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 39}, "current": {"version": 39, "light": {"exposure": -1.0}}, "saved": 50}"#;
         let path = Sidecar::path_for(&files[0]);
         std::fs::write(&path, newer).unwrap();
         HOLD.set(true);
@@ -2112,8 +2257,11 @@ pub(crate) mod tests {
         st.window.write_sidecars = true;
         st.window.xmp_sidecars = true;
         st.window.placement = Placement::Beside;
-        for s in &mut st.sidecars[..2] {
-            s.meta.rating = 2;
+        for (s, f) in st.sidecars.iter_mut().zip(&files) {
+            // Read as the relaunch reads it, then the shift taken off.
+            assert!(xmp::adopt(f, s, || None).meta);
+            assert_eq!(s.meta, shifted);
+            s.meta.time_shift = 0;
         }
         save(&mut st, &[0, 1]);
         assert!(!out(&st));
@@ -2691,6 +2839,917 @@ pub(crate) mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// Another program's write of the XMP beside `raw`: what it says now,
+    /// changed by `f`.
+    fn elsewhere(raw: &Path, f: impl FnOnce(&mut Meta)) {
+        let (text, _) = xmp_beside(raw);
+        let mut meta = xmp::read(&text).unwrap().meta;
+        f(&mut meta);
+        let mut text = xmp::write(&text, &meta, None).unwrap();
+        // A title cleared there is there and empty; one left out says
+        // nothing.
+        if meta.title.is_empty() {
+            let end = text.find("</rdf:Description>").unwrap();
+            let empty = "<dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\"/>";
+            text.insert_str(end, empty);
+        }
+        std::fs::write(raw.with_extension("xmp"), text).unwrap();
+    }
+
+    /// Frame 0 of three, its XMP written by us with two stars, a title,
+    /// and a keyword.
+    fn written(name: &str) -> (App, Rc<Shared>, Vec<PathBuf>, PathBuf) {
+        let (app, state, files, dir) = three(name, 0.1, 0.5);
+        {
+            let mut st = state.borrow_mut();
+            st.window.xmp_sidecars = true;
+            let meta = &mut st.sidecars[0].meta;
+            meta.rating = 2;
+            meta.set_title("Low tide");
+            meta.set_keywords(vec!["harbor".into()]);
+            crate::sidecars::write_file(&mut st, 0);
+        }
+        (app, state, files, dir)
+    }
+
+    /// The XMP beside `raw`, its sidecar on disk, and the window's all
+    /// say `want`, the marks are of the XMP there, and nothing is left
+    /// to take from it.
+    fn all_say(st: &State, raw: &Path, want: &Meta) {
+        let (text, mark) = xmp_beside(raw);
+        assert_eq!(&xmp::read(&text).unwrap().meta, want, "the XMP");
+        let mut back = Sidecar::load_as_file(raw).unwrap().unwrap();
+        assert_eq!(&back.meta, want, "the sidecar");
+        assert_eq!(back.xmp, Some(mark.clone()));
+        assert_eq!(&st.sidecars[0].meta, want, "the window");
+        assert_eq!(st.sidecars[0].xmp, Some(mark));
+        assert!(!xmp::adopt(raw, &mut back, || None).moved());
+    }
+
+    /// Another program changes the rating and the keywords and clears
+    /// the title while the frame is open; a label given here then writes
+    /// the label and keeps the rest, in the XMP, the sidecar, and the
+    /// window. The edit's undo steps are as they were, and the next save
+    /// writes the XMP no more.
+    #[test]
+    fn a_save_keeps_what_another_program_wrote_in_the_xmp() {
+        let (_app, state, files, dir) = written("xmp-merge");
+        let mut st = state.borrow_mut();
+        elsewhere(&files[0], |m| {
+            m.rating = 4;
+            m.set_title("");
+            m.set_keywords(vec!["harbor".into(), "dawn".into()]);
+        });
+        let steps = st.sidecars[0].line.history.len();
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        let mut want = Meta {
+            rating: 4,
+            label: greycard_edit::meta::Label::Red,
+            ..Meta::default()
+        };
+        want.set_keywords(vec!["harbor".into(), "dawn".into()]);
+        all_say(&st, &files[0], &want);
+        assert_eq!(st.sidecars[0].line.history.len(), steps);
+        let xmp = files[0].with_extension("xmp");
+        let before = std::fs::metadata(&xmp).unwrap().modified().unwrap();
+        // An undo of the edit gives nothing of the meta back.
+        st.sidecars[0].undo();
+        crate::sidecars::write_file(&mut st, 0);
+        all_say(&st, &files[0], &want);
+        let after = std::fs::metadata(&xmp).unwrap().modified().unwrap();
+        assert_eq!(before, after, "nothing new to write");
+        assert!(!kept_aside(&files[0]));
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The same by the save made on the window's thread.
+    #[test]
+    fn a_save_on_the_windows_thread_keeps_what_another_program_wrote() {
+        let (_app, state, files, dir) = written("xmp-merge-now");
+        let mut st = state.borrow_mut();
+        elsewhere(&files[0], |m| m.rating = 4);
+        st.sidecars[0].meta.set_title("High tide");
+        crate::sidecars::write_file_now(&mut st, 0);
+        let mut want = Meta {
+            rating: 4,
+            ..Meta::default()
+        };
+        want.set_title("High tide");
+        want.set_keywords(vec!["harbor".into()]);
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A rating set back while the save that changed it is being written
+    /// is this window's own, not another program's: the XMP that save
+    /// wrote is known to the next, by the writer and on the window's
+    /// thread alike, and what the first took from another program stays.
+    #[test]
+    fn a_rating_set_back_before_its_save_lands_stands() {
+        for (name, here) in [("xmp-back", false), ("xmp-back-now", true)] {
+            for elsewhere_too in [false, true] {
+                let (_app, state, files, dir) = written(&format!("{name}-{elsewhere_too}"));
+                let mut st = state.borrow_mut();
+                let mut want = st.sidecars[0].meta.clone();
+                if elsewhere_too {
+                    elsewhere(&files[0], |m| m.set_title("Ebb"));
+                    want.set_title("Ebb");
+                }
+                let gate = slow_at(&files[0]);
+                HOLD.set(true);
+                st.sidecars[0].meta.rating = 4;
+                crate::sidecars::write_file(&mut st, 0);
+                gate.wait_entered(1);
+                gate.release();
+                wait_moved(&st);
+                st.sidecars[0].meta.rating = 2;
+                if here {
+                    crate::sidecars::write_file_now(&mut st, 0);
+                } else {
+                    crate::sidecars::write_file(&mut st, 0);
+                }
+                HOLD.set(false);
+                assert!(finish(&mut st, None));
+                all_say(&st, &files[0], &want);
+                assert!(!kept_aside(&files[0]));
+                drop(st);
+                crate::testing::remove_dir_retry(&dir);
+            }
+        }
+    }
+
+    /// The frame read again, its changed XMP with it, while a save that
+    /// took the same change is still out: taken once, nothing written
+    /// after, and a title typed meanwhile kept.
+    #[test]
+    fn a_read_of_the_changed_xmp_during_the_save_takes_it_once() {
+        let (app, state, files, dir) = written("xmp-reread");
+        let mut st = state.borrow_mut();
+        let mut want = st.sidecars[0].meta.clone();
+        elsewhere(&files[0], |m| m.rating = 4);
+        let gate = slow_at(&files[0]);
+        HOLD.set(true);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        gate.wait_entered(1);
+        gate.release();
+        wait_moved(&st);
+        crate::rows::reread_file(&mut st, &app, 0);
+        assert_eq!(st.sidecars[0].meta.rating, 4);
+        st.sidecars[0].meta.set_title("Ebb");
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        assert!(!out(&st));
+        crate::sidecars::write_file(&mut st, 0);
+        want.rating = 4;
+        want.label = greycard_edit::meta::Label::Red;
+        want.set_title("Ebb");
+        all_say(&st, &files[0], &want);
+        let bytes = std::fs::read(Sidecar::path_for(&files[0])).unwrap();
+        assert!(finish(&mut st, None));
+        assert_eq!(std::fs::read(Sidecar::path_for(&files[0])).unwrap(), bytes);
+        assert!(!kept_aside(&files[0]));
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Another writer's sidecar and another program's XMP both met by
+    /// one save: the sidecar's title is joined, the XMP's rating taken,
+    /// and the label given here written.
+    #[test]
+    fn a_save_that_joins_a_sidecar_keeps_the_xmps_changes_too() {
+        let (_app, state, files, dir) = written("xmp-joined");
+        let mut st = state.borrow_mut();
+        let mut other = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        other.meta.set_caption("The slip");
+        other.save_unchecked(&files[0], Placement::Beside).unwrap();
+        elsewhere(&files[0], |m| m.rating = 4);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        let mut want = st.sidecars[0].meta.clone();
+        assert_eq!((want.rating, want.caption.as_str()), (4, "The slip"));
+        want.label = greycard_edit::meta::Label::Red;
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A save whose XMP went into place and whose sidecar did not: the
+    /// XMP is still known for our own, so the rating set back is written
+    /// and not read back out of it, whether the failure has landed or
+    /// not when the next save is made.
+    #[test]
+    fn an_xmp_written_by_a_save_that_failed_is_still_ours() {
+        for landed in [true, false] {
+            let (_app, state, files, dir) = written(&format!("xmp-failed-{landed}"));
+            let mut st = state.borrow_mut();
+            let want = st.sidecars[0].meta.clone();
+            let gate = slow_at(&files[0]);
+            HOLD.set(true);
+            st.sidecars[0].meta.rating = 4;
+            crate::sidecars::write_file(&mut st, 0);
+            gate.wait_entered(1);
+            // The sidecar's temporary file gone, its rename fails.
+            let gcd = temps(&dir).into_iter().find(|n| n.contains(".gcd"));
+            std::fs::remove_file(dir.join(gcd.expect("staged"))).unwrap();
+            gate.release();
+            wait_moved(&st);
+            if landed {
+                assert!(finish(&mut st, None));
+                assert!(st.work.unsaved.edits.contains(&files[0]));
+            }
+            let there = xmp::read(&xmp_beside(&files[0]).0).unwrap().meta.rating;
+            let kept = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+            assert_eq!((there, kept.meta.rating), (4, 2));
+            st.sidecars[0].meta.rating = 2;
+            crate::sidecars::write_file(&mut st, 0);
+            HOLD.set(false);
+            assert!(finish(&mut st, None));
+            all_say(&st, &files[0], &want);
+            drop(st);
+            crate::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A rating set back after a save that joined another writer's
+    /// sidecar, before that save landed: the XMP it wrote is our own.
+    #[test]
+    fn an_xmp_written_by_a_save_that_joined_is_still_ours() {
+        let (_app, state, files, dir) = written("xmp-joined-back");
+        let mut st = state.borrow_mut();
+        let gate = slow_at(&files[0]);
+        HOLD.set(true);
+        st.sidecars[0].meta.rating = 4;
+        crate::sidecars::write_file(&mut st, 0);
+        gate.wait_entered(1);
+        let mut other = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        other.meta.set_caption("The slip");
+        other.save_unchecked(&files[0], Placement::Beside).unwrap();
+        gate.release();
+        wait_moved(&st);
+        st.sidecars[0].meta.rating = 2;
+        crate::sidecars::write_file(&mut st, 0);
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        let mut want = st.sidecars[0].meta.clone();
+        assert_eq!((want.rating, want.caption.as_str()), (2, "The slip"));
+        want.set_title("Low tide");
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A rating set back by a save that joins another writer's sidecar,
+    /// the save that gave the rating written and not landed: the XMP is
+    /// known by what that one wrote, not by what the window last knew.
+    #[test]
+    fn a_rating_set_back_in_a_join_stands() {
+        let (_app, state, files, dir) = written("xmp-back-joined");
+        let mut st = state.borrow_mut();
+        HOLD.set(true);
+        st.sidecars[0].meta.rating = 4;
+        crate::sidecars::write_file(&mut st, 0);
+        wait_moved(&st);
+        let mut other = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        other.meta.set_caption("The slip");
+        other.xmp = Some(xmp::Adopted::of(&files[0].with_extension("xmp"), b"theirs"));
+        let mut at = greycard_edit::sync::Stamp::now();
+        at.at += 100;
+        other
+            .save_unchecked_stamped(&files[0], Placement::Beside, &at)
+            .unwrap();
+        st.sidecars[0].meta.rating = 2;
+        crate::sidecars::write_file(&mut st, 0);
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        let want = st.sidecars[0].meta.clone();
+        assert_eq!((want.rating, want.caption.as_str()), (2, "The slip"));
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The other writer's clock ahead of this one's: a save on the
+    /// window's thread that joins its sidecar writes the XMP again from
+    /// the join, knowing the XMP it wrote just before.
+    #[test]
+    fn a_join_on_the_windows_thread_writes_its_xmp_whole() {
+        let (_app, state, files, dir) = written("xmp-join-now");
+        let mut st = state.borrow_mut();
+        let mut other = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        other.meta.set_title("Ebb");
+        // It met the XMP as some other file.
+        other.xmp = Some(xmp::Adopted::of(&files[0].with_extension("xmp"), b"theirs"));
+        let mut at = greycard_edit::sync::Stamp::now();
+        at.at += 100;
+        other
+            .save_unchecked_stamped(&files[0], Placement::Beside, &at)
+            .unwrap();
+        st.sidecars[0].meta.rating = 4;
+        crate::sidecars::write_file_now(&mut st, 0);
+        let mut want = Meta {
+            rating: 4,
+            ..Meta::default()
+        };
+        want.set_title("Ebb");
+        want.set_keywords(vec!["harbor".into()]);
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The frame deleted, too, before that save lands: no sidecar is
+    /// written again for it.
+    #[test]
+    fn what_a_save_took_makes_no_sidecar_for_a_frame_gone() {
+        let (_app, state, files, dir) = written("xmp-gone");
+        let mut st = state.borrow_mut();
+        elsewhere(&files[0], |m| m.rating = 4);
+        HOLD.set(true);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        wait_moved(&st);
+        st.files.clear();
+        st.sidecars.clear();
+        st.from_row.clear();
+        let gcd = Sidecar::path_for(&files[0]);
+        std::fs::remove_file(&gcd).unwrap();
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        assert!(!gcd.exists());
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Nor for one deleted once that sidecar is on its way: the frame is
+    /// looked for by the writer, not on the window's thread, where a
+    /// stalled share would hold the window.
+    #[test]
+    fn the_writer_looks_for_a_frame_let_go_before_it_writes() {
+        let (_app, state, files, dir) = written("xmp-gone-late");
+        let mut st = state.borrow_mut();
+        std::fs::write(&files[0], b"a raw").unwrap();
+        elsewhere(&files[0], |m| m.rating = 4);
+        HOLD.set(true);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        wait_moved(&st);
+        st.files.clear();
+        st.sidecars.clear();
+        st.from_row.clear();
+        let gate = slow_where(&files[0], At::Stage);
+        let id = *st.work.saves.out.keys().next().unwrap();
+        land(&mut st, id);
+        gate.wait_entered(1);
+        let gcd = Sidecar::path_for(&files[0]);
+        std::fs::remove_file(&files[0]).unwrap();
+        std::fs::remove_file(&gcd).unwrap();
+        gate.release();
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        assert!(!gcd.exists());
+        assert!(st.work.saves.claims.is_empty(), "given up");
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Another program writes the XMP after a save staged its own from
+    /// it, before the rename: met again, and both changes are kept.
+    #[test]
+    fn an_xmp_changed_between_the_stage_and_the_rename_is_met_again() {
+        let (_app, state, files, dir) = written("xmp-between");
+        let mut st = state.borrow_mut();
+        let mut want = st.sidecars[0].meta.clone();
+        let gate = slow_at(&files[0]);
+        HOLD.set(true);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        gate.wait_entered(1);
+        elsewhere(&files[0], |m| m.rating = 4);
+        gate.release();
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        want.rating = 4;
+        want.label = greycard_edit::meta::Label::Red;
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Another program that writes the XMP again each time ours is staged:
+    /// the XMP is left to it and owed, the sidecar saved with the mark it
+    /// had, and no temporary file stays. The next save that writes the
+    /// XMP merges it.
+    #[test]
+    fn an_xmp_that_keeps_changing_is_left_owed_and_the_sidecar_saved() {
+        let (_app, state, files, dir) = written("xmp-keeps");
+        let mut st = state.borrow_mut();
+        let mut want = st.sidecars[0].meta.clone();
+        let mark = st.sidecars[0].xmp.clone();
+        let mut gate = slow_at(&files[0]);
+        HOLD.set(true);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        for stars in [3, 4, 5] {
+            gate.wait_entered(1);
+            elsewhere(&files[0], |m| m.rating = stars);
+            // The next time it is staged is held in its turn.
+            let next = slow_where(&files[0], At::Again);
+            gate.release();
+            gate = next;
+        }
+        let theirs = xmp_beside(&files[0]).0;
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        assert_eq!(gate.passed(), 0, "met twice more and no further");
+        assert_eq!(xmp_beside(&files[0]).0, theirs, "left as it is");
+        assert!(xmp_owed(&st, 0) && xmp_late(&st, 0));
+        assert!(!st.work.unsaved.edits.contains(&files[0]));
+        let back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        assert_eq!(back.meta.label, greycard_edit::meta::Label::Red);
+        assert_eq!((&back.xmp, &st.sidecars[0].xmp), (&mark, &mark));
+        assert_eq!(temps(&dir), [""; 0]);
+        st.sidecars[0].meta.set_title("Ebb");
+        crate::sidecars::write_file(&mut st, 0);
+        want.rating = 5;
+        want.label = greycard_edit::meta::Label::Red;
+        want.set_title("Ebb");
+        all_say(&st, &files[0], &want);
+        assert!(!xmp_owed(&st, 0));
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The list replaced before a save lands that took another program's
+    /// changes, a title cleared there among them: the sidecar has them
+    /// all the same, with the XMP's mark, so the next read gives nothing
+    /// back.
+    #[test]
+    fn what_a_save_took_reaches_the_sidecar_of_a_frame_let_go() {
+        let (_app, state, files, dir) = written("xmp-let-go");
+        let mut st = state.borrow_mut();
+        let mut want = st.sidecars[0].meta.clone();
+        std::fs::write(&files[0], b"a raw").unwrap();
+        elsewhere(&files[0], |m| {
+            m.rating = 4;
+            m.set_title("");
+        });
+        want.rating = 4;
+        want.set_title("");
+        want.label = greycard_edit::meta::Label::Red;
+        let gate = slow_where(&files[0], At::Stage);
+        HOLD.set(true);
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        gate.wait_entered(1);
+        assert!(!finish_leaving(&mut st, Duration::from_millis(200)));
+        st.files.clear();
+        st.sidecars.clear();
+        st.from_row.clear();
+        crate::sidecars::listed(&mut st);
+        gate.release();
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        assert!(!out(&st));
+        let (text, mark) = xmp_beside(&files[0]);
+        assert_eq!(xmp::read(&text).unwrap().meta, want);
+        let mut back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        assert_eq!((&back.meta, &back.xmp), (&want, &Some(mark)));
+        assert!(!xmp::adopt(&files[0], &mut back, || None).moved());
+        assert!(!kept_aside(&files[0]));
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two or more frames labeled at once, each changed elsewhere in its
+    /// own way: every one has the label and keeps its own change, in the
+    /// XMP, the sidecar, and the window.
+    #[test]
+    fn a_batch_keeps_what_another_program_wrote_in_each_xmp() {
+        let (_app, state, files, dir) = three("xmp-merge-batch", 0.1, 0.5);
+        let mut st = state.borrow_mut();
+        st.window.xmp_sidecars = true;
+        for sidecar in &mut st.sidecars {
+            sidecar.meta.rating = 2;
+            sidecar.meta.set_title("Low tide");
+        }
+        crate::sidecars::write_files(&mut st, &[0, 1, 2]);
+        elsewhere(&files[0], |m| m.rating = 4);
+        elsewhere(&files[1], |m| m.set_title(""));
+        for sidecar in &mut st.sidecars {
+            sidecar.meta.label = greycard_edit::meta::Label::Red;
+        }
+        crate::sidecars::write_files(&mut st, &[0, 1, 2]);
+        for (f, rating, title) in [(0, 4, "Low tide"), (1, 2, ""), (2, 2, "Low tide")] {
+            let (text, mark) = xmp_beside(&files[f]);
+            let back = Sidecar::load_as_file(&files[f]).unwrap().unwrap();
+            for meta in [
+                &xmp::read(&text).unwrap().meta,
+                &back.meta,
+                &st.sidecars[f].meta,
+            ] {
+                assert_eq!((meta.rating, meta.title.as_str()), (rating, title), "{f}");
+                assert_eq!(meta.label, greycard_edit::meta::Label::Red);
+            }
+            assert_eq!(back.xmp.as_ref(), Some(&mark));
+            assert_eq!(st.sidecars[f].xmp, Some(mark));
+        }
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The window's reads keep what the XMP says for the saves to come
+    /// only while XMPs are written.
+    #[test]
+    fn a_read_keeps_what_the_xmp_said_only_while_xmps_are_written() {
+        let (_app, state, files, dir) = written("xmp-said");
+        let st = state.borrow();
+        let raw = std::slice::from_ref(&files[0]);
+        let beside = Some(Placement::Beside);
+        let shape = greycard_edit_io::on_disk::frame_shape;
+        for xmp in [false, true] {
+            let ask = crate::rows::Ask {
+                xmp,
+                ..crate::rows::Ask::NOTHING
+            };
+            let one =
+                crate::rows::from_disk_knowing(&raw[0], beside, &Default::default(), ask.clone());
+            let many =
+                crate::rows::bring_knowing(raw, &[ask], beside, &Default::default(), None, shape);
+            let listed =
+                crate::rows::bring(raw, &[None], beside, &Default::default(), None, shape, xmp);
+            for held in [&one, &many[0], &listed[0]] {
+                let mark = held.sidecar.xmp.as_ref().expect("the mark");
+                let said = xmp.then_some(&st.sidecars[0].meta);
+                assert_eq!(mark.said.as_deref(), said);
+            }
+        }
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// XMP writing switched on mid-session: a rating given before, in
+    /// the sidecar and never in the XMP, is a change of ours whatever
+    /// another program saved in the XMP since, and its keyword is taken.
+    #[test]
+    fn a_rating_given_before_xmps_were_written_stands() {
+        let (app, state, files, dir) = written("xmp-switched-on");
+        let mut st = state.borrow_mut();
+        let mut want = st.sidecars[0].meta.clone();
+        st.window.xmp_sidecars = false;
+        crate::rows::reread_file(&mut st, &app, 0);
+        assert!(st.sidecars[0].xmp.as_ref().unwrap().said.is_none());
+        st.sidecars[0].meta.rating = 4;
+        crate::sidecars::write_file(&mut st, 0);
+        elsewhere(&files[0], |m| m.set_keywords(vec!["dawn".into()]));
+        st.window.xmp_sidecars = true;
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        want.rating = 4;
+        want.label = greycard_edit::meta::Label::Red;
+        want.set_keywords(vec!["dawn".into()]);
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two quick keys, the first one's save never writing its XMP: taken
+    /// over by the second before it is staged, or met by an XMP halfway
+    /// written. What the first gave is still ours to the second, though
+    /// nothing says what the XMP said when it was read.
+    #[test]
+    fn a_key_whose_xmp_was_never_written_stands_at_the_next() {
+        for superseded in [true, false] {
+            let (app, state, files, dir) = written(&format!("xmp-quick-{superseded}"));
+            let mut st = state.borrow_mut();
+            let mut want = st.sidecars[0].meta.clone();
+            st.window.xmp_sidecars = false;
+            crate::rows::reread_file(&mut st, &app, 0);
+            st.window.xmp_sidecars = true;
+            elsewhere(&files[0], |m| m.set_keywords(vec!["dawn".into()]));
+            let path = files[0].with_extension("xmp");
+            let whole = std::fs::read(&path).unwrap();
+            let gate = slow_where(&files[1], At::Stage);
+            HOLD.set(true);
+            if superseded {
+                crate::sidecars::write_file(&mut st, 1);
+                gate.wait_entered(1);
+            } else {
+                std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+            }
+            st.sidecars[0].meta.rating = 4;
+            crate::sidecars::write_file(&mut st, 0);
+            if !superseded {
+                assert!(finish(&mut st, None));
+                std::fs::write(&path, &whole).unwrap();
+            }
+            st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+            crate::sidecars::write_file(&mut st, 0);
+            gate.release();
+            HOLD.set(false);
+            assert!(finish(&mut st, None));
+            want.rating = 4;
+            want.label = greycard_edit::meta::Label::Red;
+            want.set_keywords(vec!["dawn".into()]);
+            all_say(&st, &files[0], &want);
+            drop(st);
+            crate::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A rating saved with no XMP of its own that joins another writer's
+    /// sidecar, whose mark does not say what the XMP said: the next save
+    /// still knows it, keeps the rating, and takes another program's
+    /// keyword.
+    #[test]
+    fn a_join_keeps_what_the_xmp_was_known_to_say() {
+        let (_app, state, files, dir) = written("xmp-join-base");
+        let mut st = state.borrow_mut();
+        let mut want = st.sidecars[0].meta.clone();
+        let mut other = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        other.meta.set_caption("The slip");
+        other.xmp = Some(xmp::Adopted::of(&files[0].with_extension("xmp"), b"theirs"));
+        let mut at = greycard_edit::sync::Stamp::now();
+        at.at += 100;
+        other
+            .save_unchecked_stamped(&files[0], Placement::Beside, &at)
+            .unwrap();
+        st.sidecars[0].meta.rating = 4;
+        crate::sidecars::save_file(&mut st, 0);
+        assert_eq!(st.sidecars[0].xmp, other.xmp, "the other's mark");
+        elsewhere(&files[0], |m| m.set_keywords(vec!["dawn".into()]));
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        want.rating = 4;
+        want.label = greycard_edit::meta::Label::Red;
+        want.set_caption("The slip");
+        want.set_keywords(vec!["dawn".into()]);
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A save with no XMP of its own to write that joins a sidecar naming
+    /// the same XMP still names it: with no mark, the next read would
+    /// take that XMP's old rating over the one given here.
+    #[test]
+    fn a_join_with_no_xmp_to_write_still_names_the_one_there() {
+        let (_app, state, files, dir) = written("xmp-join-named");
+        let mut st = state.borrow_mut();
+        let mark = st.sidecars[0].xmp.clone();
+        let mut other = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        other.meta.set_caption("The slip");
+        other.save_unchecked(&files[0], Placement::Beside).unwrap();
+        st.window.xmp_sidecars = false;
+        st.sidecars[0].meta.rating = 4;
+        crate::sidecars::write_file(&mut st, 0);
+        let mut back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        assert_eq!(
+            (back.meta.rating, back.meta.caption.as_str()),
+            (4, "The slip")
+        );
+        assert_eq!(back.xmp, mark);
+        assert!(!xmp::adopt(&files[0], &mut back, || None).moved());
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A photo rated while another program is writing its XMP: the rating
+    /// is owed, by a slider's save that finds the XMP half written too, and
+    /// the slider's save that finds it whole merges it. A read then keeps
+    /// the rating and what the other program wrote.
+    #[test]
+    fn a_sliders_save_merges_an_owed_xmp_changed_elsewhere() {
+        let (_app, state, files, dir) = written("xmp-owed-merge");
+        let mut st = state.borrow_mut();
+        elsewhere(&files[0], |m| m.set_keywords(vec!["dawn".into()]));
+        let xmp = files[0].with_extension("xmp");
+        let theirs = std::fs::read(&xmp).unwrap();
+        let half = &theirs[..theirs.len() / 2];
+        std::fs::write(&xmp, half).unwrap();
+        st.sidecars[0].meta.rating = 5;
+        crate::sidecars::write_file(&mut st, 0);
+        assert!(xmp_owed(&st, 0) && xmp_late(&st, 0));
+        st.sidecars[0].record(exposed(0.6));
+        crate::sidecars::save_file(&mut st, 0);
+        assert_eq!(std::fs::read(&xmp).unwrap(), half, "not parsed, left");
+        assert!(xmp_owed(&st, 0) && xmp_late(&st, 0));
+        std::fs::write(&xmp, &theirs).unwrap();
+        st.sidecars[0].record(exposed(0.7));
+        crate::sidecars::save_file(&mut st, 0);
+        assert!(!xmp_owed(&st, 0));
+        assert_eq!(on_disk(&files[0]), 0.7);
+        let want = st.sidecars[0].meta.clone();
+        assert_eq!((want.rating, want.title.as_str()), (5, "Low tide"));
+        assert_eq!(want.keywords, ["dawn"]);
+        // A read of it takes nothing more.
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame turned in another program while its XMP is owed here: a
+    /// slider's save keeps the turn in the XMP and takes it, the frame on
+    /// screen turned when it is next opened, any other then and there. One
+    /// turned here since stands as it was turned here.
+    #[test]
+    fn a_sliders_save_takes_a_turn_made_elsewhere() {
+        for (case, open, ours, want) in [
+            ("open", true, 0, 1),
+            ("not", false, 0, 1),
+            ("ours", false, 2, 2),
+        ] {
+            let (_app, state, files, dir) = written(&format!("xmp-turned-{case}"));
+            let mut st = state.borrow_mut();
+            st.current = Some(if open { 0 } else { 1 });
+            let camera = greycard_core::raw::Orientation::Rotate90;
+            let stance = greycard_core::decode::Stance {
+                orientation: camera,
+                size: Some((60, 40)),
+                mosaic: None,
+            };
+            st.develop.stances.insert(files[0].clone(), stance);
+            crate::sidecars::write_file(&mut st, 0);
+            let path = files[0].with_extension("xmp");
+            let (text, _) = xmp_beside(&files[0]);
+            let meta = xmp::read(&text).unwrap().meta;
+            let turned = Some(xmp::Turn::new(camera, 1));
+            let theirs = xmp::write(&text, &meta, turned).unwrap();
+            std::fs::write(&path, &theirs[..theirs.len() / 2]).unwrap();
+            st.sidecars[0].turn = ours;
+            crate::sidecars::write_file(&mut st, 0);
+            assert!(xmp_owed(&st, 0), "{case}");
+            std::fs::write(&path, &theirs).unwrap();
+            let stands = || {
+                let (text, _) = xmp_beside(&files[0]);
+                xmp::read(&text).unwrap().turn_over(camera)
+            };
+            // The next save says it again, and undoes nothing.
+            for ev in [0.7, 0.8] {
+                st.sidecars[0].record(exposed(ev));
+                crate::sidecars::save_file(&mut st, 0);
+                assert_eq!(on_disk(&files[0]), ev, "{case}");
+                assert_eq!(stands(), Some(want), "{case}");
+                let back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+                for s in [&st.sidecars[0], &back] {
+                    assert_eq!(s.xmp_turn(), want, "{case}");
+                    assert_eq!(s.turn_owed, open.then_some(1), "{case}");
+                    assert_eq!(s.meta, meta, "{case}");
+                }
+            }
+            if open {
+                st.current = None;
+                crate::panel::browser::migrate_opening(&mut st, 0);
+                assert_eq!((st.sidecars[0].turn, st.sidecars[0].turn_owed), (1, None));
+            }
+            // Turned here while the save was out: that stands.
+            st.sidecars[0].turn = 3;
+            let took = Took {
+                sent: meta.clone(),
+                quarters: 0,
+                written: xmp::Taken {
+                    meta: meta.clone(),
+                    quarters: Some(1),
+                },
+                mark: st.sidecars[0].xmp.clone().unwrap(),
+            };
+            land_took(&mut st, 0, took);
+            assert_eq!(st.sidecars[0].xmp_turn(), 3, "{case}");
+            drop(st);
+            crate::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// A keyword added here while another program was writing the XMP, and
+    /// one added there: a slider's save keeps both. One taken off on each
+    /// side is off.
+    #[test]
+    fn a_sliders_save_keeps_the_keywords_added_on_both_sides() {
+        let (_app, state, files, dir) = written("xmp-words");
+        let mut st = state.borrow_mut();
+        let path = files[0].with_extension("xmp");
+        for (ours, theirs, want) in [
+            (
+                &["harbor", "fog"][..],
+                &["harbor", "dawn"][..],
+                &["harbor", "fog", "dawn"][..],
+            ),
+            (&["fog", "dawn"], &["harbor", "dawn"], &["dawn"]),
+        ] {
+            let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+            elsewhere(&files[0], |m| m.set_keywords(words(theirs)));
+            let whole = std::fs::read(&path).unwrap();
+            std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+            st.sidecars[0].meta.set_keywords(words(ours));
+            crate::sidecars::write_file(&mut st, 0);
+            assert!(xmp_owed(&st, 0));
+            std::fs::write(&path, &whole).unwrap();
+            st.sidecars[0].record(exposed(ours.len() as f32 / 10.0 + want.len() as f32));
+            crate::sidecars::save_file(&mut st, 0);
+            assert!(!xmp_owed(&st, 0));
+            let said = st.sidecars[0].meta.clone();
+            assert_eq!(said.keywords, want);
+            all_say(&st, &files[0], &said);
+        }
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Rated with XMPs not written, and another program's first XMP made
+    /// since with a rating of its own: ours stands once they are written,
+    /// and its keyword is taken.
+    #[test]
+    fn a_rating_stands_over_an_xmp_another_program_made_since() {
+        let (app, state, files, dir) = three("xmp-made-since", 0.1, 0.5);
+        let mut st = state.borrow_mut();
+        crate::rows::reread_file(&mut st, &app, 0);
+        st.sidecars[0].meta.rating = 3;
+        crate::sidecars::write_file(&mut st, 0);
+        let mut theirs = Meta {
+            rating: 1,
+            ..Meta::default()
+        };
+        theirs.set_keywords(vec!["dawn".into()]);
+        std::fs::write(files[0].with_extension("xmp"), xmp::fresh(&theirs, None)).unwrap();
+        st.window.xmp_sidecars = true;
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        theirs.rating = 3;
+        theirs.label = greycard_edit::meta::Label::Red;
+        all_say(&st, &files[0], &theirs);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A save staged behind another's commit of its file waits for it,
+    /// so that it carries the XMP's mark that one leaves.
+    #[test]
+    fn a_save_is_staged_once_the_commit_before_it_is_done() {
+        let claims = Claims::default();
+        let a = PathBuf::from("/share/IMG_0001.CR3");
+        claims.claim(1, [a.as_path()]);
+        let guard = claims.begin_commit(1, &a).expect("the first owns it");
+        claims.claim(2, [a.as_path()]);
+        assert!(!claims.owns(1, &a), "superseded, and not kept waiting");
+        std::thread::scope(|s| {
+            let second = s.spawn(|| claims.owns(2, &a));
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!second.is_finished(), "staged beside the commit");
+            drop(guard);
+            assert!(second.join().unwrap());
+        });
+    }
+
+    /// A frame with a version: the change is the frame's, whichever cell
+    /// is saved, and its versions stay as they were.
+    #[test]
+    fn a_version_keeps_its_line_when_the_xmp_is_taken() {
+        let (_app, state, files, dir) = written("xmp-version");
+        let mut st = state.borrow_mut();
+        let id = st.sidecars[0].new_version(None, Some("Warm")).unwrap();
+        let line = st.sidecars[0].version(&id).unwrap().line.current().clone();
+        elsewhere(&files[0], |m| m.rating = 4);
+        crate::sidecars::write_file(&mut st, 0);
+        let mut want = st.sidecars[0].meta.clone();
+        want.rating = 4;
+        all_say(&st, &files[0], &want);
+        let back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        assert_eq!(back.versions.len(), 1);
+        assert_eq!(*back.version(&id).unwrap().line.current(), line);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An XMP that will not parse is left as it is and the sidecar still
+    /// saved; the next save to find it whole merges with it.
+    #[test]
+    fn a_save_leaves_an_xmp_that_will_not_parse_and_saves_the_sidecar() {
+        let (_app, state, files, dir) = written("xmp-broken");
+        let mut st = state.borrow_mut();
+        let (whole, _) = xmp_beside(&files[0]);
+        let path = files[0].with_extension("xmp");
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        st.sidecars[0].meta.label = greycard_edit::meta::Label::Red;
+        crate::sidecars::write_file(&mut st, 0);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            whole[..whole.len() / 2]
+        );
+        let back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
+        assert_eq!(back.meta.label, greycard_edit::meta::Label::Red);
+        std::fs::write(&path, &whole).unwrap();
+        elsewhere(&files[0], |m| m.rating = 4);
+        crate::sidecars::write_file(&mut st, 0);
+        let mut want = back.meta;
+        want.rating = 4;
+        all_say(&st, &files[0], &want);
+        drop(st);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A share that stops answering holds its own root's saves and no
     /// other's: a save of a frame elsewhere lands while the first is
     /// held before its temporary file is written, and the wait gives up
@@ -3007,8 +4066,8 @@ pub(crate) mod tests {
     }
 
     /// A save that joins another writer's save (its meta changed under
-    /// it) leaves no record of what it wrote for the next save to take:
-    /// the next save meets the file for itself.
+    /// it) leaves no record of the sidecar it wrote for the next save to
+    /// take: the next save meets the file for itself.
     #[test]
     fn a_join_leaves_no_record_to_carry() {
         let (_app, state, files, dir) = three("single-join", 0.1, 0.5);
@@ -3033,15 +4092,11 @@ pub(crate) mod tests {
         let back = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
         assert_eq!(back.meta.rating, 5, "joined");
         assert_eq!(back.current().light.exposure, 0.5);
-        assert!(
-            !st.work
-                .saves
-                .claims
-                .carried
-                .lock()
-                .unwrap()
-                .contains_key(&files[0])
-        );
+        {
+            let carried = st.work.saves.claims.carried.lock().unwrap();
+            let c = &carried[&files[0]];
+            assert!(same_known(c.from.as_ref(), c.to.as_ref()));
+        }
         drop(st);
         crate::testing::remove_dir_retry(&dir);
     }
@@ -3097,10 +4152,10 @@ pub(crate) mod tests {
     }
 
     /// An XMP owed from before that another program has written since is
-    /// left as that program has it, and is owed no more: its rating is
-    /// the later one, which the next read of the frame takes.
+    /// merged by the writer's next save: the rating given here stands, and
+    /// the keyword given there is taken.
     #[test]
-    fn an_xmp_owed_from_before_is_not_written_over_another_programs() {
+    fn an_xmp_owed_from_before_is_merged_with_another_programs() {
         for here in [false, true] {
             let (_app, state, files, dir) = three("xmp-late-theirs", 0.1, 0.9);
             let mut st = state.borrow_mut();
@@ -3108,10 +4163,11 @@ pub(crate) mod tests {
             st.sidecars[0].meta.rating = 3;
             xmp_not_written(&mut st, 0);
             let xmp = files[0].with_extension("xmp");
-            let theirs = Meta {
+            let mut theirs = Meta {
                 rating: 5,
                 ..Meta::default()
             };
+            theirs.set_keywords(vec!["dawn".into()]);
             std::fs::write(&xmp, greycard_edit_io::xmp::fresh(&theirs, None)).unwrap();
             if here {
                 // The window's own save leaves the XMP to the writer's.
@@ -3122,8 +4178,8 @@ pub(crate) mod tests {
             crate::sidecars::save_file(&mut st, 0);
             assert!(finish(&mut st, None));
             assert_eq!(on_disk(&files[0]), 0.9);
-            let text = std::fs::read_to_string(&xmp).unwrap();
-            assert!(text.contains("<xmp:Rating>5</xmp:Rating>"), "{text}");
+            theirs.rating = 3;
+            all_say(&st, &files[0], &theirs);
             assert!(!xmp_owed(&st, 0));
             drop(st);
             crate::testing::remove_dir_retry(&dir);

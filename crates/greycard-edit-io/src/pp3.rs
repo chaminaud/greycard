@@ -381,6 +381,7 @@ impl Imported {
                 g.aspect = old.aspect;
                 g.portrait = old.portrait;
                 g.past_edge = old.past_edge;
+                g.fill_edge = old.fill_edge;
             }
             edit.geometry = g;
         }
@@ -1851,6 +1852,8 @@ Method=amaze
             h: 0.5,
         });
         developed.geometry.aspect = Aspect::Ratio { w: 1.0, h: 1.0 };
+        developed.geometry.past_edge = true;
+        developed.geometry.fill_edge = true;
         let body = "[Coarse Transformation]\nRotate=0\n[Rotation]\nDegree=1\n\
                     [Crop]\nEnabled=true\nX=0\nY=0\nW=300\nH=200\n";
         // The keystone has no counterpart in a profile: it stays.
@@ -1869,6 +1872,7 @@ Method=amaze
         let g = i.applied(&developed).geometry;
         assert_eq!(g.crop, developed.geometry.crop);
         assert_eq!(g.aspect, developed.geometry.aspect);
+        assert!(g.past_edge && g.fill_edge);
         assert_eq!((g.angle, g.vertical), (1.0, 6.0));
     }
 

@@ -1,6 +1,7 @@
 //! The window's own winit events, heard before Slint routes them: the
 //! mouse's side buttons and what goes with them (`side_buttons`), the
-//! pointer over the filmstrip, and no frame drawn while the window is
+//! pointer over the filmstrip, a change of the keyboard layout
+//! (`keys::follow_layout`), and no frame drawn while the window is
 //! minimized.
 //!
 //! A minimized window shows nothing, but Slint draws whenever it is
@@ -189,6 +190,10 @@ pub(crate) fn install(app: &App) {
     app.window().on_winit_window_event(move |window, event| {
         let redraw = matches!(event, WindowEvent::RedrawRequested);
         let frame = held.event(redraw, || minimized(window));
+        // Before Slint has the event, which may rebuild the menu.
+        if let Some(app) = weak.upgrade() {
+            crate::keys::follow_layout(&app);
+        }
         if let Some(app) = weak.upgrade()
             && let Some(over) = pointer.event(&app, window, event)
         {

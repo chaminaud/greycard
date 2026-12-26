@@ -363,7 +363,7 @@ fn a_fill_comes_back_from_disk() {
         &varied,
         window,
         (image.width, image.height),
-        "refused".into(),
+        NoFill::Failed("refused".into()),
     );
     ai.forget(Some(file));
     assert!(ai.failed_before(&varied, &region, &image).is_none());

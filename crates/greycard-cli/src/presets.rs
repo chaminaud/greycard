@@ -94,9 +94,9 @@ pub(crate) fn presets(
             anyhow::bail!("--apply wants files to lay {} over", entry.preset.name);
         }
         // A raw with no sidecar starts as the editor's setting says.
-        let fresh = greycard_engine::settings::Shared::load().fresh();
+        let fresh = greycard_engine::settings::Shared::load().fresh(Store::user().as_ref());
         for file in files {
-            let mut sidecar = sidecar_for(file, fresh)?;
+            let mut sidecar = sidecar_for(file, &fresh)?;
             // A newer build's is read-only (§724): the run fails here,
             // as for one that will not read, in the window's words.
             if let Err(e) = sidecar.writable() {
@@ -192,7 +192,7 @@ fn write_back(
 /// XMP's word, and for a raw with no `.gcd` the camera's stars).
 fn sidecar_for(
     file: &std::path::Path,
-    fresh: greycard_edit_io::on_disk::Fresh,
+    fresh: &greycard_edit_io::on_disk::Fresh,
 ) -> Result<greycard_edit::Sidecar> {
     use greycard_edit_io::on_disk::{Trouble, frame_shape, read_sidecar_fresh};
     // A line nobody developed holds no state (§724): it starts where the
@@ -301,16 +301,16 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let raw = d.join("IMG_0001.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
-        let off = Fresh { lens: false };
+        let off = Fresh::lens(false);
         assert!(
-            !super::sidecar_for(&raw, off)
+            !super::sidecar_for(&raw, &off)
                 .unwrap()
                 .current()
                 .lens
                 .enabled
         );
         assert!(
-            super::sidecar_for(&raw, Fresh::default())
+            super::sidecar_for(&raw, &Fresh::default())
                 .unwrap()
                 .current()
                 .lens
@@ -320,12 +320,12 @@ mod tests {
         written.meta.rating = 4;
         written.save(&raw).unwrap();
         // A rating and no state (§724): the setting's start.
-        let rated = super::sidecar_for(&raw, off).unwrap();
+        let rated = super::sidecar_for(&raw, &off).unwrap();
         assert!(!rated.current().lens.enabled);
         assert_eq!(rated.meta.rating, 4);
         written.line = greycard_edit::Line::of(greycard_edit::Edit::default(), 0).unwrap();
         written.save(&raw).unwrap();
-        let kept = super::sidecar_for(&raw, off).unwrap();
+        let kept = super::sidecar_for(&raw, &off).unwrap();
         assert!(kept.current().lens.enabled, "the file's own");
         assert_eq!(kept.meta.rating, 4);
         greycard_core::testing::remove_dir_retry(&d);
@@ -340,7 +340,7 @@ mod tests {
         let raw = d.join("IMG_0001.CR3");
         let three = greycard_library::fixture::camera_packet("3");
         greycard_library::fixture::write_cr3_head(&raw, Some(&three));
-        let mut sidecar = super::sidecar_for(&raw, Fresh::default()).unwrap();
+        let mut sidecar = super::sidecar_for(&raw, &Fresh::default()).unwrap();
         assert_eq!(sidecar.meta.rating, 3);
         let mut grain = sidecar.current().clone();
         grain.grain.amount = 0.4;
@@ -365,7 +365,7 @@ mod tests {
         let mut first = greycard_edit::Sidecar::default();
         first.record(greycard_edit::Edit::default());
         first.save(&raw).unwrap();
-        let mut sidecar = super::sidecar_for(&raw, Fresh::default()).unwrap();
+        let mut sidecar = super::sidecar_for(&raw, &Fresh::default()).unwrap();
         let mut grain = sidecar.current().clone();
         grain.grain.amount = 0.4;
         sidecar.record_as(grain, Some("Preset: Fine Grain".into()));
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(
             e.to_string(),
             format!(
-                "{}: read-only: made with a newer greycard (it asks for schema 35 to write \
+                "{}: read-only: made with a newer greycard (it asks for schema 39 to write \
                  it), so Fine Grain was not applied",
                 raw.display()
             )
@@ -489,9 +489,9 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&d);
     }
 
-    /// A sidecar a build at schema 35 wrote, past this build's write
+    /// A sidecar a build at schema 39 wrote, past this build's write
     /// floor.
-    const NEWER: &str = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
+    const NEWER: &str = r#"{"floors": {"read": 10, "write": 39}, "current": {"version": 39, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
 
     /// `--import` refuses a name the store has and says how to
     /// replace it, tries every file whatever is refused, and fails at

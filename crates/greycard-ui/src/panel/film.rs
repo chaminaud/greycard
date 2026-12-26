@@ -1,7 +1,8 @@
 //! The FILM section: the film simulation's switch, its two stocks (the
 //! paper standing down for a slide, which is scanned), the filter in
-//! front of the lens, its Exposure, and its two switches, between the panel and the edit
-//! (`greycard_edit::Film`, the engine's `film`).
+//! front of the lens, its Exposure, and how much of its halation and its
+//! grain, between the panel and the edit (`greycard_edit::Film`, the
+//! engine's `film`).
 //!
 //! The section's controls show only where the film data is on this
 //! machine, read on a thread at start ([`install`]); without it the
@@ -157,8 +158,8 @@ fn current(app: &App) -> Film {
 pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_enabled(film.enabled);
     app.set_film_exposure(film.exposure);
-    app.set_film_halation(film.halation);
-    app.set_film_grain(film.grain);
+    app.set_film_halation(film.halation_held());
+    app.set_film_grain(film.grain_held());
     app.set_film_filter(film.filter.name().into());
     show_stocks(app, film);
 }
@@ -210,10 +211,20 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
         paper: app.get_film_paper().into(),
         base: base.base,
         exposure: crate::panel::edit::read_at(app.get_film_exposure(), base.exposure, 100.0),
-        halation: app.get_film_halation(),
-        grain: app.get_film_grain(),
         filter: LensFilter::from_name(&app.get_film_filter()),
+        ..base.clone()
     };
+    // An amount not moved keeps the form the edit has it in, a file's
+    // written by hand among them, so opening a frame records nothing.
+    let read_at = crate::panel::edit::read_at;
+    let halation = read_at(app.get_film_halation(), base.halation_held(), 100.0);
+    if halation != base.halation_held() {
+        f.set_halation(halation);
+    }
+    let grain = read_at(app.get_film_grain(), base.grain_held(), 100.0);
+    if grain != base.grain_held() {
+        f.set_grain(grain);
+    }
     if f == *base {
         return f;
     }

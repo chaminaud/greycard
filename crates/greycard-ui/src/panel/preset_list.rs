@@ -234,9 +234,21 @@ pub(crate) fn toggle_fold(st: &mut State, app: &App, key: &str) {
     show(st, app);
 }
 
-/// A preset removed from the store: no favorite any more. Called with
-/// its key before it goes.
+/// The default preset's key carried along a move or a group's rename:
+/// `new` gives the key its file has now, none for one that did not move.
+/// Before the list is read again, which reads the default's file.
+fn default_follows(st: &mut State, new: impl FnOnce(&str) -> Option<String>) {
+    if let Some(key) = new(&st.window.default_preset) {
+        crate::panel::prefs::set_default_preset(st, key);
+    }
+}
+
+/// A preset removed from the store: no favorite any more, nor what new
+/// edits start from. Called with the key it had.
 pub(crate) fn forget(st: &mut State, key: &str) {
+    if st.window.default_preset == key {
+        crate::panel::prefs::set_default_preset(st, String::new());
+    }
     let before = st.develop.preset_favorites.len();
     st.develop.preset_favorites.retain(|f| f != key);
     if st.develop.preset_favorites.len() != before {
@@ -275,11 +287,12 @@ fn move_preset(
         why(&e)
     })?;
     tracing::info!("preset {} moved to {}", entry.preset.name, to.display());
-    if let (Some(old), Some(new)) = (old, store.key_of(&to))
-        && let Some(f) = st.develop.preset_favorites.iter_mut().find(|f| **f == old)
-    {
-        *f = new;
-        keep(st);
+    if let (Some(old), Some(new)) = (old, store.key_of(&to)) {
+        default_follows(st, |key| (key == old).then(|| new.clone()));
+        if let Some(f) = st.develop.preset_favorites.iter_mut().find(|f| **f == old) {
+            *f = new;
+            keep(st);
+        }
     }
     refresh_presets(st, app);
     Ok(())
@@ -301,6 +314,10 @@ fn rename_group(st: &mut State, app: &App, old: &str, new: &str) -> Result<(), S
             *f = format!("{to}{file}");
         }
     }
+    default_follows(st, |key| {
+        let file = key.strip_prefix(&from)?;
+        Some(format!("{to}{file}"))
+    });
     let (from, to) = (group_key(old), group_key(&new));
     for f in &mut st.develop.preset_folds {
         if *f == from {

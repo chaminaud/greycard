@@ -219,6 +219,36 @@ impl Sidecar {
         }
     }
 
+    /// The start of version `v`'s line (the file's own for `None`) where
+    /// it is one of a default preset's: the line's own
+    /// ([`Line::noted_start`]), or, for one copied from an edit, whose
+    /// first state is no start, the one another line of the file noted,
+    /// the file's own first: a version made the original is the file's
+    /// own line, and the one that knows the start a version. None for a line judged by what a frame starts from with no
+    /// setting behind it, and for a version the sidecar does not have.
+    pub fn noted_start(&self, v: Option<&str>) -> Option<&Edit> {
+        let line = self.line(v)?;
+        if let Some(start) = line.noted_start() {
+            return Some(start);
+        }
+        if line.state(0).is_some_and(Edit::is_plain_start) {
+            return None;
+        }
+        self.lines()
+            .filter(|l| l.recorded)
+            .find_map(Line::noted_start)
+    }
+
+    /// Whether version `v` (the file's own for `None`) is at a start a
+    /// default preset made, its learned blend too: untouched, and not by anything a frame starts
+    /// from without one.
+    pub fn at_preset_start(&self, v: Option<&str>) -> bool {
+        let (Some(line), Some(start)) = (self.line(v), self.noted_start(v)) else {
+            return false;
+        };
+        !line.current.is_plain_start() && line.current.develops_as(start)
+    }
+
     /// [`fn@Self::line`], to change: shown under the sidecar's turn
     /// first ([`Self::show_if_stale`]), and recording under it
     /// ([`LineMut::record`]).
@@ -261,7 +291,14 @@ impl Sidecar {
         // its patches go with it, so it shows them once read again.
         let (recorded, seeded) = (line.recorded, line.seeded);
         let sources = line.sources.clone();
-        Some(self.push_version(edit, written, label, name, (recorded, seeded), sources))
+        let at_start = self.at_preset_start(from);
+        let id = self.push_version(edit, written, label, name, (recorded, seeded), sources);
+        // Copied from the frame's start, it is at the start too, and says
+        // so itself: the line it came from may be gone.
+        if at_start && let Some(v) = self.version_mut(&id) {
+            v.line.note_start();
+        }
+        Some(id)
     }
 
     /// A new version starting from `default_edit`, the edit a frame

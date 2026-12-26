@@ -122,7 +122,9 @@ impl Turned {
 /// drag that short is a click and a radius that short is that much.
 pub const MIN_RADIUS: f32 = 0.005;
 
-/// Radial turn handle offset past the axis ends, as a multiple of each radius.
+/// Default radial turn-handle reach past the axis ends, as a multiple of each
+/// radius. Because rotation only uses direction from the center, viewports may
+/// reposition these handles at a fixed screen-pixel offset instead.
 pub const TURN_REACH: f32 = 1.2;
 
 /// Minimum and maximum offset (in normalized image width) for a linear
@@ -1256,17 +1258,19 @@ impl Shape {
                     };
                 }
                 let (dx, dy) = (p.0 - center[0], p.1 - center[1]);
+                let (s, c) = angle.to_radians().sin_cos();
+                let axis_reach = |slot: usize| match slot {
+                    0 => dx * c + dy * s,
+                    1 => -dx * c - dy * s,
+                    2 => dy * c - dx * s,
+                    _ => dx * s - dy * c,
+                };
                 // Feather handles (5..=8): adjust feather from pointer distance along that axis.
                 if handles::RADIAL_FEATHERS.contains(&handle) {
-                    let (s, c) = angle.to_radians().sin_cos();
-                    // Signed toward the handle's own end, so a drag past
-                    // the center holds at full feather.
-                    let (along, r) = match handle - handles::RADIAL_FEATHERS.start() {
-                        0 => (dx * c + dy * s, radius[0]),
-                        1 => (-dx * c - dy * s, radius[0]),
-                        2 => (dy * c - dx * s, radius[1]),
-                        _ => (dx * s - dy * c, radius[1]),
-                    };
+                    let slot = handle - handles::RADIAL_FEATHERS.start();
+                    // Signed toward the handle's own end so dragging past center clamps to full feather.
+                    let along = axis_reach(slot);
+                    let r = radius[usize::from(slot >= 2)];
                     let inner = if r > f32::EPSILON { along / r } else { 1.0 };
                     return Shape::Radial {
                         center,
@@ -1275,15 +1279,13 @@ impl Shape {
                         feather: (1.0 - inner).clamp(0.0, 1.0),
                     };
                 }
-                // On the center the pointer gives no direction, so the
-                // ellipse keeps its angle rather than snapping to 0.
-                let on_center = dx * dx + dy * dy <= f32::EPSILON * f32::EPSILON;
-                let towards = dy.atan2(dx).to_degrees();
                 // Turn handles (9..=12): rotate the ellipse while keeping its radii fixed.
                 if handles::RADIAL_TURNS.contains(&handle) {
-                    if on_center {
+                    // Pointer at center has no direction, so keep the current angle.
+                    if dx * dx + dy * dy <= f32::EPSILON * f32::EPSILON {
                         return self.clone();
                     }
+                    let towards = dy.atan2(dx).to_degrees();
                     let angle = match handle - handles::RADIAL_TURNS.start() {
                         0 => towards,
                         1 => towards + 180.0,
@@ -1297,23 +1299,21 @@ impl Shape {
                         feather,
                     };
                 }
-                // An axis end: its distance is that radius, its direction
-                // turns the ellipse.
-                let reach = (dx * dx + dy * dy).sqrt().max(MIN_RADIUS);
-                let (turned, radius) = match handle - handles::RADIAL_ENDS.start() {
-                    0 => (towards, [reach, radius[1]]),
-                    1 => (towards + 180.0, [reach, radius[1]]),
-                    2 => (towards - 90.0, [radius[0], reach]),
-                    _ => (towards + 90.0, [radius[0], reach]),
+                // Axis end handles (1..=4): resize along that axis without rotating.
+                if !handles::RADIAL_ENDS.contains(&handle) {
+                    return self.clone();
+                }
+                let slot = handle - handles::RADIAL_ENDS.start();
+                let reach = axis_reach(slot).max(MIN_RADIUS);
+                let radius = if slot < 2 {
+                    [reach, radius[1]]
+                } else {
+                    [radius[0], reach]
                 };
                 Shape::Radial {
                     center,
                     radius,
-                    angle: if on_center {
-                        angle
-                    } else {
-                        turned.rem_euclid(360.0)
-                    },
+                    angle,
                     feather,
                 }
             }
@@ -2047,24 +2047,24 @@ mod tests {
         let h = disc.handles();
         assert_eq!(h[1], (0.7, 0.5));
         assert!((h[3].0 - 0.5).abs() < 1e-6 && (h[3].1 - 0.6).abs() < 1e-6);
-        // The +x end dragged straight down: a quarter turn, the long
-        // axis now a tenth longer; the short axis kept.
+        // The +x end dragged off its axis: only the reach along the
+        // axis counts, and the ellipse does not turn.
         let Shape::Radial {
             radius,
             angle,
             center,
             ..
-        } = disc.dragged(1, (0.5, 0.8))
+        } = disc.dragged(1, (0.8, 0.9))
         else {
             panic!()
         };
         assert_eq!(center, [0.5, 0.5]);
-        assert!((angle - 90.0).abs() < 1e-3, "{angle}");
+        assert_eq!(angle, 0.0);
         assert!((radius[0] - 0.3).abs() < 1e-6 && radius[1] == 0.1);
-        // And the handles follow: +x now points down.
-        let h2 = disc.dragged(1, (0.5, 0.8)).handles();
-        assert!((h2[1].0 - 0.5).abs() < 1e-6 && (h2[1].1 - 0.8).abs() < 1e-6);
-        // A +y end dragged keeps the +x direction it implies.
+        // And the handle stays on the axis.
+        let h2 = disc.dragged(1, (0.8, 0.9)).handles();
+        assert!((h2[1].0 - 0.8).abs() < 1e-6 && (h2[1].1 - 0.5).abs() < 1e-6);
+        // A +y end dragged keeps the angle too.
         let Shape::Radial { angle, radius, .. } = disc.dragged(3, (0.5, 0.75)) else {
             panic!()
         };
@@ -2073,6 +2073,36 @@ mod tests {
             "{angle}"
         );
         assert!((radius[1] - 0.25).abs() < 1e-6);
+        // Each end of a turned ellipse sets its own radius along its own
+        // axis, and stops at the least radius when dragged past the center.
+        let turned = Shape::Radial {
+            center: [0.5, 0.5],
+            radius: [0.2, 0.1],
+            angle: 30.0,
+            feather: 0.5,
+        };
+        let (s, c) = 30f32.to_radians().sin_cos();
+        for (handle, axis) in [(1, (c, s)), (2, (-c, -s)), (3, (-s, c)), (4, (s, -c))] {
+            // 0.3 out along the axis, and 0.1 off to its side.
+            let to = |out: f32| {
+                (
+                    0.5 + out * axis.0 - 0.1 * axis.1,
+                    0.5 + out * axis.1 + 0.1 * axis.0,
+                )
+            };
+            for (out, want) in [(0.3, 0.3), (-0.3, MIN_RADIUS)] {
+                let Shape::Radial { radius, angle, .. } = turned.dragged(handle, to(out)) else {
+                    panic!()
+                };
+                let mut wanted = [0.2, 0.1];
+                wanted[usize::from(handle > 2)] = want;
+                assert_eq!(angle, 30.0, "handle {handle}");
+                assert!(
+                    (radius[0] - wanted[0]).abs() < 1e-6 && (radius[1] - wanted[1]).abs() < 1e-6,
+                    "handle {handle}: {radius:?} for {wanted:?}"
+                );
+            }
+        }
         // The center moves the whole.
         let Shape::Radial { center, .. } = disc.dragged(0, (0.1, 0.1)) else {
             panic!()

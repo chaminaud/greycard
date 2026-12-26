@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use greycard_library::missing::Missing;
 use greycard_library::{Change, FacetCount, GIVE_UP_AFTER, Library, Report};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -94,6 +95,9 @@ enum Ask {
     File(PathBuf),
     /// Forget these files' rows: the window deleted the files.
     Forget(Vec<PathBuf>),
+    /// Forget these missing files' rows, those still missing: Settings'
+    /// Forget missing frames, which looked at the disk first.
+    ForgetMissing(Vec<Missing>),
     /// The lens database changed: every develop key in the index was
     /// made with the old one and is cleared, to be filled by the next
     /// pass over each folder.
@@ -218,6 +222,9 @@ pub(crate) enum Told {
     /// again: a rejects folder deleted whole leaves no row to be a
     /// node, and a delete inside a root need not move its count.
     Forgotten(usize, Vec<PathBuf>),
+    /// The missing files Settings asked to forget whose rows are gone;
+    /// `None` when the index could not be written, and none went.
+    ForgotMissing(Option<Vec<Missing>>),
     /// A pass in the background is done: a root's tree for the
     /// launch pass (`launch`), or a folder or a tree the watcher saw
     /// change. `error` as for `Indexed`.
@@ -471,6 +478,9 @@ pub(crate) struct Guard {
     pub(crate) writes_for: Duration,
     /// How often they are tried after ([`WRITES_AGAIN`]).
     pub(crate) writes_again: Duration,
+    /// For how long a moved file that will not be read is read again as
+    /// often ([`UNREAD_FOR`]).
+    pub(crate) unread_for: Duration,
     /// A test's hand in the pass: called before each file a pass in
     /// the background looks at, on the pass's thread.
     #[cfg(test)]
@@ -522,6 +532,11 @@ const WRITES_FOR: Duration = Duration::from_secs(60);
 /// thread for [`LOCK_WAIT`].
 const WRITES_AGAIN: Duration = Duration::from_secs(30);
 
+/// For how long a file moved with no row that will not be read is read
+/// again as often, for the sidecar it left: a share's hiccup is over by
+/// then, and a file that never reads does not keep the indexer in hand.
+const UNREAD_FOR: Duration = Duration::from_secs(600);
+
 /// The pause between two tries before they are answered, the asks heard
 /// in it.
 const WRITES_PAUSE: Duration = Duration::from_millis(200);
@@ -548,6 +563,7 @@ impl Default for Guard {
             lock_wait: LOCK_WAIT,
             writes_for: WRITES_FOR,
             writes_again: WRITES_AGAIN,
+            unread_for: UNREAD_FOR,
             #[cfg(test)]
             each_file: None,
         }
@@ -734,6 +750,12 @@ impl Indexer {
         if !self.ask(Ask::Forget(paths)) {
             self.files_waiting.fetch_sub(1, Ordering::SeqCst);
         }
+    }
+
+    /// Forget the rows of `files`, those still missing. False when there
+    /// is no thread to ask.
+    pub(crate) fn forget_missing(&self, files: Vec<Missing>) -> bool {
+        self.ask(Ask::ForgetMissing(files))
     }
 
     /// A root taken out of the library: the archive writes owed by the
@@ -1097,21 +1119,29 @@ thread_local! {
     /// How long the busy handler of this thread's connection waits on a
     /// held lock before the query answers busy.
     static LANE_LOCK_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(LOCK_WAIT) };
+    /// When the wait it is in began.
+    static LANE_WAITS_SINCE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// The lane's connection's busy handler: says the pass is moving, and
-/// waits a moment, up to [`LANE_LOCK_WAIT`] in all.
+/// waits a moment, up to [`LANE_LOCK_WAIT`] in all, by the clock: a sleep
+/// may run to several times what it was asked for. `tries` is 0 at the
+/// start of each wait.
 fn lane_busy(tries: i32) -> bool {
     LANE_BEAT.with(|b| {
         if let Some(beat) = &*b.borrow() {
             beat();
         }
     });
-    const MOMENT: Duration = Duration::from_millis(10);
-    if MOMENT * tries.unsigned_abs() >= LANE_LOCK_WAIT.get() {
+    let since = LANE_WAITS_SINCE
+        .get()
+        .filter(|_| tries > 0)
+        .unwrap_or_else(Instant::now);
+    LANE_WAITS_SINCE.set(Some(since));
+    if since.elapsed() >= LANE_LOCK_WAIT.get() {
         return false;
     }
-    std::thread::sleep(MOMENT);
+    std::thread::sleep(Duration::from_millis(10));
     true
 }
 
@@ -2058,6 +2088,13 @@ fn serve(
                         files.push(p);
                     }
                 }
+                Ask::ForgetMissing(files) => match lib.forget_missing(&files) {
+                    Ok(gone) => told(Told::ForgotMissing(Some(gone))),
+                    Err(e) => {
+                        tracing::warn!("index: missing files not forgotten: {e}");
+                        told(Told::ForgotMissing(None));
+                    }
+                },
                 Ask::KeysStale => {
                     match lib.clear_develop_keys() {
                         Ok(n) => tracing::info!(
@@ -2334,8 +2371,17 @@ fn serve(
             let mut rehashed = Vec::new();
             let mut placed_in: Vec<PathBuf> = Vec::new();
             for f in &files {
-                match lib.index_file(f) {
-                    Ok(r) => {
+                let was = writes.came_from(f);
+                match lib.index_moved(&was, f) {
+                    Ok((r, again)) => {
+                        if again {
+                            tracing::warn!(
+                                "index: {}: not read, and has a sidecar where it was: {:?}",
+                                f.display(),
+                                r.errors
+                            );
+                            writes.not_read(f, was, Some(guard.unread_for));
+                        }
                         if r.added + r.moved + r.returned + r.missing > 0
                             && let Some(dir) = f.parent()
                             && !placed_in.iter().any(|d| d == dir)
@@ -2344,7 +2390,11 @@ fn serve(
                         }
                         rehashed.extend(r.rehashed);
                     }
-                    Err(e) => tracing::warn!("index: {}: {e}", f.display()),
+                    Err(e) => {
+                        tracing::warn!("index: {}: {e}", f.display());
+                        let bound = (!e.is_locked()).then_some(guard.unread_for);
+                        writes.not_read(f, was, bound);
+                    }
                 }
             }
             told(Told::FilesIndexed(rehashed, placed_in));
@@ -4971,6 +5021,16 @@ pub(crate) fn told(app: &App, told: Told) {
             }
             reread(&state, app, false);
         }
+        Told::ForgotMissing(gone) => {
+            // No root's count or tree moves: a missing row is in neither.
+            // A list that asks for the missing (`missing:yes`) does.
+            let any = gone.as_ref().is_some_and(|g| !g.is_empty());
+            crate::panel::missing::forgotten(&state, app, gone);
+            if any {
+                crate::panel::collections::members_changed(&mut state.borrow_mut(), app);
+                reread(&state, app, false);
+            }
+        }
     }
 }
 
@@ -5032,7 +5092,7 @@ pub(crate) fn skipped_words(roots: &greycard_library::Roots, root: &Path) -> Str
 /// The index moved under the window: the rows read again, and the
 /// browser's list rebuilt when the filter asks the index something
 /// and the answer changed; otherwise only the chips.
-fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
+pub(crate) fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
     let mut st = state.borrow_mut();
     let moved = refresh_ids(&mut st);
     // A row read again may say a camera's position the kept one did
@@ -5052,6 +5112,7 @@ fn reread(state: &Rc<Shared>, app: &App, changed: bool) {
     // The frame under the loupe may be one this answer reached.
     crate::panel::cull::show_shot(&state.borrow(), app);
     crate::panel::cull::show_style(&state.borrow(), app);
+    crate::panel::time_shift::show_shot_time(&mut state.borrow_mut(), app);
     crate::panel::position::show(&state.borrow(), app);
 }
 

@@ -443,7 +443,8 @@ fn geometry(b: &Edit, a: &Edit) -> String {
         && (x.crop != y.crop
             || x.aspect != y.aspect
             || x.portrait != y.portrait
-            || x.past_edge != y.past_edge)
+            || x.past_edge != y.past_edge
+            || x.fill_edge != y.fill_edge)
     {
         moved.push("Crop".to_string());
     }
@@ -908,6 +909,18 @@ mod tests {
         Snapshot::new(name, 0, edit.clone())
     }
 
+    /// Filling what a crop leaves past the picture's edge is a step of
+    /// the crop's.
+    #[test]
+    fn filling_the_corners_is_the_crops_step() {
+        let mut base = Edit::default();
+        base.geometry.past_edge = true;
+        let mut on = base.clone();
+        on.geometry.fill_edge = true;
+        assert_eq!(describe(&base, &on, &[]), "Crop");
+        assert_eq!(describe(&on, &base, &[]), "Crop");
+    }
+
     /// The tone curve's switch is named on its own when the profile
     /// stays; a profile chosen is named by the profile, the switch with
     /// it or not.
@@ -1059,6 +1072,11 @@ mod tests {
         let mut moved = e.clone();
         moved.film.exposure = 0.5;
         assert_eq!(describe(&e, &moved, &[]), "Film");
+        for amount in [0.0, 0.5] {
+            let mut moved = e.clone();
+            moved.film.set_grain(amount);
+            assert_eq!(describe(&e, &moved, &[]), "Film");
+        }
         let mut e = base.clone();
         e.output_sharpen.amount = 0.6;
         assert_eq!(describe(&base, &e, &[]), "Output sharpen 60%");

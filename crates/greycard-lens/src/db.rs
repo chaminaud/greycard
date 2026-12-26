@@ -389,7 +389,7 @@ fn lens(node: &roxmltree::Node) -> Option<Lens> {
 fn parse_ratio(s: &str) -> Option<f32> {
     if let Some((w, h)) = s.split_once(':') {
         let (w, h): (f32, f32) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
-        (h > 0.0).then(|| w / h)
+        (h > 0.0).then_some(w / h)
     } else {
         s.trim().parse().ok()
     }

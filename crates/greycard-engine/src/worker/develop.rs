@@ -514,6 +514,8 @@ pub(super) fn develop_with(
         h.from_shelf = false;
         h.developed_as = None;
         h.printed = None;
+        h.edges = None;
+        h.for_edges = None;
         // The developed picture the last walk kept is the export's and
         // the save's to start from, not the window's: a walk from it
         // would not run the sharpen, whose blend and measure the
@@ -919,6 +921,8 @@ pub(super) fn develop_with(
     };
     h.developed_as = Some((edit.clone(), turn));
     h.printed = printed;
+    h.edges = None;
+    h.for_edges = None;
     h.left_out = left_out_of(&outcome, Some(h));
     (outcome, picture)
 }

@@ -396,13 +396,19 @@ struct RafShape {
     rotated: bool,
 }
 
-/// A RAF's [`RafShape`] from the dummy read, which reads no sample.
-fn raf_shape(source: &RawSource) -> Option<RafShape> {
-    let image = decoder_of(source)
-        .ok()?
-        .raw_image(source, &RawDecodeParams::default(), true)
-        .ok()?;
-    Some(RafShape {
+/// A RAF's [`RafShape`] from the dummy read, which reads no sample;
+/// `None` when the read fails. A body rawler has no table entry for, or
+/// marks unsupported, is that error instead: its shape cannot be had
+/// however whole the file is.
+fn raf_shape(source: &RawSource) -> Result<Option<RafShape>> {
+    let Ok(decoder) = decoder_of(source) else {
+        return Ok(None);
+    };
+    decoder.check_supported().map_err(decoder_error)?;
+    let Ok(image) = decoder.raw_image(source, &RawDecodeParams::default(), true) else {
+        return Ok(None);
+    };
+    Ok(Some(RafShape {
         width: image.width,
         height: image.height,
         bps: image.bps,
@@ -410,7 +416,7 @@ fn raf_shape(source: &RawSource) -> Option<RafShape> {
             &image.photometric,
             RawPhotometricInterpretation::Cfa(c) if c.layout != ::rawler::cfa::CFALayout::Rectangular
         ),
-    })
+    }))
 }
 
 /// Refuse a file that looks half-copied, before its samples are
@@ -439,13 +445,18 @@ fn raf_shape(source: &RawSource) -> Option<RafShape> {
 /// test. rawler reports 16 bits for every RAF, so only data stored at
 /// two bytes a pixel counts as uncompressed here, and a packed 12- or
 /// 14-bit file keeps the byte rule, which is the conservative side.
-fn refuse_a_half_copy(bytes: &[u8], shape: impl FnOnce() -> Option<RafShape>) -> Result<UpFront> {
+/// `shape`'s error, a body rawler does not support, is given as it is:
+/// zeros say nothing of a copy when we cannot tell the kind of RAF.
+fn refuse_a_half_copy(
+    bytes: &[u8],
+    shape: impl FnOnce() -> Result<Option<RafShape>>,
+) -> Result<UpFront> {
     let refuse = |why: &str| Err(Error::Decode(why.into()));
     match raf_sections(bytes) {
         Some(raf) if raf.end > bytes.len() as u64 => refuse(RAF_HALF_COPIED),
         Some(raf) => match half_copied_bytes(bytes) {
             None => Ok(UpFront::Whole),
-            Some(why) => match shape() {
+            Some(why) => match shape()? {
                 Some(s) if !s.rotated && raf.cfa_len >= (s.width * s.height * s.bps / 8) as u64 => {
                     Ok(UpFront::JudgeRows)
                 }
@@ -2183,12 +2194,22 @@ fn focus_point_of(source: &RawSource, area: (usize, usize)) -> Option<crate::raw
     }
 }
 
+/// The exposure compensation the file records, in stops; none for a
+/// ratio over zero or one no camera offers.
+fn bias_of(exif: &::rawler::exif::Exif) -> Option<f64> {
+    exif.exposure_bias
+        .as_ref()
+        .filter(|r| r.d != 0)
+        .map(|r| f64::from(r.n) / f64::from(r.d))
+        .filter(|v| v.abs() <= 10.0)
+}
+
 /// What the frame was shot at, from the metadata: the EXIF tags, and
 /// rawler's own lens table for a lens name when the tag is empty.
 pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
     let rational = |r: &::rawler::formats::tiff::Rational| {
         (r.d != 0)
-            .then(|| r.n as f32 / r.d as f32)
+            .then_some(r.n as f32 / r.d as f32)
             .filter(|v| v.is_finite() && *v > 0.0)
     };
     fn text(s: &Option<String>) -> Option<String> {
@@ -2978,6 +2999,9 @@ fn as_shot(wb: [f32; 4]) -> Option<[f64; 3]> {
     }
 }
 
+// The rest of the file comes after the tests; moving either is a diff of
+// its own.
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3189,7 +3213,7 @@ mod tests {
         let whole = a_raf(data.len(), &padded);
         assert_eq!(half_copied_bytes(&whole), None);
         // The dummy read is asked for only when the data ends in zeros.
-        let unasked = || -> Option<RafShape> { panic!("the shape is not needed") };
+        let unasked = || -> Result<Option<RafShape>> { panic!("the shape is not needed") };
         assert_eq!(refuse_a_half_copy(&whole, unasked).unwrap(), UpFront::Whole);
 
         let past = a_raf(data.len() + 1, &data);
@@ -3209,12 +3233,12 @@ mod tests {
         let preallocated = a_raf(padded.len(), &padded);
         let shape = |width, rotated| {
             move || {
-                Some(RafShape {
+                Ok(Some(RafShape {
                     width,
                     height: 512,
                     bps: 16,
                     rotated,
-                })
+                }))
             }
         };
         assert_eq!(
@@ -3224,7 +3248,7 @@ mod tests {
         for refused in [
             refuse_a_half_copy(&preallocated, shape(257, false)),
             refuse_a_half_copy(&preallocated, shape(256, true)),
-            refuse_a_half_copy(&preallocated, || None),
+            refuse_a_half_copy(&preallocated, || Ok(None)),
         ] {
             match refused {
                 Err(Error::Decode(text)) => assert_eq!(text, HALF_COPIED),
@@ -3282,6 +3306,88 @@ mod tests {
         std::panic::set_hook(hook);
         let gave_up = gave_up.unwrap_err().to_string();
         assert!(gave_up.contains(RAF_HALF_COPIED), "{gave_up}");
+    }
+
+    /// A RAF rawler parses, its header, EXIF, and metadata built here:
+    /// `model`'s, naming a picture of 256 by `height` and 256 KiB of
+    /// CFA data, all zeros.
+    fn a_raf_ending_in_zeros(model: &str, height: u16) -> Vec<u8> {
+        const CFA: usize = 256 * 512 * 2;
+        let entry = |tag: u16, kind: u16, count: usize, value: usize| {
+            let mut e = [tag.to_le_bytes(), kind.to_le_bytes()].concat();
+            e.extend((count as u32).to_le_bytes());
+            e.extend((value as u32).to_le_bytes());
+            e
+        };
+        // IFD0 of three entries at 8, the EXIF IFD of one at 50, then
+        // the values.
+        let make = b"FUJIFILM\0";
+        let model = [model.as_bytes(), b"\0"].concat();
+        // The maker note: its name, its IFD's offset, and an empty IFD.
+        let note = b"FUJIFILM\x0c\0\0\0\0\0\0\0\0\0".as_slice();
+        assert!(model.len() > 4, "a value of four bytes sits in its entry");
+        let (make_at, model_at) = (68, 68 + make.len());
+        let note_at = model_at + model.len();
+        let tiff = [
+            b"II*\0\x08\0\0\0\x03\0".to_vec(),
+            entry(0x010f, 2, make.len(), make_at),
+            entry(0x0110, 2, model.len(), model_at),
+            entry(0x8769, 4, 1, 50),
+            vec![0; 4],
+            vec![1, 0],
+            entry(0x927c, 7, note.len(), note_at),
+            vec![0; 4],
+            make.to_vec(),
+            model,
+            note.to_vec(),
+        ]
+        .concat();
+        // The metadata: the size, height first, and the white balance.
+        let mut meta = 2u32.to_be_bytes().to_vec();
+        for v in [0x0100, 4, height, 256, 0x2ff0, 8, 302, 600, 302, 500] {
+            meta.extend(v.to_be_bytes());
+        }
+        let exif = [b"\xff\xd8\xff\xe1\0\0Exif\0\0".to_vec(), tiff].concat();
+        let meta_at = 0x100 + exif.len();
+        let words = [0x100, exif.len(), meta_at, meta.len(), 0x400, CFA];
+        let mut file = a_raf_head(words.map(|w| w as u32));
+        file[0x100..meta_at].copy_from_slice(&exif);
+        file[meta_at..meta_at + meta.len()].copy_from_slice(&meta);
+        file.resize(0x400 + CFA, 0);
+        file
+    }
+
+    /// A RAF whose CFA data ends in zeros, from a body rawler does not
+    /// know, is told as the unknown camera it is, not as a half copy;
+    /// a known body's is still judged: refused when compressed, left to
+    /// its rows when not. One cut short is a half copy from any body.
+    #[test]
+    fn a_raf_of_an_unknown_body_is_no_half_copy() {
+        let judged = |file: &[u8]| {
+            let source = RawSource::new_from_slice(file);
+            refuse_a_half_copy(source.buf(), || raf_shape(&source))
+        };
+        let unknown = a_raf_ending_in_zeros("X-T99", 512);
+        assert_eq!(half_copied_bytes(&unknown), Some(HALF_COPIED));
+        match RawlerDecoder.decode_bytes(&unknown) {
+            Err(Error::Unsupported(text)) => assert_eq!(text, "FUJIFILM X-T99: Unknown camera"),
+            other => panic!("{other:?}"),
+        }
+
+        let whole = a_raf_ending_in_zeros("X-T5", 512);
+        assert_eq!(judged(&whole).unwrap(), UpFront::JudgeRows);
+        let compressed = a_raf_ending_in_zeros("X-T5", 513);
+        match judged(&compressed) {
+            Err(Error::Decode(text)) => assert_eq!(text, HALF_COPIED),
+            other => panic!("{other:?}"),
+        }
+
+        for file in [unknown, whole] {
+            match judged(&file[..file.len() - 1]) {
+                Err(Error::Decode(text)) => assert_eq!(text, RAF_HALF_COPIED),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     /// A copy that stopped short leaves the last row inside the crop
@@ -3849,24 +3955,44 @@ mod tests {
         }
     }
 
-    /// An RW2-shaped file as a Panasonic DC-S1R writes one: one
-    /// directory, its StripOffsets the placeholder 0xFFFFFFFF, its
-    /// StripByteCounts the raw data's length, and its RawDataOffset
-    /// where the data starts, then `raw` to the end of the file.
-    /// `magic` is the header's: 85 for an RW2. No real raw's bytes: the
-    /// shape alone.
-    fn an_s1r_raw(raw: &[u8], magic: u16) -> Vec<u8> {
-        // Header 8, the directory 42, and the data at a round place.
-        let data = 64u32;
+    /// An RW2-shaped file: its header's magic (85 for an RW2), its
+    /// PanaWidth, PanaLength, BitsPerSample, and RawFormat, its
+    /// StripByteCounts, and whether a RawDataOffset names the data's
+    /// place, beside a StripOffsets of 0xFFFFFFFF, as a DC-S1R writes
+    /// them, or its StripOffsets does.
+    #[derive(Clone, Copy)]
+    struct Rw2Shape {
+        magic: u16,
+        width: u32,
+        height: u32,
+        bits: u32,
+        format: u32,
+        count: u32,
+        raw_data_offset: bool,
+    }
+
+    /// The file of an [`Rw2Shape`]: one directory, then `raw` to the
+    /// end of the file. No real raw's bytes: the shape alone.
+    fn an_rw2(raw: &[u8], t: Rw2Shape) -> Vec<u8> {
+        // Header 8, the directory at most 90, and the data at a round
+        // place.
+        let data = 128u32;
+        let mut entries = vec![
+            (0x0002u16, t.width),
+            (0x0003, t.height),
+            (0x000a, t.bits),
+            (0x002d, t.format),
+            (0x0111, if t.raw_data_offset { u32::MAX } else { data }),
+            (0x0117, t.count),
+        ];
+        if t.raw_data_offset {
+            entries.push((0x0118, data));
+        }
         let mut f = b"II".to_vec();
-        f.extend_from_slice(&magic.to_le_bytes());
+        f.extend_from_slice(&t.magic.to_le_bytes());
         f.extend_from_slice(&8u32.to_le_bytes());
-        f.extend_from_slice(&3u16.to_le_bytes());
-        for (tag, value) in [
-            (0x0111u16, u32::MAX),
-            (0x0117, raw.len() as u32),
-            (0x0118, data),
-        ] {
+        f.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (tag, value) in entries {
             f.extend_from_slice(&tag.to_le_bytes());
             f.extend_from_slice(&4u16.to_le_bytes());
             f.extend_from_slice(&1u32.to_le_bytes());
@@ -3877,6 +4003,19 @@ mod tests {
         f
     }
 
+    /// A DC-S1R's shape, of 14-bit samples in RawFormat 6 (16 bytes to
+    /// 11 pixels), and the bytes its raw data takes.
+    const S1R: Rw2Shape = Rw2Shape {
+        magic: 85,
+        width: 440,
+        height: 320,
+        bits: 14,
+        format: 6,
+        count: S1R_BYTES as u32,
+        raw_data_offset: true,
+    };
+    const S1R_BYTES: usize = 440 / 11 * 16 * 320;
+
     /// An RW2's raw data starts at its RawDataOffset, whatever its
     /// StripOffsets says: a DC-S1R's file, whose StripOffsets is a
     /// placeholder, is whole (issue 865); cut short, or ending in
@@ -3884,10 +4023,9 @@ mod tests {
     /// MinSampleValue, and names no place.
     #[test]
     fn an_rw2_is_judged_from_its_raw_data_offset() {
-        const RW2: u16 = 85;
         let dir = Scratch::new("rw2-raw-data-offset");
-        let data = raw_bytes(3 * TAIL);
-        let whole = an_s1r_raw(&data, RW2);
+        let data = raw_bytes(S1R_BYTES);
+        let whole = an_rw2(&data, S1R);
         assert_eq!(raw_end(&whole), Some(whole.len() as u64));
         assert_eq!(judged_in(&dir, &whole), None);
 
@@ -3895,15 +4033,99 @@ mod tests {
         assert_eq!(judged_in(&dir, cut), Some(RAF_HALF_COPIED));
 
         let mut zero_tail = data.clone();
-        zero_tail[2 * TAIL..].fill(0);
-        let preallocated = an_s1r_raw(&zero_tail, RW2);
+        zero_tail[S1R_BYTES - TAIL..].fill(0);
+        let preallocated = an_rw2(&zero_tail, S1R);
         assert_eq!(judged_in(&dir, &preallocated), Some(HALF_COPIED));
 
-        let no_rw2 = an_s1r_raw(&data, 42);
+        let no_rw2 = an_rw2(&data, Rw2Shape { magic: 42, ..S1R });
         assert_eq!(
             raw_end(&no_rw2),
             Some(u64::from(u32::MAX) + data.len() as u64)
         );
+    }
+
+    /// An RW2's StripByteCounts is not judged by, since rawler never
+    /// reads it: a whole file whose count claims two bytes a pixel for
+    /// compressed or packed data, or anything else, is not refused, its
+    /// data placed by StripOffsets or by RawDataOffset. A file that
+    /// holds less than its format needs is, whatever its count.
+    #[test]
+    fn an_rw2s_strip_byte_counts_is_not_believed() {
+        let dir = Scratch::new("rw2-strip-byte-counts");
+        let (width, height) = (1260u32, 330u32);
+        let pixels = (width * height) as usize;
+        let block = |a_block: usize| pixels / a_block * 16;
+        let shape = |format, bits, raw_data_offset| Rw2Shape {
+            magic: 85,
+            width,
+            height,
+            bits,
+            format,
+            count: 0,
+            raw_data_offset,
+        };
+        let v5 = |a_packet: usize| pixels.div_ceil(1024 * a_packet) * 0x4000;
+        // 11 pixels to a block: a width of its own.
+        let v6 = Rw2Shape {
+            width: 1265,
+            ..shape(6, 14, true)
+        };
+        let compressed = [
+            (shape(3, 12, false), block(14)),
+            (shape(4, 12, false), block(14)),
+            (shape(4, 12, true), block(14)),
+            (shape(5, 12, true), v5(10)),
+            (shape(5, 14, true), v5(9)),
+            (shape(6, 12, true), block(14)),
+            (v6, 1265 / 11 * 16 * height as usize),
+            (shape(7, 14, true), block(9)),
+        ];
+        for (t, need) in compressed {
+            let data = raw_bytes(need);
+            for count in [2 * pixels as u32, u32::MAX, need as u32, 0] {
+                let whole = an_rw2(&data, Rw2Shape { count, ..t });
+                let of = (t.format, t.bits, t.raw_data_offset, count);
+                assert_eq!(judged_in(&dir, &whole), None, "{of:?}");
+                assert_eq!(raw_end(&whole), Some(whole.len() as u64), "{of:?}");
+                let cut = &whole[..whole.len() - PAST_END_SLACK as usize - 1];
+                assert_eq!(judged_in(&dir, cut), Some(RAF_HALF_COPIED), "{of:?}");
+            }
+        }
+
+        // Without a RawDataOffset, two bytes a pixel and packed 12-bit
+        // samples are told by how much the file holds, as rawler does.
+        let old = Rw2Shape {
+            count: u32::MAX,
+            ..shape(0, 12, false)
+        };
+        let packed = (width * 3 / 2 + (width + 2) / 10) as usize * height as usize;
+        for need in [2 * pixels, packed] {
+            let whole = an_rw2(&raw_bytes(need), old);
+            assert_eq!(raw_end(&whole), Some(whole.len() as u64));
+            assert_eq!(judged_in(&dir, &whole), None);
+        }
+
+        // A format whose size we cannot tell is left to the file's tail.
+        let v8 = Rw2Shape {
+            count: u32::MAX,
+            ..shape(8, 14, true)
+        };
+        let mut file = an_rw2(&raw_bytes(3 * TAIL), v8);
+        assert_eq!(raw_end(&file), None);
+        assert_eq!(judged_in(&dir, &file), None);
+        let tail = file.len() - TAIL;
+        file[tail..].fill(0);
+        assert_eq!(judged_in(&dir, &file), Some(HALF_COPIED));
+
+        // Sizes no sensor has do not overflow.
+        for (format, raw_data_offset) in [(0, false), (4, true), (5, true), (6, true)] {
+            let huge = Rw2Shape {
+                width: u32::MAX,
+                height: u32::MAX,
+                ..shape(format, 14, raw_data_offset)
+            };
+            let _ = judged_in(&dir, &an_rw2(&raw_bytes(TAIL), huge));
+        }
     }
 
     /// A strip list longer than the walk reads gives no raw data, and
@@ -8479,6 +8701,8 @@ pub struct Probe {
     /// Seconds.
     pub exposure_time: Option<f64>,
     pub fnumber: Option<f64>,
+    /// How the camera was set to take it, beyond the exposure.
+    pub taking: crate::raw::Taking,
     /// When the frame was taken, as the file spells it:
     /// `DateTimeOriginal`, or `CreateDate` when only that is there,
     /// in EXIF's `YYYY:MM:DD HH:MM:SS`. Not parsed here; a consumer
@@ -8499,6 +8723,10 @@ pub struct Probe {
     /// Where the camera's GPS put the frame, when it had a fix
     /// ([`crate::exif::gps_of`]).
     pub gps: Option<crate::exif::Position>,
+    /// EXIF `Artist` and `Copyright` as the file has them, trimmed;
+    /// none where one is blank.
+    pub artist: Option<String>,
+    pub copyright: Option<String>,
     /// A DNG's `BaselineExposure` as its maker's word
     /// ([`crate::raw::makers_baseline`]), as its IFD 0 says
     /// (`style::dng_start_stream`); none for any other file.
@@ -8558,6 +8786,14 @@ impl Probe {
             iso: shot.iso,
             exposure_time: rational(&exif.exposure_time),
             fnumber: rational(&exif.fnumber),
+            taking: crate::raw::Taking {
+                bias: bias_of(exif),
+                program: exif.exposure_program,
+                metering: exif.metering_mode,
+                flash: exif.flash,
+                white_balance: exif.white_balance,
+                light_source: exif.light_source,
+            },
             taken,
             milliseconds,
             orientation: exif
@@ -8567,6 +8803,8 @@ impl Probe {
             exposure_lift: None,
             own_render: false,
             gps: exif.gps.as_ref().and_then(crate::exif::gps_of),
+            artist: text(&exif.artist),
+            copyright: text(&exif.copyright),
             makers_baseline: None,
         }
     }

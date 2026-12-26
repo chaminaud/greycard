@@ -256,6 +256,35 @@ fn develops_info_card_is_one_line_and_its_click_is_told() {
     assert_eq!(told.get(), 2);
 }
 
+/// The open card is as tall with no size as with one, in the Loupe, where
+/// Camera JPEG has none, and in Develop, where it comes with the develop:
+/// the panel under it stays where it is (issue 595).
+#[test]
+fn the_info_card_keeps_its_height_with_no_size() {
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_file_name("A.RAF".into());
+    app.set_shot_camera("Fujifilm X-T5".into());
+    app.set_shot_exposure("1/250 s".into());
+    app.set_shot_time("2026-07-25 10:08:05".into());
+    app.set_info_expanded(true);
+    app.set_culling(false);
+    let height = |size: &str| {
+        app.set_shot_size(size.into());
+        crate::testing::settle(&app);
+        let card =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "PhotoCard::card")
+                .next()
+                .expect("the card");
+        crate::testing::bounds_of(&card).1.height
+    };
+    for tab in ["Cull", "Info"] {
+        app.set_panel_tab(tab.into());
+        let developed = height("7728 \u{d7} 5152 \u{b7} 40 MP");
+        assert_eq!(height(""), developed, "{tab}");
+    }
+}
+
 /// The card opened shows the camera's style on a line of its own, and
 /// no line for a frame with none, in Develop's Info and in the Loupe.
 #[test]
@@ -281,6 +310,18 @@ fn the_info_card_shows_the_cameras_style_where_there_is_one() {
             crate::testing::label_of(&app, "PhotoCard::style-text"),
             "Classic Chrome"
         );
+        let settings = || crate::testing::count_id(&app, "PhotoCard::settings-text");
+        assert_eq!(settings(), 0, "{tab}: nothing set, no line");
+        app.set_shot_settings("DR400, Color +2".into());
+        crate::testing::settle(&app);
+        assert_eq!(settings(), 1, "{tab}");
+        app.set_shot_settings("".into());
+        let taking = || crate::testing::count_id(&app, "PhotoCard::taking-text");
+        assert_eq!(taking(), 0, "{tab}: nothing said, no line");
+        app.set_shot_taking("Spot metering".into());
+        crate::testing::settle(&app);
+        assert_eq!(taking(), 1, "{tab}");
+        app.set_shot_taking("".into());
     }
 }
 
@@ -1308,12 +1349,13 @@ fn shift_or_space_held_over_a_tool_pans_rather_than_paints() {
 }
 
 /// With no tool in hand Space zooms at its press, once: held, its
-/// repeats do not go in and out. Z the same.
+/// repeats do not go in and out. Z the same, and either with Shift.
 #[test]
 fn space_or_z_held_with_no_tool_zooms_once() {
-    use slint::platform::WindowEvent;
-    for key in [" ", "z"] {
+    use slint::platform::{Key, WindowEvent};
+    for (key, shift) in [(" ", false), ("z", false), (" ", true), ("Z", true)] {
         let (app, _state, _worker) = hover_frame(1.0);
+        let _shift = shift.then(|| held(&app, Key::Shift));
         let zooms = Rc::new(std::cell::Cell::new(0));
         let n = zooms.clone();
         app.on_zoom_key(move |_| n.set(n.get() + 1));
@@ -6932,6 +6974,7 @@ fn a_carried_center_stays_over_the_same_source_pixel() {
             aspect: Aspect::Free,
             portrait: false,
             past_edge: false,
+            fill_edge: false,
             decided: false,
         };
         let frame = if rnd(0.0, 1.0) < 0.3 {
@@ -7055,6 +7098,7 @@ fn the_actual_pixels_switch_draws_blocks_at_whole_zooms_only() {
                 kind: crate::finish::Source::SCENE,
                 tone: None,
                 lag: 0,
+                past: Default::default(),
             },
         );
         let target = renderer.render(tw, th, &view).0;
@@ -7175,6 +7219,7 @@ fn a_lifted_edit_in_the_window_is_its_export() {
             kind,
             tone: None,
             lag: 0,
+            past: Default::default(),
         },
     );
     let target = renderer.render(w as u32, h as u32, &view).0;
@@ -7376,6 +7421,61 @@ fn the_curves_dropper_taken_after_the_brush_puts_it_down() {
     assert_eq!(app.get_picking(), "", "the dropper still in hand");
     drag_on_picture(&app);
     assert_eq!(strokes(&app, &state), 1, "the brush painted nothing");
+}
+
+/// Issue 938: the curve's dropper stays in hand from pick to pick, and
+/// over an undo of one, but goes down when a control of another section
+/// moves, on a mask as on the global look, when another section is
+/// reset, and when CURVES folds.
+#[test]
+fn the_curves_dropper_goes_down_when_its_section_is_left() {
+    let (app, state, _worker) = a_frame_with_a_mask();
+    let picking = || app.get_picking().to_string();
+    for tab in ["Masks", "Develop"] {
+        if app.get_shown_tab() != tab {
+            crate::testing::click_panel_tab(&app, tab);
+        }
+        crate::testing::click_id(&app, CURVE_PICK);
+        assert_eq!(picking(), "Curve", "{tab}");
+        app.set_curve_mode("Point".into());
+        app.invoke_curve_press(0.4, 0.4);
+        app.invoke_curve_release();
+        app.invoke_view_changed();
+        assert_eq!(picking(), "Curve", "{tab}: its own section");
+        app.set_exposure(app.get_exposure() + 0.5);
+        app.invoke_view_changed();
+        assert_eq!(picking(), "", "{tab}: the exposure moved");
+    }
+
+    // An edit put on the panel leaves it, and what moves from there
+    // puts it down.
+    crate::testing::click_id(&app, CURVE_PICK);
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = read_edit(&app, &st.develop.edit, None);
+        edit.light.exposure = -1.0;
+        crate::panel::edit::show_edit(&st, &edit, &app, None);
+        st.develop.edit = edit;
+    }
+    app.invoke_curve_press(0.6, 0.6);
+    app.invoke_curve_release();
+    app.invoke_view_changed();
+    assert_eq!(picking(), "Curve", "another edit on the panel");
+    app.set_saturation(0.3);
+    app.invoke_view_changed();
+    assert_eq!(picking(), "", "the saturation moved");
+
+    crate::testing::click_id(&app, CURVE_PICK);
+    app.invoke_section_reset("curves".into());
+    assert_eq!(picking(), "Curve", "its own reset");
+    app.invoke_section_reset("light".into());
+    assert_eq!(picking(), "", "another section's reset");
+
+    crate::testing::click_id(&app, CURVE_PICK);
+    assert_eq!(picking(), "Curve");
+    app.set_collapsed_curves(true);
+    crate::testing::settle(&app);
+    assert_eq!(picking(), "", "CURVES folded");
 }
 
 /// What is in hand on the picture: a dropper, a shape (or a part's
@@ -7658,6 +7758,7 @@ fn the_output_sharpens_show_mask_reaches_the_view() {
                 kind: crate::finish::Source::SCENE,
                 tone: None,
                 lag: 0,
+                past: Default::default(),
             },
         )
         .show_output_sharpen

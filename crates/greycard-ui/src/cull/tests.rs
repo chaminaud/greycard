@@ -907,7 +907,7 @@ const STALE: &[u8] = br#"{"saved": 1}"#;
 fn a_newer_build_s_orphan_is_neither_written_over_nor_taken_away() {
     let (dir, rejects) = shoot_with_rejects("newer-orphan");
     let hidden = greycard_edit::SIDECAR_FOLDER;
-    let newer = r#"{"floors": {"read": 10, "write": 35}, "current": {"version": 35}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 39}, "current": {"version": 39}}"#;
     for (name, orphan, body) in [
         ("A.CR3", rejects.join("A.CR3.gcd"), newer.as_bytes()),
         (
@@ -1454,7 +1454,7 @@ fn a_neighbor_made_a_tile_while_its_file_is_read_comes_developed() {
     let frame = crate::version_key::Key::file(&path);
     let fresh = greycard_edit_io::on_disk::Fresh::default();
     edited.note_all([(frame.clone(), false, None, None)]);
-    edited.set_tiles([(frame.clone(), fresh)]);
+    edited.set_tiles([(frame.clone(), fresh.clone())]);
     let made = greycard_engine::reduced::Reducer::new().make(&edited, &frame);
     assert!(matches!(made, Ok(true)), "its developed picture kept");
     let read = || {

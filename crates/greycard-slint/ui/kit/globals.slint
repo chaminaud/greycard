@@ -9,6 +9,12 @@ export global Tips {
     out property <int> serial;
     /// Anchor the tip's bottom edge at `y` (for tips placed above their target).
     out property <bool> up;
+    /// Where the tip's bottom edge goes instead when it has no room
+    /// under `y`; negative for a tip with no such place.
+    out property <length> over: -1px;
+    /// How far under the pointer's tip its arrow hangs, about, on the
+    /// three systems at their usual size.
+    out property <length> pointer-hangs: 22px;
     /// How long the pointer rests before a tip comes up.
     out property <duration> rest: 600ms;
     public function show(words: string, at-x: length, at-y: length) {
@@ -16,6 +22,18 @@ export global Tips {
         self.x = at-x;
         self.y = at-y;
         self.up = false;
+        self.over = -1px;
+        self.serial += 1;
+    }
+    /// Same as `show`, but with the tip's bottom edge at `over` when it
+    /// has no room under `at-y`, where it would be pushed back up over
+    /// the pointer.
+    public function show-or-over(words: string, at-x: length, at-y: length, over: length) {
+        self.text = words;
+        self.x = at-x;
+        self.y = at-y;
+        self.up = false;
+        self.over = over;
         self.serial += 1;
     }
     /// Same as `show`, anchoring the tip's bottom edge at `at-y`.
@@ -24,6 +42,7 @@ export global Tips {
         self.x = at-x;
         self.y = at-y;
         self.up = true;
+        self.over = -1px;
         self.serial += 1;
     }
     public function hide() {
@@ -103,6 +122,9 @@ export global FrameDrag {
     in-out property <length> x: 0px;
     in-out property <length> y: 0px;
     in-out property <int> source-row: -1;
+    // Whether the cell that holds the drag is the grid's, not the
+    // strip's: the drag ends with that cell (`cells.rs`).
+    in-out property <bool> from-grid: false;
     in-out property <int> count: 0;
     in-out property <int> target-row: -1;
     in-out property <string> target-root: "";
@@ -170,6 +192,10 @@ export global SliderKeys {
     in-out property <string> let-go-text;
 }
 
+/// Overlay shown over the picture while holding a control with Alt down:
+/// clipped channels at one end, or a sharpening mask.
+export enum AltView { none, highlights, shadows, sharpen-mask, output-sharpen-mask }
+
 // A develop slider held under the pointer, for the history: the
 // panel's rest records no step while one is held, and `released`,
 // called as the pointer lets go (by the slider, or by the window's
@@ -177,7 +203,17 @@ export global SliderKeys {
 // rest over from there.
 export global SliderHold {
     in-out property <bool> held: false;
+    /// Overlay the held control wants while Alt is down, set by `hold`.
+    out property <AltView> shows;
+    /// Overlay currently on screen. Tied to `held` so it clears if the
+    /// control disappears, such as on a tab switch.
+    out property <AltView> showing: self.held && HeldKeys.modifiers.alt ? self.shows : AltView.none;
     callback released();
+    /// Starts a hold, with the overlay Alt shows during it.
+    public function hold(shows: AltView) {
+        self.shows = shows;
+        self.held = true;
+    }
 }
 
 // The reading of typed numbers, one place for every field: the Rust
@@ -251,9 +287,13 @@ export global BrushFeather {
 }
 
 // The keys as the window's own last saw them, counted up at each that
-// goes down or up: for a held press (`CurveEditor`) that follows them,
-// which the window's keys cannot reach otherwise.
+// goes down or up: for a held press (`CurveEditor`, `SliderHold`) that
+// follows them, which the window's keys cannot reach otherwise.
 export global HeldKeys {
     in-out property <int> count: 0;
     in-out property <KeyboardModifiers> modifiers;
+    public function heard(modifiers: KeyboardModifiers) {
+        self.modifiers = modifiers;
+        self.count += 1;
+    }
 }

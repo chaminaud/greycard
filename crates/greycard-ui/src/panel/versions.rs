@@ -100,7 +100,7 @@ pub(crate) fn new_version(
         // section the switch for new edits says.
         let default = greycard_edit_io::on_disk::fresh_sidecar_lifted(
             &path,
-            st.window.fresh(),
+            &st.window.fresh(),
             greycard_edit_io::on_disk::Lift::Read,
         )
         .line
@@ -580,7 +580,7 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, path: &Path, was: Option<us
     cull.versions_of = (up > 1).then(|| path.to_path_buf());
     cull.stack_of = None;
     cull.set = (up > 1).then_some(set);
-    cull.status.clear();
+    cull.line_for = None;
     app.set_compare(up as i32);
     if changed {
         // The tiles are another size: fitted afresh.

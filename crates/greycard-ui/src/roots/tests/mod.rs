@@ -105,9 +105,10 @@ fn read_new(st: &State, next: &[PathBuf]) -> HashMap<PathBuf, Held> {
         &fresh,
         &none,
         st.window.sidecars(),
-        st.window.fresh(),
+        &st.window.fresh(),
         None,
         greycard_edit_io::on_disk::frame_shape,
+        st.window.xmp_sidecars,
     );
     fresh.into_iter().zip(held).collect()
 }

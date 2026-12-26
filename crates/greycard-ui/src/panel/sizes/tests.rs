@@ -165,7 +165,12 @@ fn the_strips_edge_drags_its_pictures_height_within_its_range() {
     let (_, width) = layout.place(0).unwrap();
     assert_eq!(
         width,
-        crate::strip::cell_width(0.0, crate::strip::PHOTO + 60.0)
+        crate::strip::cell(
+            0.0,
+            crate::strip::PHOTO + 60.0,
+            crate::strip::Look::default()
+        )
+        .width
     );
     // The ceiling: the whole strip a third of the window's height.
     drag_by(&app, "strip-edge", 0.0, -900.0);

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use greycard_ai::denoise::{CardLoad, Tiling};
 use greycard_core::decode::RawlerDecoder;
 use greycard_core::develop::defringe;
 use greycard_core::develop::dehaze::{self, DehazeOptions};
@@ -29,6 +30,8 @@ use greycard_core::{
     CameraImage, DemosaicMethod, DevelopSettings, HighlightMode, RawFrame, TempTint, WhitePoint,
     WorkingImage, demosaic, develop,
 };
+use greycard_engine::ai::{Ai, card_free_now};
+use greycard_engine::worker::{cached, run_tiling};
 
 use crate::common::{
     SOFTWARE, denoiser_tiers, megabytes, on_exists_named, srgb_preview, write_linear_tiff,
@@ -545,19 +548,283 @@ fn denoiser_for(name: &str) -> Result<(PathBuf, Option<&'static greycard_ai::Mod
 /// The learned denoiser for `--ai-denoise`: a tier from `store` (which
 /// a tier always has), or a file named by path. Either is refused on a
 /// card the off-card record in `store` says lost the learned denoiser
-/// (§712); a path with no store has no record to read.
+/// (§712), the CPU not taken in its place; a path with no store has no
+/// record to read.
 fn load_learned(
     (path, model): (&Path, Option<&'static greycard_ai::Model>),
     store: Option<&greycard_ai::Store>,
     providers: &[greycard_ai::Provider],
+    on: LoadOn,
 ) -> Result<greycard_ai::Denoiser> {
+    // The record is the card's, so the load that is refused names it.
+    let off = |s| greycard_ai::runtime::denoisers_off_here(s, providers);
+    let (providers, card) = match on {
+        LoadOn::Card(card) => (providers, card),
+        LoadOn::Cpu if store.is_some_and(|s| off(s.root())) => (providers, CardLoad::AsGiven),
+        LoadOn::Cpu => (&[greycard_ai::Provider::Cpu][..], CardLoad::AsGiven),
+    };
     match (model, store) {
-        (Some(model), Some(store)) => greycard_ai::Denoiser::from_store(store, model, providers),
+        (Some(model), Some(store)) => {
+            greycard_ai::Denoiser::from_store_on(store, model, providers, card)
+        }
         (Some(model), None) => Err(greycard_ai::runtime::Error::Missing(model.name)),
         // A model file named by hand rests as every tier does.
         (None, store) => greycard_ai::Denoiser::from_path(store, path, providers),
     }
     .with_context(|| format!("loading {}", path.display()))
+}
+
+/// Where a network is loaded ([`Learned::load`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoadOn {
+    /// On the machine's providers, the card opened as it has the room.
+    Card(CardLoad),
+    /// On the CPU alone, the card short at every tile.
+    Cpu,
+}
+
+/// Said once when the card has not the room for the learned denoiser at
+/// any tile, and it runs on the CPU.
+const CARD_SHORT: &str = "warning: graphics card memory is short; denoising on the CPU (slower)";
+
+/// The tiling a session loaded on `provider` at `held` runs at, as the
+/// card has the room for it, or none where it is short at every tile. The
+/// engine's own ask ([`Ai::denoise_room_at`]) and its smaller tiles:
+/// ONNX Runtime does not survive a buffer the card has not the memory
+/// for. `asks` is the model whose need is asked.
+fn tiling_in_room(
+    card: &mut Ai,
+    asks: &'static greycard_ai::Model,
+    provider: greycard_ai::Provider,
+    held: Tiling,
+) -> Option<Tiling> {
+    if provider != greycard_ai::Provider::WebGpu {
+        return Some(held);
+    }
+    let on = card.denoise_room_at(asks, held.tile).ok()?;
+    Some(run_tiling(on, held))
+}
+
+/// A loaded network as [`Learned`] runs it: the learned denoiser, or a
+/// test's stand-in.
+trait Network {
+    fn provider(&self) -> greycard_ai::Provider;
+    fn tiling(&self) -> Tiling;
+    fn runs(&self) -> greycard_ai::denoise::Runs;
+    fn answer(
+        &mut self,
+        prepared: &greycard_core::develop::Prepared,
+        tiling: Tiling,
+    ) -> Result<Vec<f32>>;
+}
+
+impl Network for greycard_ai::Denoiser {
+    fn provider(&self) -> greycard_ai::Provider {
+        self.provider()
+    }
+
+    fn tiling(&self) -> Tiling {
+        self.tiling()
+    }
+
+    fn runs(&self) -> greycard_ai::denoise::Runs {
+        self.runs()
+    }
+
+    fn answer(
+        &mut self,
+        prepared: &greycard_core::develop::Prepared,
+        tiling: Tiling,
+    ) -> Result<Vec<f32>> {
+        let pattern = prepared
+            .pattern
+            .as_ref()
+            .context("the learned denoiser needs a mosaic")?;
+        let noise = prepared
+            .noise_model()
+            .context("the learned denoiser needs the frame's noise model")?;
+        Ok(self.run(
+            &prepared.samples,
+            prepared.width,
+            prepared.height,
+            pattern,
+            &noise,
+            tiling,
+        )?)
+    }
+}
+
+/// The network's answers for a frame's prepares: from the cache, else
+/// run and kept there.
+struct Learned<'a, N> {
+    /// The registered tier, or none for a file named by path, whose
+    /// answers have no model to key them by.
+    model: Option<&'static greycard_ai::Model>,
+    /// The model whose need the card is asked for: the tier, or for a
+    /// file named by path the largest for the mosaic, its own need not
+    /// known.
+    asks: &'static greycard_ai::Model,
+    cache: Option<&'a greycard_ai::DenoiseCache>,
+    /// The engine's ask of the card before a run. It holds no model of
+    /// its own.
+    card: Ai,
+    /// Loaded at the first prepare the cache has no answer for, so a
+    /// frame already answered loads nothing: its key is made from what
+    /// the last load settled on (`settled`).
+    held: Option<N>,
+    load: &'a dyn Fn(LoadOn) -> Result<N>,
+    /// The tile the card would run the network at, asked where it is
+    /// short of the load.
+    tile_on_card: &'a dyn Fn() -> usize,
+    /// Set once the CPU stands in for a card short of the load or of
+    /// every tile, its network held to the end: the card's tile, which
+    /// the CPU runs at too, so its answer is kept where the next run on
+    /// the card looks for it.
+    stands_in: Option<usize>,
+    /// Called once, before the first run the CPU stands in for, and not
+    /// where its answers are all in the cache.
+    short: Option<&'a dyn Fn()>,
+    settled: &'a dyn Fn() -> Option<(Tiling, greycard_ai::denoise::Runs)>,
+}
+
+impl<N: Network> Learned<'_, N> {
+    /// The answer kept for `prepared` at `tiling` or one of the smaller
+    /// tiles a card short of it ran at.
+    fn read(
+        &self,
+        tiling: Tiling,
+        runs: greycard_ai::denoise::Runs,
+        prepared: &greycard_core::develop::Prepared,
+    ) -> Option<Vec<f32>> {
+        let start = std::time::Instant::now();
+        let rgb = cached(self.cache?, self.model?, tiling, runs, prepared)?;
+        tracing::info!(
+            "learned denoiser's answer from the cache in {:.1} s",
+            start.elapsed().as_secs_f32()
+        );
+        Some(rgb)
+    }
+
+    /// The network loaded, as the card has the room for it
+    /// ([`Ai::denoise_load_room`]), or on the CPU.
+    fn loaded(&mut self) -> Result<N> {
+        // A file named by path is never raced against an NPU, and so
+        // warms up on a small input.
+        let room = match self.model {
+            Some(m) => self.card.denoise_load_room(m),
+            None => self
+                .card
+                .denoise_small_load_room(self.asks)
+                .map(|()| CardLoad::AsGiven),
+        };
+        let Ok(card) = room else {
+            return self.loaded_on_cpu((self.tile_on_card)());
+        };
+        let loaded = (self.load)(LoadOn::Card(card));
+        // The NPU alone would not load it: the card's turn, as it has
+        // the room.
+        if loaded.is_err() && card == CardLoad::Without {
+            if self.card.denoise_small_load_room(self.asks).is_err() {
+                return self.loaded_on_cpu((self.tile_on_card)());
+            }
+            return (self.load)(LoadOn::Card(CardLoad::Small));
+        }
+        loaded
+    }
+
+    /// The network on the CPU, to run at `tile`, the card's, the card
+    /// short of it.
+    fn loaded_on_cpu(&mut self, tile: usize) -> Result<N> {
+        self.stands_in = Some(tile);
+        (self.load)(LoadOn::Cpu)
+    }
+
+    /// The tiling `network` runs at with nothing short, and its answers
+    /// are looked for from: its own, or at the card's tile where the CPU
+    /// stands in.
+    fn tiling_of(&self, network: &N) -> Tiling {
+        let own = network.tiling();
+        let tile = self.stands_in.unwrap_or(own.tile);
+        Tiling { tile, ..own }
+    }
+
+    /// The answer for one prepare: from the cache when it is there, else
+    /// the network's, kept for the next run. The key covers the prepare,
+    /// so the DNG's unclipped samples are a run of their own. How the
+    /// denoiser runs is read at each call: a run can turn fp16 off for
+    /// the process, and the next prepare reads and runs at fp32.
+    fn answer(
+        &mut self,
+        frame: &RawFrame,
+        prepared: &greycard_core::develop::Prepared,
+    ) -> Result<Vec<f32>> {
+        let tried = match &self.held {
+            Some(d) => Some((self.tiling_of(d), d.runs())),
+            None => (self.settled)(),
+        };
+        if let Some((tiling, runs)) = tried
+            && let Some(rgb) = self.read(tiling, runs, prepared)
+        {
+            return Ok(rgb);
+        }
+        let mut network = match self.held.take() {
+            Some(d) => d,
+            None => self.loaded()?,
+        };
+        // Keyed by what it runs on before the run, as the window's
+        // answers are: an answer whose run turned fp16 off part way is
+        // kept as the fp16 run's, every tile of it checked, and an fp32
+        // run never reads it.
+        let mut runs = network.runs();
+        // Read again where the load settled on another key than the
+        // one tried; compared as the key takes them, fp16 as it is now.
+        let key_of = |(t, r): (_, greycard_ai::denoise::Runs)| (t, r.fp16());
+        let held = self.tiling_of(&network);
+        if tried.map(key_of) != Some(key_of((held, runs)))
+            && let Some(rgb) = self.read(held, runs, prepared)
+        {
+            self.held = Some(network);
+            return Ok(rgb);
+        }
+        let start = std::time::Instant::now();
+        let tiling = match tiling_in_room(&mut self.card, self.asks, network.provider(), held) {
+            Some(tiling) => tiling,
+            // Short at every tile: the card's session goes first.
+            None => {
+                drop(network);
+                network = self.loaded_on_cpu(held.tile)?;
+                runs = network.runs();
+                held
+            }
+        };
+        if self.stands_in.is_some()
+            && let Some(short) = self.short.take()
+        {
+            short();
+        }
+        let rgb = network.answer(prepared, tiling)?;
+        // On a card that says what it has free, the session goes with
+        // what its run took, or the next ask would count that as another
+        // program's; a load is a tenth of a second. Elsewhere nothing is
+        // asked, and it is kept.
+        if network.provider() != greycard_ai::Provider::WebGpu || card_free_now().is_none() {
+            self.held = Some(network);
+        }
+        tracing::info!(
+            "learned denoiser ran in {:.1} s",
+            start.elapsed().as_secs_f32()
+        );
+        if let (Some(c), Some(m)) = (self.cache, self.model) {
+            let k = greycard_ai::DenoiseCache::key(m, tiling, runs, prepared);
+            match c.write(k, frame, prepared, &rgb) {
+                Ok(()) => {
+                    tracing::info!("the denoiser's answer kept in {}", c.path(k).display())
+                }
+                Err(e) => tracing::warn!("not kept: {e}"),
+            }
+        }
+        Ok(rgb)
+    }
 }
 
 /// The engine's develop with the learned denoiser in place of the
@@ -613,10 +880,6 @@ fn develop_learned(
             None
         }
     });
-    // Loaded at the first prepare the cache has no answer for, so a
-    // frame already answered loads nothing: its key is made from what
-    // the last load settled on (`DenoiseCache::kept_runs`).
-    let mut denoiser: Option<greycard_ai::Denoiser> = None;
     // Asked once, at the first that wants them: a hit with no record to
     // read by asks nothing.
     let providers = std::cell::OnceCell::new();
@@ -625,102 +888,40 @@ fn develop_learned(
             .get_or_init(greycard_ai::Provider::available)
             .as_slice()
     };
-    let load = || -> Result<greycard_ai::Denoiser> {
+    let load = |on| -> Result<greycard_ai::Denoiser> {
         let start = std::time::Instant::now();
-        let denoiser = load_learned((&path, model), store.as_ref(), providers())?;
+        let denoiser = load_learned((&path, model), store.as_ref(), providers(), on)?;
         tracing::info!(
             "learned denoiser {} on {} ({:.1} s to load)",
             denoiser.version(),
             denoiser.label(),
             start.elapsed().as_secs_f32()
         );
-        if let (Some(c), Some(m)) = (&cache, model) {
+        // Where the CPU stands in for a short card, that is this run's
+        // alone: the next is to ask the card again.
+        if let (Some(c), Some(m), LoadOn::Card(_)) = (&cache, model, on) {
             c.keep_runs(m, denoiser.provider());
         }
         Ok(denoiser)
     };
-    let read = |m, tiling, runs, prepared: &_| {
-        let c = cache.as_ref()?;
-        let start = std::time::Instant::now();
-        let rgb = c.read(
-            greycard_ai::DenoiseCache::key(m, tiling, runs, prepared),
-            prepared,
-        )?;
-        tracing::info!(
-            "learned denoiser's answer from the cache in {:.1} s",
-            start.elapsed().as_secs_f32()
-        );
-        Some(rgb)
+    let settled = || {
+        let (c, s) = cache.as_ref().zip(store.as_ref())?;
+        c.kept_runs(s, model?, providers())
     };
-    // The answer for one prepare: from the cache when it is there, else
-    // the network's, kept for the next run. The key covers the prepare,
-    // so the DNG's unclipped samples are a run of their own. How the
-    // denoiser runs is read at each call: a run can turn fp16 off for
-    // the process, and the next prepare reads and runs at fp32.
-    let mut answer = |prepared: &greycard_core::develop::Prepared| -> Result<Vec<f32>> {
-        let pattern = prepared
-            .pattern
-            .as_ref()
-            .context("the learned denoiser needs a mosaic")?;
-        let noise = prepared
-            .noise_model()
-            .context("the learned denoiser needs the frame's noise model")?;
-        let tried = match (&denoiser, model) {
-            (Some(d), _) => Some((d.tiling(), d.runs())),
-            (None, Some(m)) => cache
-                .as_ref()
-                .zip(store.as_ref())
-                .and_then(|(c, s)| c.kept_runs(s, m, providers())),
-            (None, None) => None,
-        };
-        if let (Some(m), Some((tiling, runs))) = (model, tried)
-            && let Some(rgb) = read(m, tiling, runs, prepared)
-        {
-            return Ok(rgb);
-        }
-        let denoiser = match &mut denoiser {
-            Some(d) => d,
-            empty => empty.insert(load()?),
-        };
-        let tiling = denoiser.tiling();
-        // Keyed by what it runs on before the run, as the window's
-        // answers are: an answer whose run turned fp16 off part way is
-        // kept as the fp16 run's, every tile of it checked, and an fp32
-        // run never reads it.
-        let runs = denoiser.runs();
-        // Read again where the load settled on another key than the
-        // one tried; compared as the key takes them, fp16 as it is now.
-        let key_of = |(t, r): (_, greycard_ai::denoise::Runs)| (t, r.fp16());
-        if let Some(m) = model
-            && tried.map(key_of) != Some(key_of((tiling, runs)))
-            && let Some(rgb) = read(m, tiling, runs, prepared)
-        {
-            return Ok(rgb);
-        }
-        let start = std::time::Instant::now();
-        let rgb = denoiser.run(
-            &prepared.samples,
-            prepared.width,
-            prepared.height,
-            pattern,
-            &noise,
-            tiling,
-        )?;
-        tracing::info!(
-            "learned denoiser ran in {:.1} s",
-            start.elapsed().as_secs_f32()
-        );
-        if let (Some(c), Some(m)) = (&cache, model) {
-            let k = greycard_ai::DenoiseCache::key(m, tiling, runs, prepared);
-            match c.write(k, frame, prepared, &rgb) {
-                Ok(()) => {
-                    tracing::info!("the denoiser's answer kept in {}", c.path(k).display())
-                }
-                Err(e) => tracing::warn!("not kept: {e}"),
-            }
-        }
-        Ok(rgb)
+    let asks = model.unwrap_or(greycard_ai::for_mosaic(&greycard_ai::DENOISE_BEST, xtrans));
+    let mut learned = Learned {
+        model,
+        asks,
+        cache: cache.as_ref(),
+        card: Ai::new(),
+        held: None,
+        load: &load,
+        tile_on_card: &|| greycard_ai::denoise::webgpu_tile(asks),
+        stands_in: None,
+        short: Some(&|| eprintln!("{CARD_SHORT}")),
+        settled: &settled,
     };
+    let mut answer = |prepared: &_| learned.answer(frame, prepared);
     develop_learned_with_answer(frame, settings, want_camera, &mut answer)
 }
 
@@ -1439,10 +1640,9 @@ fn run_develop(
     if let Some(ca) = &developed.chromatic_aberration {
         if ca.corrected {
             tracing::info!(
-                "chromatic aberration up to {:.2} px red, {:.2} px blue; order-{} fit from {} tiles",
+                "chromatic aberration up to {:.2} px red, {:.2} px blue; fitted to {} tiles",
                 ca.max_shift[0],
                 ca.max_shift[1],
-                ca.order,
                 ca.blocks
             );
         } else {
@@ -2471,8 +2671,15 @@ mod tests {
                 )
             })
         };
-        let tier = || load_learned((&file, Some(&DENOISE_FAST)), Some(&store), &providers);
-        let path = || load_learned((&file, None), Some(&store), &providers);
+        let tier = || {
+            load_learned(
+                (&file, Some(&DENOISE_FAST)),
+                Some(&store),
+                &providers,
+                ON_CARD,
+            )
+        };
+        let path = || load_learned((&file, None), Some(&store), &providers, ON_CARD);
         let (t, p) = (tier().err().unwrap(), path().err().unwrap());
         assert!(!off_card(&t), "nothing on record: {t:#}");
         assert!(!off_card(&p), "nothing on record: {p:#}");
@@ -2491,6 +2698,262 @@ mod tests {
         runtime::forget_off_card(&root, &[]);
         runtime::set_test_here(None);
         greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    /// The network runs at its own tile where the card has the room, or
+    /// does not say, or is not what runs it; where it is short, at the
+    /// largest smaller tile with the room, by each network's own need;
+    /// and not at all where it is short of every one.
+    #[test]
+    fn a_card_short_of_the_denoiser_runs_a_smaller_tile() {
+        use greycard_ai::{DENOISE_BEST, DENOISE_XTRANS_BEST, Provider};
+        use greycard_engine::ai::{denoise_needs_of, set_free_by_test};
+        let held = Tiling {
+            tile: 1024,
+            ..Tiling::default()
+        };
+        let tile = |model, provider, free: Option<u64>| {
+            set_free_by_test(Some(vec![free]));
+            let mut card = Ai::for_test(greycard_ai::Store::at("no-store"), vec![provider]);
+            let on = tiling_in_room(&mut card, model, provider, held);
+            set_free_by_test(None);
+            assert!(on.is_none_or(|t| t.margin == held.margin));
+            on.map(|t| t.tile)
+        };
+        for model in [&DENOISE_BEST, &DENOISE_XTRANS_BEST] {
+            let at = |free| tile(model, Provider::WebGpu, Some(free));
+            for (own, under) in [
+                (1024, Some(512)),
+                (512, Some(384)),
+                (384, Some(256)),
+                (256, None),
+            ] {
+                let need = denoise_needs_of(model, own);
+                assert_eq!(at(need), Some(own), "to the byte");
+                assert_eq!(at(need - 1), under, "short of {own} by a byte");
+            }
+            assert_eq!(tile(model, Provider::WebGpu, None), Some(1024), "not known");
+            assert_eq!(tile(model, Provider::Cpu, Some(0)), Some(1024), "the CPU");
+        }
+    }
+
+    /// A stand-in for the network, on `provider` at `tile`, that writes
+    /// down the tile of each run.
+    struct StandIn<'a> {
+        provider: greycard_ai::Provider,
+        tile: usize,
+        ran: &'a std::cell::RefCell<Vec<usize>>,
+    }
+
+    impl Network for StandIn<'_> {
+        fn provider(&self) -> greycard_ai::Provider {
+            self.provider
+        }
+
+        fn tiling(&self) -> Tiling {
+            Tiling {
+                tile: self.tile,
+                ..Tiling::default()
+            }
+        }
+
+        fn runs(&self) -> greycard_ai::denoise::Runs {
+            greycard_ai::denoise::Runs::new(false)
+        }
+
+        fn answer(
+            &mut self,
+            prepared: &greycard_core::develop::Prepared,
+            tiling: Tiling,
+        ) -> Result<Vec<f32>> {
+            self.ran.borrow_mut().push(tiling.tile);
+            bilinear(prepared)
+        }
+    }
+
+    /// What the learned path took ([`learned_with_dng`]).
+    #[derive(Debug, PartialEq)]
+    struct Took {
+        /// Where the network was loaded, each time.
+        loads: Vec<LoadOn>,
+        /// The tile of each run.
+        ran: Vec<usize>,
+        /// How many times the card was said short.
+        said: usize,
+    }
+
+    /// The learned path of `frame` with `--dng`, on `provider`, the card's
+    /// free memory read as `free` in turn, its answers kept in `cache`:
+    /// a card of the size to run at 1024.
+    fn learned_with_dng(
+        frame: &RawFrame,
+        provider: greycard_ai::Provider,
+        free: &[Option<u64>],
+        cache: &greycard_ai::DenoiseCache,
+    ) -> Took {
+        learned_at(1024, frame, provider, free, cache)
+    }
+
+    /// [`learned_with_dng`] on a card whose network runs at `tile`; the
+    /// CPU's own is 1024.
+    fn learned_at(
+        tile: usize,
+        frame: &RawFrame,
+        provider: greycard_ai::Provider,
+        free: &[Option<u64>],
+        cache: &greycard_ai::DenoiseCache,
+    ) -> Took {
+        use greycard_engine::ai::set_free_by_test;
+        // A machine with no NPU, no runtime asked for it.
+        greycard_ai::denoise::load_by_test(false);
+        let (loads, ran) = (
+            std::cell::RefCell::new(vec![]),
+            std::cell::RefCell::default(),
+        );
+        let load = |on| {
+            loads.borrow_mut().push(on);
+            let (provider, tile) = match on {
+                LoadOn::Card(_) => (provider, tile),
+                LoadOn::Cpu => (greycard_ai::Provider::Cpu, 1024),
+            };
+            Ok(StandIn {
+                provider,
+                tile,
+                ran: &ran,
+            })
+        };
+        let said = std::cell::Cell::new(0);
+        let model = &greycard_ai::DENOISE_BEST;
+        let mut learned = Learned {
+            model: Some(model),
+            asks: model,
+            cache: Some(cache),
+            card: Ai::for_test(greycard_ai::Store::at("no-store"), vec![provider]),
+            held: None,
+            load: &load,
+            tile_on_card: &|| tile,
+            stands_in: None,
+            short: Some(&|| said.set(said.get() + 1)),
+            settled: &|| None,
+        };
+        let settings = DevelopSettings {
+            chromatic_aberration: None,
+            ..DevelopSettings::default()
+        };
+        set_free_by_test(Some(free.to_vec()));
+        develop_learned_with_answer(frame, &settings, true, &mut |p: &_| {
+            learned.answer(frame, p)
+        })
+        .unwrap();
+        set_free_by_test(None);
+        drop(learned);
+        Took {
+            loads: loads.into_inner(),
+            ran: ran.into_inner(),
+            said: said.get(),
+        }
+    }
+
+    const ON_CARD: LoadOn = LoadOn::Card(CardLoad::AsGiven);
+
+    /// A frame whose highlights clip runs the network twice with `--dng`.
+    /// On a card that says what it has free the session goes after each
+    /// run, so the next ask does not count what it took; on one that does
+    /// not say, and off the card, the one session makes both.
+    #[test]
+    fn the_session_goes_after_a_run_only_where_the_card_is_asked() {
+        use greycard_ai::Provider;
+        let dir = greycard_engine::testing::scratch_dir("cli-learned-session");
+        let blown = blown_frame();
+        let took = |what: &str, provider, free| {
+            let cache = greycard_ai::DenoiseCache::at(dir.join(what));
+            learned_with_dng(&blown, provider, &[free], &cache)
+        };
+        let twice = |loads: &[LoadOn]| Took {
+            loads: loads.to_vec(),
+            ran: vec![1024, 1024],
+            said: 0,
+        };
+        let on = |free| took(&format!("{free:?}"), Provider::WebGpu, free);
+        assert_eq!(on(Some(16 << 30)), twice(&[ON_CARD, ON_CARD]), "asked");
+        assert_eq!(on(None), twice(&[ON_CARD]), "not known");
+        let cpu = took("cpu", Provider::Cpu, Some(16 << 30));
+        assert_eq!(cpu, twice(&[ON_CARD]));
+    }
+
+    /// An answer made at a smaller tile, the card being short, is read
+    /// back by a run that would choose the larger one: no network runs.
+    #[test]
+    fn an_answer_made_at_a_smaller_tile_is_read_back() {
+        use greycard_ai::Provider;
+        let dir = greycard_engine::testing::scratch_dir("cli-learned-smaller");
+        let cache = greycard_ai::DenoiseCache::at(dir.join("denoise"));
+        let frame = flat_frame();
+        let short = greycard_engine::ai::denoise_needs_of(&greycard_ai::DENOISE_BEST, 512) - 1;
+        let run = |free| learned_with_dng(&frame, Provider::WebGpu, &[Some(free)], &cache);
+        let first = run(short);
+        assert_eq!((first.loads, first.ran), (vec![ON_CARD], vec![384]));
+        let again = run(16 << 30);
+        assert_eq!(again.loads, [ON_CARD], "loaded for its key alone");
+        assert!(again.ran.is_empty());
+    }
+
+    /// Short of every tile, the network is loaded on the CPU and makes
+    /// the rest of the frame's answers there, said once: short of the
+    /// load, of the first run, or of the DNG's run after it. The CPU's
+    /// answer is read back on a card with the room.
+    #[test]
+    fn a_card_short_at_every_tile_runs_on_the_cpu_and_says_so_once() {
+        use greycard_ai::{DENOISE_BEST, Provider};
+        let dir = greycard_engine::testing::scratch_dir("cli-learned-cpu");
+        let blown = blown_frame();
+        let least = greycard_engine::ai::denoise_needs_of(&DENOISE_BEST, 256);
+        let took = |what: &str, free: &[u64]| {
+            let cache = greycard_ai::DenoiseCache::at(dir.join(what));
+            let free: Vec<_> = free.iter().copied().map(Some).collect();
+            learned_with_dng(&blown, Provider::WebGpu, &free, &cache)
+        };
+        let made = |loads: &[LoadOn]| Took {
+            loads: loads.to_vec(),
+            ran: vec![1024, 1024],
+            said: 1,
+        };
+        assert_eq!(took("load", &[0]), made(&[LoadOn::Cpu]));
+        let run = made(&[ON_CARD, LoadOn::Cpu]);
+        assert_eq!(took("run", &[least - 1]), run);
+        // The load's read, the run's, and the one that keeps or drops the
+        // session have the room; the next load has not.
+        let room = 16 << 30;
+        assert_eq!(took("dng", &[room, room, room, 0]), run);
+        let after = took("load", &[room]);
+        assert!(after.ran.is_empty() && after.said == 0, "read back");
+    }
+
+    /// The CPU runs at the card's tile where that is not its own, so the
+    /// next run finds its answers, short again or not: short of every
+    /// tile, or of the load. That run says nothing, though it may load
+    /// the CPU's network for its key, as nothing is denoised.
+    #[test]
+    fn the_cpus_answer_is_found_by_the_next_run_on_a_small_card() {
+        use greycard_ai::{DENOISE_BEST, Provider};
+        let dir = greycard_engine::testing::scratch_dir("cli-learned-small-card");
+        let blown = blown_frame();
+        let least = greycard_engine::ai::denoise_needs_of(&DENOISE_BEST, 256);
+        let took = |what: &str, free: u64| {
+            let cache = greycard_ai::DenoiseCache::at(dir.join(what));
+            learned_at(512, &blown, Provider::WebGpu, &[Some(free)], &cache)
+        };
+        let made = |loads: &[LoadOn], ran: &[usize], said| Took {
+            loads: loads.to_vec(),
+            ran: ran.to_vec(),
+            said,
+        };
+        let short = [ON_CARD, LoadOn::Cpu];
+        assert_eq!(took("run", least - 1), made(&short, &[512, 512], 1));
+        assert_eq!(took("run", least - 1), made(&[ON_CARD], &[], 0));
+        assert_eq!(took("load", 0), made(&[LoadOn::Cpu], &[512, 512], 1));
+        assert_eq!(took("load", 0), made(&[LoadOn::Cpu], &[], 0));
+        assert_eq!(took("load", 16 << 30), made(&[ON_CARD], &[], 0));
     }
 
     /// A `size` x `size` RGGB frame: black 100, white 1100, each
@@ -2550,6 +3013,17 @@ mod tests {
     /// one after its gain.
     fn flat_frame() -> RawFrame {
         raw_frame(16, |_, _, c| [550, 700, 300][c])
+    }
+
+    /// A frame with a blown patch, a sky's, in the middle.
+    fn blown_frame() -> RawFrame {
+        raw_frame(48, |y, x, c| {
+            if (16..32).contains(&y) && (16..32).contains(&x) {
+                1100
+            } else {
+                [550, 700, 300][c]
+            }
+        })
     }
 
     /// The network's stand-in: a bilinear demosaic of what it is given,
@@ -2613,13 +3087,7 @@ mod tests {
         // A blown patch, a sky's: rebuilt by the reconstruction to the
         // white, cut at one under Clip. Either way the display mosaic is
         // not the DNG's.
-        let blown = raw_frame(48, |y, x, c| {
-            if (16..32).contains(&y) && (16..32).contains(&x) {
-                1100
-            } else {
-                [550, 700, 300][c]
-            }
-        });
+        let blown = blown_frame();
         for settings in [&no_ca, &clip] {
             let (developed, _, runs) = develop_with_dng(&blown, settings);
             assert_eq!(runs, 2, "{:?}: the red clips", settings.highlights);

@@ -184,7 +184,7 @@ a steep curve the fade looks slightly narrower.
 Press at the center and drag outward. Drag anywhere inside the
 ellipse, or its center handle, to move it; the pointer turns to a
 move arrow there. Drag a handle at the end of either axis to change
-that radius and turn the ellipse. **Feather** (50% to start) is how
+that radius. **Feather** (50% to start) is how
 much of the ellipse fades out toward its edge. The four dots on the
 inner ring are where the fade begins: drag one out to fade less, in
 to fade more. With **Feather** near 0% or 100% they stay a little

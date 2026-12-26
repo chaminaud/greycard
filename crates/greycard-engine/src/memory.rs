@@ -118,7 +118,10 @@ impl Held {
 /// The CA correction, the lens correction, and the defringe on the
 /// device make their working sets for a run inside the making and let
 /// them go before the next stage, as the demosaic does; none asks the
-/// card for room. The X-Trans CA's is the one with a figure of its own
+/// card for room. Two lens corrections or more in a row hold a second
+/// picture there, 24 a pixel, and beside the picture in memory 36,
+/// under the making's 45 and under the demosaic's on the card. The
+/// X-Trans CA's is the one with a figure of its own
 /// (`ca_xtrans`): the mosaic, two corrected planes, the green, the
 /// stand-in's padded green and the factors at a ninth, 21.3 a pixel,
 /// and 33.3 with the follower of a frame with headroom (its mosaic and

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use greycard_core::decode::Probe;
-use greycard_core::raw::{Shot, camera_name};
+use greycard_core::raw::{Shot, Taking, camera_name};
 use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::{Meta, Position};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -48,6 +48,7 @@ pub mod held;
 mod index;
 pub mod lightroom_catalog;
 pub mod lightroom_exports;
+pub mod missing;
 pub mod order;
 pub mod pairs;
 pub mod rawtherapee;
@@ -131,7 +132,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = RW2_GPS_FROM + 1;
+pub const SCHEMA_VERSION: i32 = FUJI_WB_SHIFT_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -148,8 +149,25 @@ pub(crate) const EDIT_MARKS_FROM: i32 = 38;
 
 /// The version the step that reads a Panasonic RW2's EXIF again for
 /// its GPS steps from: the one number to change when the step is
-/// renumbered, [`SCHEMA_VERSION`] following it.
+/// renumbered.
 pub(crate) const RW2_GPS_FROM: i32 = 39;
+
+/// The version the step that adds what Info says of how a frame was
+/// taken steps from: the one number to change when the step is
+/// renumbered. `style_settings` holds what a Fujifilm frame had set on
+/// top of its film simulation
+/// (`CameraStyle::settings`), and the rest `greycard_core::raw::Taking`; each is
+/// NULL where the file does not say.
+pub(crate) const TAKING_FROM: i32 = 40;
+
+/// The version the step that adds `artist` and `copyright` steps from:
+/// the one number to change when the step is renumbered.
+pub(crate) const RIGHTS_FROM: i32 = 41;
+
+/// The version the step that reads a Fujifilm frame's maker note again
+/// for its white balance shift steps from: the one number to change
+/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+pub(crate) const FUJI_WB_SHIFT_FROM: i32 = 42;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -387,6 +405,19 @@ macro_rules! taken_at {
 /// in the EXIF of the JPEG their RW2 embeds, which the reader now
 /// reads, so every Panasonic RW2 row with no position has its EXIF
 /// read again, once ([`RW2_GPS_FROM`]).
+///
+/// Schema 42 adds `artist` and `copyright`: the file's own EXIF
+/// `Artist` and `Copyright` (`Probe::artist`), NULL for none, so the
+/// window shows them over a selection without opening a file. Where the
+/// step adds them, it marks every row's EXIF unread ([`WHEN_ADDED`]),
+/// and the next pass over its folder reads each file's head again,
+/// once.
+///
+/// Schema 43 adds nothing: a white balance shift is of a Fujifilm
+/// frame's look now, unless its body is measured to carry the shift in
+/// the raw, so every `.raf` row has `style_read` zeroed and the next
+/// pass over its folder re-reads its maker note
+/// ([`FUJI_WB_SHIFT_FROM`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -613,6 +644,22 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET exif_unread = 1 WHERE make LIKE 'Panasonic%'
              AND lower(name) LIKE '%.rw2' AND gps_lat IS NULL;",
     ),
+    // How the camera was set comes in NULL (`COLUMNS_ADDED`); where it is
+    // added, every row's EXIF is read again once, and every RAF's maker
+    // note, which reads where its EXIF does not (`WHEN_ADDED`).
+    (TAKING_FROM, ""),
+    // `artist` and `copyright` come in NULL (`COLUMNS_ADDED`); where
+    // they are added, every row's EXIF is read again once
+    // (`WHEN_ADDED`).
+    (RIGHTS_FROM, ""),
+    // A white balance shift is of a Fujifilm frame's look now, on every
+    // body but those measured to carry it in the raw: a shifted frame
+    // read as fixed is not, and a recipe is named with its shift, so
+    // every RAF's maker note reads again, once.
+    (
+        FUJI_WB_SHIFT_FROM,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
+    ),
 ];
 
 /// The statements a step runs only where it added its columns
@@ -631,6 +678,12 @@ const WHEN_ADDED: &[(i32, &str)] = &[
         "UPDATE files SET sidecar_hash = NULL WHERE sidecar IS NOT NULL
              AND (edited <> 0 OR id IN (SELECT file FROM versions));",
     ),
+    (
+        TAKING_FROM,
+        "UPDATE files SET exif_unread = 1;
+         UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
+    ),
+    (RIGHTS_FROM, "UPDATE files SET exif_unread = 1;"),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -667,6 +720,15 @@ const COLUMNS_ADDED: &[(i32, &str, &str, &str)] = &[
         "edit_marks",
         "INTEGER NOT NULL DEFAULT 0",
     ),
+    (TAKING_FROM, "files", "style_settings", "TEXT"),
+    (TAKING_FROM, "files", "exposure_bias", "REAL"),
+    (TAKING_FROM, "files", "program", "INTEGER"),
+    (TAKING_FROM, "files", "metering", "INTEGER"),
+    (TAKING_FROM, "files", "flash", "INTEGER"),
+    (TAKING_FROM, "files", "white_balance", "INTEGER"),
+    (TAKING_FROM, "files", "light_source", "INTEGER"),
+    (RIGHTS_FROM, "files", "artist", "TEXT"),
+    (RIGHTS_FROM, "files", "copyright", "TEXT"),
 ];
 
 /// Add any columns in [`COLUMNS_ADDED`] for migration `from` that are missing from their table,
@@ -893,7 +955,16 @@ CREATE TABLE IF NOT EXISTS files (
     made_from     TEXT,
     sidecar_size  INTEGER,
     sidecar_unsure INTEGER,
-    edit_marks    INTEGER NOT NULL DEFAULT 0
+    edit_marks    INTEGER NOT NULL DEFAULT 0,
+    style_settings TEXT,
+    exposure_bias REAL,
+    program       INTEGER,
+    metering      INTEGER,
+    flash         INTEGER,
+    white_balance INTEGER,
+    light_source  INTEGER,
+    artist        TEXT,
+    copyright     TEXT
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -990,7 +1061,9 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
     files.camera_frame, files.lift, files.own_render, files.style_recipe, files.bracket, \
-    files.shot, files.gps_lat, files.gps_lon, files.gps_alt";
+    files.shot, files.gps_lat, files.gps_lon, files.gps_alt, files.style_settings, \
+    files.exposure_bias, files.program, files.metering, files.flash, files.white_balance, \
+    files.light_source, files.artist, files.copyright";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -1002,7 +1075,9 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
     files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
     files.lift, files.camera_stars, files.own_render, files.camera_words, files.gps_lat, \
-    files.gps_lon, files.gps_alt, files.sidecar IS NOT NULL, files.edit_marks";
+    files.gps_lon, files.gps_alt, files.sidecar IS NOT NULL, files.edit_marks, \
+    EXISTS (SELECT 1 FROM meta m WHERE m.name = 'owed_sidecar ' || files.id \
+     AND instr(m.value, files.hash))";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -1014,30 +1089,42 @@ pub fn blend_is_default(blend: f32, iso: Option<u32>) -> bool {
         || close(blend, greycard_edit::Noise::blend_for_iso(iso))
 }
 
-/// Whether `edit` is the default of the frame at `raw` (for a raw, any
-/// of `Edit::raw_defaults()`, so one that started with lens corrections
-/// off for new edits is not edited; for a picture, any of `Edit::picture_defaults()`,
-/// so a picture only rated by an older build is not edited). The learned
-/// blend is judged by [`blend_is_default`] against the frame's `iso`
+/// Whether `edit` is no develop of the frame at `raw`: its start.
+/// `start` is that start where its line knows it
+/// (`Sidecar::noted_start`: a default preset's, or a line nobody
+/// developed); with none, what a frame starts from with no setting
+/// behind it: for a raw, any of `Edit::raw_defaults()`, so one that
+/// started with lens corrections off for new edits is not edited; for a
+/// picture, whatever `start` says, any of `Edit::picture_defaults()`, so
+/// a picture only rated by an older build is not edited. The learned blend is judged by [`blend_is_default`] against the frame's `iso`
 /// (`Some(None)` for a frame whose camera gave none); with the ISO not
 /// known (`None`) the blend is left out of it, as a seeded one is the
 /// likelier.
-pub fn is_default_edit(edit: &greycard_edit::Edit, raw: &Path, iso: Option<Option<u32>>) -> bool {
+pub fn is_untouched(
+    edit: &greycard_edit::Edit,
+    start: Option<&greycard_edit::Edit>,
+    raw: &Path,
+    iso: Option<Option<u32>>,
+) -> bool {
+    let picture = greycard_core::picture::is_picture_path(raw);
+    let start = start.filter(|_| !picture);
+    let seeded = |s: &greycard_edit::Edit| {
+        (s.noise.learned_strength - edit.noise.learned_strength).abs() < 1e-3
+    };
     if let Some(iso) = iso
         && !blend_is_default(edit.noise.learned_strength, iso)
+        && !start.is_some_and(seeded)
     {
         return false;
     }
-    let untouched = |default: greycard_edit::Edit| {
-        let mut seen = edit.clone();
-        seen.noise.learned_strength = default.noise.learned_strength;
-        // Made under any process: the process is no develop.
-        seen.develops_as(&default)
-    };
-    if greycard_core::picture::is_picture_path(raw) {
+    // Made under any process: the process is no develop.
+    let untouched = |default: greycard_edit::Edit| edit.develops_but_blend(&default);
+    if picture {
         greycard_edit::Edit::picture_defaults()
             .into_iter()
             .any(untouched)
+    } else if let Some(start) = start {
+        edit.develops_but_blend(start)
     } else {
         greycard_edit::Edit::raw_defaults()
             .into_iter()
@@ -1054,17 +1141,35 @@ pub fn develop_marks(
     raw: &Path,
     iso: Option<Option<u32>>,
 ) -> (bool, bool) {
-    line_marks(&sidecar.line, raw, iso)
+    version_marks(sidecar, None, raw, iso)
 }
 
-/// [`develop_marks`] of one line of a sidecar: the file's own, or a
-/// version's, each marked by its own edit and its own exports.
-pub fn line_marks(
-    line: &greycard_edit::Line,
+/// Whether version `version` of `sidecar` (the file's own line for
+/// none) is developed away from the frame's start ([`is_untouched`]);
+/// false for a version the sidecar does not have.
+pub fn is_developed(
+    sidecar: &greycard_edit::Sidecar,
+    version: Option<&str>,
+    raw: &Path,
+    iso: Option<Option<u32>>,
+) -> bool {
+    sidecar
+        .line(version)
+        .is_some_and(|line| !is_untouched(line.current(), sidecar.noted_start(version), raw, iso))
+}
+
+/// [`develop_marks`] of one line of a sidecar: the file's own for none,
+/// or a version's, each marked by its own edit and its own exports.
+pub fn version_marks(
+    sidecar: &greycard_edit::Sidecar,
+    version: Option<&str>,
     raw: &Path,
     iso: Option<Option<u32>>,
 ) -> (bool, bool) {
-    let edited = !is_default_edit(line.current(), raw, iso) || !line.snapshots.is_empty();
+    let Some(line) = sidecar.line(version) else {
+        return (false, false);
+    };
+    let edited = is_developed(sidecar, version, raw, iso) || !line.snapshots.is_empty();
     let exported = line.last_export.is_some()
         || !line.current_exports.is_empty()
         || line.history.iter().any(|s| !s.exports.is_empty());
@@ -1158,6 +1263,8 @@ pub struct Exif {
     pub aperture: Option<f64>,
     /// Seconds.
     pub shutter: Option<f64>,
+    /// How the camera was set to take it, beyond the exposure.
+    pub taking: Taking,
     /// `YYYY-MM-DD HH:MM:SS`, as far as the file said; lexically
     /// ordered. The camera's own time, never moved by a shift: a list
     /// and the date filter read [`Entry::taken_at`] and
@@ -1180,7 +1287,17 @@ pub struct Exif {
     pub start: FrameStart,
     /// Where the camera's GPS put the frame (`Probe::gps`).
     pub gps: Option<Position>,
+    /// EXIF `Artist` and `Copyright` as the file has them, no longer
+    /// than [`RIGHTS_MAX`]: not the settings' own, which only an export
+    /// carries.
+    pub artist: Option<String>,
+    pub copyright: Option<String>,
 }
+
+/// The most characters of a file's `Artist` or `Copyright` the index
+/// keeps: past any real notice, and short of what a file made to be
+/// slow could put on the window.
+pub const RIGHTS_MAX: usize = 1000;
 
 /// A row's focus score in SQL, over a `files` row: nought to one, the
 /// sharper the higher (`greycard_core::sharpness::focus_score`). The
@@ -1266,6 +1383,9 @@ pub struct StyleTags {
     /// DR100 (`CameraStyle::recipe`), `None` for neutral frames,
     /// DR > 100%, D-Range Priority, and other makers.
     pub recipe: Option<String>,
+    /// What was set on top of the style, in words to show
+    /// (`CameraStyle::settings`).
+    pub settings: Option<String>,
     /// The frame's place in a sequence the camera shot, a bracket's
     /// shot: read from the maker note with the style.
     pub sequence: Option<greycard_core::decode::Sequence>,
@@ -1285,6 +1405,7 @@ impl StyleTags {
             peripheral: style.peripheral_correction,
             camera_frame,
             recipe: style.recipe.clone(),
+            settings: style.settings.clone(),
             sequence,
         }
     }
@@ -1354,6 +1475,9 @@ pub(crate) fn camera_frame_of_column(
 impl Exif {
     /// From a probe, the date normalized.
     pub fn from_probe(probe: &Probe) -> Exif {
+        let rights = |said: &Option<String>| -> Option<String> {
+            said.as_ref().map(|s| s.chars().take(RIGHTS_MAX).collect())
+        };
         Exif {
             make: probe.make.clone(),
             model: probe.model.clone(),
@@ -1363,6 +1487,7 @@ impl Exif {
             focal: probe.focal_length,
             aperture: probe.fnumber,
             shutter: probe.exposure_time,
+            taking: probe.taking,
             taken: probe.taken.as_deref().and_then(normalize_taken),
             style: StyleTags::default(),
             mosaic: None,
@@ -1375,6 +1500,8 @@ impl Exif {
                 own_render: probe.own_render,
             },
             gps: probe.gps.map(Position::from),
+            artist: rights(&probe.artist),
+            copyright: rights(&probe.copyright),
         }
     }
 
@@ -1598,6 +1725,9 @@ pub struct RowMeta {
     pub gcd: bool,
     /// Crop and learned-denoise flags for the file's edit.
     pub marks: EditMarks,
+    /// The frame moved and its `.gcd` could not follow, and is still to
+    /// come (`index::owed`): no Lightroom develop is taken in its place.
+    pub owed: bool,
 }
 
 /// One version of a file as the index mirrors it from the sidecar: what
@@ -3544,8 +3674,10 @@ impl Library {
     /// over a folder the move emptied takes it for a drive that is
     /// away and marks nothing missing, so the move is never seen. A
     /// row already at `to` is a file that was there once and is not
-    /// now (the move never writes over one), and goes. Whether there
-    /// was a row at `from` to move.
+    /// now (the move never writes over one), and goes. A sidecar the move
+    /// left behind is recorded with it, to be tried again (`index::owed`).
+    /// Whether there was a row at `from` to move
+    /// ([`Library::index_moved`] where there was none).
     pub fn file_moved(&mut self, from: &Path, to: &Path) -> Result<bool> {
         let (from, to) = (canonical_file(from), canonical_file(to));
         let folder = to.parent().unwrap_or(Path::new("."));
@@ -3553,14 +3685,16 @@ impl Library {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // Asked of the disk before the lock is taken.
+        let left = self.left_behind(&from, &to);
         let tx = index::begin(&mut self.conn)?;
         let moved = {
-            let id: Option<i64> = tx
-                .prepare_cached("SELECT id FROM files WHERE path = ?")?
-                .query_row(params![path_bytes(&from)], |r| r.get(0))
+            let row: Option<(i64, String)> = tx
+                .prepare_cached("SELECT id, hash FROM files WHERE path = ?")?
+                .query_row(params![path_bytes(&from)], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
-            match id {
-                Some(id) => {
+            match row {
+                Some((id, hash)) => {
                     tx.prepare_cached("DELETE FROM files WHERE path = ? AND id != ?")?
                         .execute(params![path_bytes(&to), id])?;
                     tx.prepare_cached(
@@ -3574,6 +3708,9 @@ impl Library {
                         name,
                         id
                     ])?;
+                    if let Some(seen) = left {
+                        index::owed::record(&tx, id, &hash, &from, seen)?;
+                    }
                     true
                 }
                 None => false,
@@ -3831,6 +3968,14 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
             focal: row.get(10)?,
             aperture: row.get(11)?,
             shutter: row.get(12)?,
+            taking: Taking {
+                bias: row.get(42)?,
+                program: row.get(43)?,
+                metering: row.get(44)?,
+                flash: row.get(45)?,
+                white_balance: row.get(46)?,
+                light_source: row.get(47)?,
+            },
             taken: row.get(13)?,
             style: StyleTags {
                 maker: row.get(21)?,
@@ -3839,6 +3984,7 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 peripheral: row.get::<_, Option<i64>>(24)?.map(|v| v != 0),
                 camera_frame: camera_frame_of_column(row.get(32)?),
                 recipe: row.get(35)?,
+                settings: row.get(41)?,
                 sequence: sequence_of_columns(row.get(36)?, row.get(37)?),
             },
             mosaic: row
@@ -3853,6 +3999,8 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 own_render: row.get::<_, i64>(34)? != 0,
             },
             gps: gps_of_columns(row.get(38)?, row.get(39)?, row.get(40)?),
+            artist: row.get(48)?,
+            copyright: row.get(49)?,
         },
         meta,
         sidecar: row
@@ -3915,6 +4063,7 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
         ),
         gcd: row.get::<_, i64>(from + 26)? != 0,
         marks: EditMarks::unpack(row.get(from + 27)?),
+        owed: row.get(from + 28)?,
     })
 }
 
@@ -3972,10 +4121,10 @@ mod tests {
             own_render: true,
         }
         .start(greycard_edit::Edit::default());
-        assert!(is_default_edit(&start, raw, None));
+        assert!(is_untouched(&start, None, raw, None));
         let mut off = start.clone();
         off.own_render = Some(false);
-        assert!(!is_default_edit(&off, raw, None));
+        assert!(!is_untouched(&off, None, raw, None));
     }
 
     /// A frame an earlier build recorded at its start (an export of it,
@@ -3992,13 +4141,56 @@ mod tests {
         ] {
             let old = Edit::from_json(file).unwrap();
             assert_eq!(old.sharpen.iterations, 20);
-            assert!(is_default_edit(&old, raw, None), "{file}");
+            assert!(is_untouched(&old, None, raw, None), "{file}");
         }
         let picture = Edit::for_picture().with_left_out();
-        assert!(is_default_edit(&picture, Path::new("a.tif"), None));
+        assert!(is_untouched(&picture, None, Path::new("a.tif"), None));
         let mut set = Edit::default();
         set.sharpen.iterations = 30;
-        assert!(!is_default_edit(&set, raw, None));
+        assert!(!is_untouched(&set, None, raw, None));
+    }
+
+    /// A raw begun at a default preset's start is judged by that start,
+    /// before and after a state is recorded: at it untouched, its ISO's
+    /// blend and all; away from it edited, the built-in default
+    /// included. A picture is judged by its own whatever a line says.
+    #[test]
+    fn a_frame_is_untouched_at_its_own_start() {
+        use greycard_edit::{Edit, Sidecar};
+        let raw = Path::new("IMG_0001.CR3");
+        let iso = Some(Some(6400));
+        // The second is exactly a picture's start.
+        let mut contrast = Edit::default();
+        contrast.light.tone.contrast = 0.3;
+        for start in [contrast, Edit::for_picture()] {
+            let mut s = Sidecar::starting_at(&start);
+            s.line.seed(|e| {
+                e.noise.learned_strength = greycard_edit::Noise::blend_for_iso(Some(6400));
+            });
+            assert_eq!(develop_marks(&s, raw, iso), (false, false));
+            let seeded = s.current().clone();
+            let mut brighter = seeded.clone();
+            brighter.light.exposure = 1.0;
+            assert!(s.record(brighter));
+            assert_eq!(develop_marks(&s, raw, iso), (true, false));
+            // The setting gone since: the file says its start.
+            let mut s = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+            assert_eq!(develop_marks(&s, raw, iso), (true, false));
+            assert!(s.record(seeded.clone()), "a reset");
+            assert_eq!(develop_marks(&s, raw, iso), (false, false));
+            let mut plain = Edit::default();
+            plain.noise.learned_strength = seeded.noise.learned_strength;
+            assert!(s.record(plain));
+            assert_eq!(develop_marks(&s, raw, iso), (true, false));
+        }
+        let jpeg = Path::new("a.jpg");
+        let lens_on = &Edit::picture_defaults()[1];
+        assert!(is_untouched(
+            lens_on,
+            Some(&Edit::for_picture()),
+            jpeg,
+            None
+        ));
     }
 
     #[test]

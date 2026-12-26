@@ -1,4 +1,6 @@
-# The stack's expansion onto its level
+# §1037. The stack's expansion onto its level (2026-12-23)
+
+*2026-12-23*
 
 A focus stack builds a Laplacian pyramid of each frame and collapses
 the merged one at the end. Both steps expanded a level into a plane of

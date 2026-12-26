@@ -1334,7 +1334,7 @@ fn a_first_undo_under_an_override_records_nothing_and_keeps_the_redo() {
 /// window lists takes that seed as its current state, not a step, the
 /// record on it, and the next load reads it back as the seed. The one
 /// it does not list keeps its file a frame nobody developed, the
-/// export its last alone (no state, so a window developing the frame
+/// export on its start (no state, so a window developing the frame
 /// meanwhile joins it), and its next load seeds it as an open does.
 #[test]
 fn an_export_of_a_frame_never_opened_keeps_its_iso_seed() {
@@ -1388,10 +1388,10 @@ fn an_export_of_a_frame_never_opened_keeps_its_iso_seed() {
     let (loaded, seed_again) = crate::panel::browser::load_sidecar(&listed, true);
     assert_eq!(loaded.current().noise.learned_strength, seed);
     assert!(!seed_again, "seeded already");
-    // The one it had not: no state, the export its last.
+    // The one it had not: no state, the export on its start.
     let back = Sidecar::load_as_file(&gone).unwrap().unwrap();
     assert!(!back.line.recorded(), "no state");
-    assert!(back.current_exports.is_empty());
+    assert_eq!(back.current_exports.len(), 1);
     assert!(back.line.last_export.is_some());
     let (_, seed_again) = crate::panel::browser::load_sidecar(&gone, true);
     assert!(seed_again, "seeded at its open");

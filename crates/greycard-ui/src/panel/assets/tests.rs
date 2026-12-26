@@ -1011,7 +1011,7 @@ fn a_picture_opens_with_its_lens_shown_and_its_corrections_off() {
         st.sidecars[0] = crate::rows::from_disk(
             &jpeg,
             Some(greycard_edit::Placement::Beside),
-            Default::default(),
+            &Default::default(),
         )
         .sidecar;
     }
