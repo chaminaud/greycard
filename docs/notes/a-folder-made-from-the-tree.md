@@ -32,5 +32,6 @@ restart.
 folder under that root is dropped from the list when its node counts
 a frame (the index shows it of its own accord now), or when it has
 no node (the build found it gone from the disk). The disk is asked
-only on the build's own thread, one `is_dir` a made folder, so a
-root offline shows none of them and forgets none until it is back.
+only on the build's own thread: whether the root answers, and then one
+`is_dir` a made folder. Under a root that does not answer, all of them
+stay in the tree and none is forgotten.

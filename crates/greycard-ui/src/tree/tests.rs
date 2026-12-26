@@ -2249,6 +2249,33 @@ fn a_folder_made_from_a_rows_menu_shows_in_the_tree_until_it_fills() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// An offline root's made folders stay in its tree and are not let
+/// go, before the window has heard that it is offline too.
+#[test]
+fn a_made_folder_is_kept_while_its_root_is_offline() {
+    let dir = scratch("made-offline");
+    let (app, state, worker) = archive(&dir, None);
+    let root = dir.join("archive");
+    let day = root.join("day");
+    let empty = day.join("new");
+    std::fs::create_dir(&empty).unwrap();
+    made(&mut state.borrow_mut(), &app, &day, empty.clone());
+    land_sent(&state, &app, &worker);
+    let away = dir.join("away");
+    for (from, to) in [(&root, &away), (&away, &root)] {
+        greycard_core::testing::rename_retry(from, to);
+        {
+            let mut st = state.borrow_mut();
+            st.views.tree.stale = true;
+            want(&mut st, &app);
+        }
+        land_sent(&state, &app, &worker);
+        assert_eq!(rows(&app)[3], ("new".into(), 2, 0, false));
+        assert!(state.borrow().views.tree.made.contains(&empty));
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// A folder made from the tree that has gone from the disk is not
 /// shown, and is let go.
 #[test]

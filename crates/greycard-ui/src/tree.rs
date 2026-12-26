@@ -603,7 +603,8 @@ pub(crate) struct Build {
     /// The counts, already read on the window's thread.
     counts: Option<Vec<(PathBuf, usize)>>,
     /// The folders made from the tree under the root, put in it with
-    /// no frames when they are still on the disk.
+    /// no frames when they are still on the disk, or the root is
+    /// offline.
     made: Vec<PathBuf>,
     /// `root` is a folder under no root, its own folders read from the
     /// disk rather than a tree from the index.
@@ -659,7 +660,11 @@ impl Build {
         };
         let nodes = match counts {
             Ok(mut c) => {
-                c.extend(self.made.into_iter().filter(|p| p.is_dir()).map(|p| (p, 0)));
+                // A root that does not answer keeps them all: nothing
+                // says they are gone.
+                let away = !self.made.is_empty() && !crate::roots::answers(&self.root);
+                let made = self.made.into_iter().filter(|p| away || p.is_dir());
+                c.extend(made.map(|p| (p, 0)));
                 Some(build(&self.root, &c))
             }
             Err(e) => {
