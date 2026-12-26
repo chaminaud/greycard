@@ -50,8 +50,9 @@ switch. Rest the pointer on a button for its words. The
 **filmstrip** along the bottom holds the rest of the folder. See
 [Culling mode](culling.md#culling-mode) for the Loupe and Compare.
 
-**Library** and **Develop** in the left module strip (or **Ctrl+1**
-and **Ctrl+2**) switch workspaces, and Library comes back to the view
+**Library**, **Develop**, and **[Export](export.md#the-export-module)**
+in the left module strip (or **Ctrl+1**, **Ctrl+2**, and **Ctrl+3**)
+switch workspaces, and Library comes back to the view
 you left it in, or to the grid with
 [Back to Library](settings.md#back-to-library) set to **Grid**. In the
 grid, a double-click on a frame, **E**, **Enter**, or **G** opens the

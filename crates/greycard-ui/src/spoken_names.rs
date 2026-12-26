@@ -397,7 +397,7 @@ fn missing_rows(app: &App, tab: &str) -> Vec<String> {
 }
 
 /// The window's every place: each panel tab, Cull, the grid, the
-/// lightbox, and each sheet in turn, by the name a failure gives it,
+/// lightbox, Export, and each sheet in turn, by the name a failure gives it,
 /// and what a screen reader finds in each.
 fn walk() -> Vec<(String, Survey)> {
     let app = window(3);
@@ -449,6 +449,9 @@ fn walk() -> Vec<(String, Survey)> {
     app.set_archive_confirm("Archive".into());
     app.set_export_mark("Text".into());
     app.set_export_border(true);
+    app.invoke_workspace_asked("export".into());
+    look("the Export module", &app);
+    app.invoke_workspace_asked("develop".into());
     settle(&app);
     type Sheet = (&'static str, fn(&App, bool));
     let sheets: [Sheet; 23] = [

@@ -6395,3 +6395,147 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     app.invoke_job_stopped(catalog);
     assert_eq!(stops.borrow().len(), 3, "nothing to stop");
 }
+
+/// The Export module, by its button on the left strip: the frame in the
+/// viewport and the sheet's choices in the right panel, no tool of the
+/// edit's under its key, and the keys still the window's.
+#[test]
+fn the_export_module_docks_the_sheet_and_leaves_the_keys() {
+    use crate::testing::{click_workspace_tab, count_id, press, press_ctrl, settle};
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    app.invoke_select(0);
+    settle(&app);
+    // Out of the crop, whose tool and frame are Develop's.
+    press(&app, "c");
+    settle(&app);
+    assert!(app.get_crop_mode());
+    click_workspace_tab(&app, "export");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "export");
+    assert_eq!(app.get_screen(), "export/");
+    assert!(!app.get_crop_mode(), "the crop is put down");
+    assert_eq!(app.get_tool_lit(), "export");
+    assert!(!app.get_export_open(), "no sheet over the window");
+    assert!(!app.invoke_sheet_open());
+    assert_eq!(count_id(&app, "ExportSheet::format-row"), 1);
+    assert_eq!(count_id(&app, "ExportSheet::export-button"), 1);
+    assert_eq!(count_id(&app, "ExportSheet::cancel-button"), 0);
+    assert_eq!(count_id(&app, "App::head"), 0, "Develop's head is away");
+    // The panel and the sheet are one set of choices.
+    crate::testing::click_segment(&app, "ExportSheet::format-row", "PNG");
+    assert_eq!(app.get_export_format(), "PNG");
+    // The edit's keys do nothing, and an arrow still steps the frames,
+    // after a click on the panel's own ground too.
+    let edit = state.borrow().develop.edit.clone();
+    for key in ["c", "m", "h", "v", "w", "i"] {
+        press(&app, key);
+        settle(&app);
+        assert_eq!(app.get_workspace(), "export", "{key}");
+        assert_eq!(app.get_tool_lit(), "export", "{key}");
+        assert!(!app.get_crop_mode(), "{key}");
+        assert_eq!(app.get_picking(), "", "{key}");
+    }
+    assert_eq!(state.borrow().develop.edit, edit);
+    let (at, _) = crate::testing::by_id(&app, "ExportSheet::title");
+    crate::testing::click(&app, at.x + 2.0, at.y + 2.0);
+    press(&app, slint::platform::Key::RightArrow);
+    settle(&app);
+    assert_eq!(app.get_selected(), 1);
+    assert_eq!(app.get_workspace(), "export");
+    // Ctrl+Shift+E, or an export refused, shows the panel, never the sheet.
+    app.set_right_hidden(true);
+    app.invoke_export_asked();
+    settle(&app);
+    assert!(!app.get_right_hidden() && !app.get_export_open());
+    app.set_right_hidden(true);
+    app.set_export_open(true);
+    settle(&app);
+    assert!(!app.get_right_hidden() && !app.get_export_open());
+    // Put away here, and Develop's is its own.
+    press(&app, slint::platform::Key::F8);
+    press_ctrl(&app, "2");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "develop");
+    assert!(!app.get_right_hidden(), "Develop's panel is as it was");
+    assert_eq!(count_id(&app, "App::head"), 1);
+    press_ctrl(&app, "3");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "export");
+    assert!(app.get_right_hidden(), "Export's stays away");
+    // From the grid and back; Library left for Develop is not Export.
+    press_ctrl(&app, "1");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "library");
+    press_ctrl(&app, "3");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "export");
+    press(&app, "g");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "library");
+    press(&app, "d");
+    settle(&app);
+    assert_eq!(app.get_workspace(), "develop");
+}
+
+/// The docked sheet in every bundled language at the panel's first
+/// width and its least: every control inside the panel, and the window's
+/// least size what Develop's is.
+#[test]
+fn the_export_module_fits_its_panel_in_each_language() {
+    use i_slint_backend_testing::ElementHandle;
+    let languages =
+        std::iter::once("").chain(crate::i18n::languages().into_iter().map(|(tag, _)| tag));
+    let mut wide = Vec::new();
+    for language in languages {
+        let app = crate::testing::window(1);
+        let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+        app.invoke_select(0);
+        let _language = crate::testing::in_language(language);
+        app.window()
+            .set_size(slint::LogicalSize::new(1400.0, 2000.0));
+        app.set_export_mark("Text".into());
+        app.set_export_size("Custom".into());
+        app.set_export_border(true);
+        app.set_right_hidden(false);
+        crate::testing::settle(&app);
+        let least = app.get_least_height();
+        app.invoke_workspace_asked("export".into());
+        app.set_right_hidden(false);
+        crate::testing::settle(&app);
+        assert!(app.get_least_height() <= least + 0.5, "{language}");
+        for width in [334.0, 280.0] {
+            app.set_right_size(width);
+            crate::testing::settle(&app);
+            let card = ElementHandle::find_by_element_id(&app, "ExportSheet::card")
+                .next()
+                .unwrap_or_else(|| panic!("{language}: the panel"));
+            let left = card.absolute_position().x;
+            let right = left + card.size().width;
+            assert!((card.size().width - (width - 1.0)).abs() < 1.0);
+            for kind in [
+                "Segmented",
+                "TextField",
+                "IconChoice",
+                "EditSlider",
+                "PanelButton",
+            ] {
+                for c in card.query_descendants().match_inherits(kind).find_all() {
+                    let (x, w) = (c.absolute_position().x, c.size().width);
+                    if x + 0.5 < left || x + w > right + 0.5 || w <= 0.0 {
+                        let name = c.accessible_label().unwrap_or_default();
+                        wide.push(format!(
+                            "{language}, {width}: the {kind} {name:?} by {} px",
+                            x + w - right
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wide.is_empty(),
+        "past the panel's side:\n{}",
+        wide.join("\n")
+    );
+}

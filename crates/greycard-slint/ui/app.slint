@@ -1018,8 +1018,14 @@ export component App inherits Window {
             root.library-compare = root.compare > 1 ? root.compare : 1;
         }
     }
-    /// Active workspace: "library" (grid or culling loupe) or "develop".
-    out property <string> workspace: root.grid-open || root.cull-mode ? "library" : "develop";
+    /// The Export module is up in Develop's place: the frame developed,
+    /// with the export's choices in the right panel and no tool of the
+    /// edit's. Read through `workspace`: Library over it takes it down.
+    property <bool> export-on: false;
+    /// Active workspace: "library" (grid or culling loupe), "develop",
+    /// or "export".
+    out property <string> workspace: root.grid-open || root.cull-mode ? "library"
+        : root.export-on ? "export" : "develop";
     /// Whether Library was last in its Loupe (culling) so returning from
     /// Develop restores that view.
     property <bool> library-in-loupe;
@@ -1091,7 +1097,8 @@ export component App inherits Window {
         }
     }
     /// Which workspace's panes are in use: Library's ("library"), over
-    /// its grid, Loupe and Compare alike, or Develop's ("develop"). Each
+    /// its grid, Loupe and Compare alike, Develop's ("develop"), or
+    /// Export's ("export"). Each
     /// keeps its own left and right sidebars and Tab memory
     /// (`panes::folds`), handed over as the workspace changes.
     in-out property <string> folds-for: "develop";
@@ -1116,6 +1123,7 @@ export component App inherits Window {
         root.library-right-set = true;
     }
     in-out property <WorkspaceLayout> develop-layout;
+    in-out property <WorkspaceLayout> export-layout;
     function swap-folds() {
         if (root.lightbox || root.workspace == root.folds-for) { return; }
         let save = {
@@ -1131,13 +1139,16 @@ export component App inherits Window {
         };
         if (root.folds-for == "library") {
             root.library-layout = save;
+        } else if (root.folds-for == "export") {
+            root.export-layout = save;
         } else {
             root.develop-layout = save;
         }
         // The strip's part of Tab's memory goes with the strip, the
         // grid's or one picture's (`swap-strip`), not the workspace.
         let strip = root.tab-kept.strip;
-        let load = root.workspace == "library" ? root.library-layout : root.develop-layout;
+        let load = root.workspace == "library" ? root.library-layout
+            : root.workspace == "export" ? root.export-layout : root.develop-layout;
         root.left-hidden = load.hidden.left;
         root.right-hidden = load.hidden.right;
         root.top-hidden = load.hidden.top;
@@ -1154,6 +1165,9 @@ export component App inherits Window {
         root.folds-for = root.workspace;
     }
     changed workspace => {
+        // Out of Library again by any way but the module strip's Export
+        // is Develop.
+        if (root.workspace == "library") { root.export-on = false; }
         root.check-tool-edit = root.workspace == "develop" && root.tool-lit == "edit";
         root.swap-folds();
         root.library-right-default();
@@ -1175,7 +1189,8 @@ export component App inherits Window {
         }
         if (!Typing.editing && Typing.boxes == 0 && !root.sheet-open()) { keys.focus(); }
     }
-    /// Switch to "library" or "develop" from the module strip or Ctrl+1/2.
+    /// Switch to "library", "develop", or "export" from the module strip
+    /// or Ctrl+1/2/3.
     callback workspace-asked(string);
     /// Whether Library was left for Develop from its lightbox, which
     /// Back to Library's Last view comes back to.
@@ -1189,9 +1204,11 @@ export component App inherits Window {
             if (w == "library") {
                 root.grid-open = true;
                 root.queue-leave(false);
-            } else if (w == "develop") {
+            } else if (w == "develop" || w == "export") {
+                root.export-on = w == "export";
                 root.queue-leave(true);
                 root.cull-leave();
+                if (w == "export") { root.edit-put-down(); }
             }
             root.swap-strip();
             return;
@@ -1213,15 +1230,26 @@ export component App inherits Window {
             } else {
                 root.grid-open = true;
             }
-        } else if (w == "develop") {
-            root.library-compare = !root.grid-open && !root.lightbox
-                && root.compare > 1 ? root.compare : 1;
-            root.library-in-lightbox = root.lightbox;
-            root.lightbox-leave();
-            root.grid-open = false;
-            root.cull-leave();
+        } else if (w == "develop" || w == "export") {
+            // Between Develop and Export, Library's last view is kept.
+            if (root.workspace == "library" || root.lightbox) {
+                root.library-compare = !root.grid-open && !root.lightbox
+                    && root.compare > 1 ? root.compare : 1;
+                root.library-in-lightbox = root.lightbox;
+                root.lightbox-leave();
+                root.grid-open = false;
+                root.cull-leave();
+            }
+            root.export-on = w == "export";
+            if (w == "export") { root.edit-put-down(); }
         }
         root.swap-strip();
+    }
+    /// The edit's tools put down on the way to Export, where none shows:
+    /// the crop left, a mask's handles away, back on the Edit tab.
+    function edit-put-down() {
+        if (root.placing != "" || root.picking != "" || root.retouch-mode != "") { root.stop-placing(); }
+        if (root.panel-tab != "Develop" && root.panel-tab != "Info") { root.tab-chosen("Develop"); }
     }
     /// The Loupe's Cull asked for.
     callback cull-asked();
@@ -1823,8 +1851,9 @@ export component App inherits Window {
     /// The frame menu's Remove from queue..., in the queue's view.
     callback queue-menu-remove();
     /// The tab whose sections the panel shows: none of the develop
-    /// tabs' over a frozen frame, Cull's as ever.
-    out property <string> shown-tab: root.frozen && root.panel-tab != "Cull" ? "" : root.panel-tab;
+    /// tabs' over a frozen frame, Cull's as ever, and none in Export.
+    out property <string> shown-tab: (root.frozen && root.panel-tab != "Cull")
+        || root.workspace == "export" ? "" : root.panel-tab;
     /// Each view's sections by name, in the order the user has dragged
     /// them into: the names and their first order are Rust's
     /// (`panel::order`), and the panel lays out whatever it is given.
@@ -4077,14 +4106,22 @@ export component App inherits Window {
     pure function can-send() -> bool {
         return root.selected >= 0;
     }
-    /// Ctrl+Shift+E, and the frame menu's Export...
+    /// Ctrl+Shift+E, and the frame menu's Export...: the sheet, or in
+    /// Export, whose right panel is the sheet, that panel shown.
     public function export-asked() {
+        if (root.workspace == "export") { root.export-panel-show(); return; }
         if (root.can-export()) { root.export-open = true; }
     }
+    function export-panel-show() {
+        if (!root.right-hidden) { return; }
+        root.right-hidden = false;
+        root.panes-by-hand(false, true, false);
+    }
     /// Run Ctrl+E / "Export with the last settings": export immediately if a
-    /// dialog export has run before, otherwise open the Export dialog.
+    /// dialog export has run before, otherwise open the Export dialog. In
+    /// Export the settings are on screen, so it exports either way.
     function export-again() {
-        if (root.can-export() && root.export-remembered()) { root.export(); } else { root.export-asked(); }
+        if (root.can-export() && (root.workspace == "export" || root.export-remembered())) { root.export(); } else { root.export-asked(); }
     }
     /// A right-click over row `row` (-1: the viewport's frame), at
     /// (x, y) in the window: the target settled, then the menu. Not
@@ -4331,6 +4368,7 @@ export component App inherits Window {
     // Lightbox (`sidebars::show`).
     in property <[string]> view-keys;
     in property <[SidebarEntry]> develop-tools;
+    in property <[SidebarEntry]> export-tools;
     in property <[SidebarEntry]> develop-tool-foot;
     /// Per-tool indicator dots for Develop tools with non-default edits,
     /// matching `develop-tools` order.
@@ -4345,7 +4383,7 @@ export component App inherits Window {
                 : root.panel-tab == "Effects" ? "effects"
                 : root.panel-tab == "Film" ? "film"
                 : root.panel-tab == "Info" ? "info" : "edit")
-            : "info";
+            : root.workspace == "export" ? "export" : "info";
     /// Select a tool on the right strip, or collapse the right sidebar if already active.
     function tool-chosen(id: string) {
         if (root.lightbox || (root.frozen && root.workspace == "develop")) {
@@ -4543,7 +4581,15 @@ export component App inherits Window {
     // A changed handler runs after the turn, so a sheet that closed
     // as the next one opened would otherwise take the keys from it.
     changed rejects-open => { if (!root.rejects-open && !root.sheet-open()) { keys.focus(); } }
-    changed export-open => { if (!root.export-open && !root.sheet-open()) { keys.focus(); } }
+    changed export-open => {
+        // An export refused asks for the sheet from Rust: in Export the
+        // right panel is it.
+        if (root.export-open && root.workspace == "export") {
+            root.export-open = false;
+            root.export-panel-show();
+        }
+        if (!root.export-open && !root.sheet-open()) { keys.focus(); }
+    }
     changed delete-open => { if (!root.delete-open && !root.sheet-open()) { keys.focus(); } }
     changed look-remove-open => { if (!root.look-remove-open && !root.sheet-open()) { keys.focus(); } }
     changed move-confirm-open => { if (!root.move-confirm-open && !root.sheet-open()) { keys.focus(); } }
@@ -5386,6 +5432,13 @@ export component App inherits Window {
                 shortcut: root.menu-key("Ctrl+2", root.keys-rev, root.menu-live);
                 activated => { root.menu-chord("Ctrl+2", false); }
             }
+            MenuItem {
+                // Menu bar: View, the Export module
+                title: @tr("Export");
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+3", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+3", false); }
+            }
             MenuSeparator { }
             // Library's views, as its switch names them.
             MenuItem {
@@ -6029,7 +6082,8 @@ export component App inherits Window {
                 return EventResult.accept;
             }
             // G toggles Grid/Loupe. E opens Edit in Develop or Loupe in Library.
-            // D opens Develop from anywhere.
+            // D opens Develop from anywhere. In Export, which has no tools
+            // of the edit's, their keys below do nothing.
             if (chord == "G" && !root.sheet-open()) {
                 if (root.grid-open) {
                     root.show-loupe();
@@ -6039,7 +6093,7 @@ export component App inherits Window {
                 return EventResult.accept;
             }
             if (chord == "E" && !root.sheet-open()) {
-                if (!root.grid-open && !root.cull-mode && !root.lightbox && !root.frozen) {
+                if (root.workspace == "develop" && !root.lightbox && !root.frozen) {
                     if (!repeat && root.selected >= 0) { root.tool-chosen("edit"); }
                 } else if (!root.frozen) {
                     root.library-view-to("loupe");
@@ -6050,12 +6104,12 @@ export component App inherits Window {
                 root.workspace-asked("develop");
                 return EventResult.accept;
             }
-            if ((chord == "Ctrl+1" || chord == "Ctrl+2") && !root.sheet-open()) {
-                root.workspace-asked(chord == "Ctrl+1" ? "library" : "develop");
+            if ((chord == "Ctrl+1" || chord == "Ctrl+2" || chord == "Ctrl+3") && !root.sheet-open()) {
+                root.workspace-asked(chord == "Ctrl+1" ? "library" : chord == "Ctrl+2" ? "develop" : "export");
                 return EventResult.accept;
             }
             // I: Info, in Library's views and in Develop.
-            if (chord == "I" && !root.sheet-open() && !root.lightbox
+            if (chord == "I" && !root.sheet-open() && !root.lightbox && root.workspace != "export"
                 && !(root.frozen && root.workspace == "develop")) {
                 if (!repeat) { root.tool-chosen("info"); }
                 return EventResult.accept;
@@ -6428,7 +6482,7 @@ export component App inherits Window {
             // V outside Cull, Lightroom's key: toggle black and white,
             // as its section's switch. Held, one press. With no frame
             // open, nothing.
-            if (chord == "V" && !root.grid-open && !root.cull-mode && !root.frozen) {
+            if (chord == "V" && root.workspace == "develop" && !root.frozen) {
                 if (!repeat && root.selected >= 0) {
                     root.bw-enabled = !root.bw-enabled;
                     root.view-changed();
@@ -6447,17 +6501,17 @@ export component App inherits Window {
                 return EventResult.accept;
             }
             // H (or Q): Retouch panel, or collapse the right sidebar if active.
-            if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "H") {
+            if (root.workspace == "develop" && !root.frozen && chord == "H") {
                 if (!repeat && root.selected >= 0) { root.tool-chosen("remove"); }
                 return EventResult.accept;
             }
             // Shift+E: Effects panel, or collapse the right sidebar if active.
-            if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+E") {
+            if (root.workspace == "develop" && !root.frozen && chord == "Shift+E") {
                 if (!repeat && root.selected >= 0) { root.tool-chosen("effects"); }
                 return EventResult.accept;
             }
             // Shift+F: Film panel, or collapse the right sidebar if active.
-            if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+F") {
+            if (root.workspace == "develop" && !root.frozen && chord == "Shift+F") {
                 if (!repeat && root.selected >= 0) { root.tool-chosen("film"); }
                 return EventResult.accept;
             }
@@ -6466,7 +6520,7 @@ export component App inherits Window {
             // sidebar from it, and Shift+M creates a Radial mask placed by
             // the next drag. Each opens its tab and expands a collapsed
             // right sidebar.
-            if (!root.grid-open && !root.cull-mode && !root.frozen
+            if (root.workspace == "develop" && !root.frozen
                 && (chord == "C" || chord == "W" || chord == "M" || chord == "Shift+M")) {
                 if (repeat || root.selected < 0) { return EventResult.accept; }
                 let was-hidden = root.right-hidden;
@@ -6511,7 +6565,7 @@ export component App inherits Window {
             }
             // The panel's head, folded and back, as its arrow does, in
             // Develop's Loupe only.
-            if (chord == "Shift+I" && !root.grid-open && !root.cull-mode) {
+            if (chord == "Shift+I" && root.workspace == "develop") {
                 if (!repeat) { root.head-folded = !root.head-folded; }
                 return EventResult.accept;
             }
@@ -6772,7 +6826,7 @@ export component App inherits Window {
                 // the histogram is in sight of whatever slider moves it.
                 head-box := VerticalLayout {
                     // On Info, the photo card replaces the panel header.
-                    if root.shown-tab != "Info": head := PanelHead {
+                    if root.shown-tab != "Info" && root.workspace != "export": head := PanelHead {
                         // Hidden behind the grid so screen readers do not
                         // read it underneath Library's Info card.
                         visible: !root.grid-open;
@@ -8229,6 +8283,80 @@ export component App inherits Window {
                     }
                 }
                 }
+                // The Export module: the export's choices, the sheet's own
+                // (`docked`), over the empty panel.
+                if root.workspace == "export": export-panel := ExportSheet {
+                    x: 1px;
+                    width: parent.width - 1px;
+                    height: parent.height;
+                    docked: true;
+                    ready: root.can-export();
+                    developing: root.busy;
+                    focus-keys => { keys.focus(); }
+                    file-name: root.file-name;
+                    set-count: root.set-count;
+                    export => { root.export(); }
+                    exporting: root.export-running;
+                    queue-sets: root.export-queue-sets;
+                    queue-line: root.export-queue-line;
+                    queue-running: root.export-queue-running;
+                    queue-add => { root.export-queue-add(); }
+                    queue-run => { root.export-queue-run(); }
+                    queue-clear => { root.export-queue-clear(); }
+                    queue-rows: root.export-queue-rows;
+                    queue-remove(i) => { root.export-queue-remove(i); }
+                    export-open <=> root.export-open;
+                    export-format <=> root.export-format;
+                    export-quality <=> root.export-quality;
+                    export-size <=> root.export-size;
+                    export-custom <=> root.export-custom;
+                    frame-width <=> root.frame-width;
+                    frame-height <=> root.frame-height;
+                    custom-edge(a) => { return root.custom-edge(a); }
+                    export-subfolder-name(a) => { return root.export-subfolder-name(a); }
+                    export-folder-line(a, b, c, d, e) => { return root.export-folder-line(a, b, c, d, e); }
+                    frame-index: root.selected;
+                    export-folder-turn: root.export-folder-turn;
+                    export-folder-choose => { root.export-folder-choose(); }
+                    export-subfolder-problem(a) => { return root.export-subfolder-problem(a); }
+                    export-space <=> root.export-space;
+                    export-profile-keys: root.export-profile-keys;
+                    export-profile-labels: root.export-profile-labels;
+                    export-profile-choose => { root.export-profile-choose(); }
+                    export-embed <=> root.export-embed;
+                    export-embed-forced: root.export-embed-forced;
+                    export-sharpen <=> root.export-sharpen;
+                    export-on-exists <=> root.export-on-exists;
+                    export-subfolder <=> root.export-subfolder;
+                    export-name <=> root.export-name;
+                    export-name-example(a, b, c, d, e, f, g) => { return root.export-name-example(a, b, c, d, e, f, g); }
+                    export-name-refused(a) => { return root.export-name-refused(a); }
+                    export-name-source(a, b, c) => { return root.export-name-source(a, b, c); }
+                    sheet-opened => { root.export-sheet-opened(); }
+                    output-sharpened: root.export-output-sharpened;
+                    export-metadata <=> root.export-metadata;
+                    export-mark <=> root.export-mark;
+                    export-mark-text <=> root.export-mark-text;
+                    export-mark-image-name <=> root.export-mark-image-name;
+                    export-mark-color <=> root.export-mark-color;
+                    export-mark-position <=> root.export-mark-position;
+                    export-mark-size <=> root.export-mark-size;
+                    export-mark-margin <=> root.export-mark-margin;
+                    export-mark-opacity <=> root.export-mark-opacity;
+                    export-border <=> root.export-border;
+                    export-border-width <=> root.export-border-width;
+                    export-border-color <=> root.export-border-color;
+                    export-mark-choose => { root.export-mark-choose(); }
+                    export-presets <=> root.export-presets;
+                    export-preset-labels: root.export-preset-labels;
+                    export-preset-index <=> root.export-preset-index;
+                    export-preset <=> root.export-preset;
+                    export-preset-edited <=> root.export-preset-edited;
+                    export-preset-chosen(n) => { root.export-preset-chosen(n); }
+                    export-preset-saved(n) => { root.export-preset-saved(n); }
+                    export-preset-deleted => { root.export-preset-deleted(); }
+                    export-preset-exists(n) => { return root.export-preset-exists(n); }
+                }
             }
         }
 
@@ -8619,9 +8747,10 @@ export component App inherits Window {
         // The panel's head: the module's name and, last, the button
         // that shuts the panel.
         SideHead {
-            title: root.workspace == "develop" ? @tr("DEVELOP") : @tr("LIBRARY");
+            title: root.workspace == "develop" ? @tr("DEVELOP")
+                : root.workspace == "export" ? @tr("EXPORT") : @tr("LIBRARY");
             // Library's way to a folder, left of the collapse.
-            if root.workspace != "develop": left-open := PanelButton {
+            if root.workspace == "library": left-open := PanelButton {
                 quiet: true;
                 // File menu
                 words: @tr("Open folder...");
@@ -9276,7 +9405,8 @@ export component App inherits Window {
         right: true;
         // Right tool strip landmark for screen readers
         label: @tr("Tools");
-        entries: root.workspace == "develop" ? root.develop-tools : root.library-tools;
+        entries: root.workspace == "develop" ? root.develop-tools
+            : root.workspace == "export" ? root.export-tools : root.library-tools;
         foot: root.workspace == "develop" ? root.develop-tool-foot : [];
         dots: root.workspace == "develop" ? root.develop-tool-dots : [];
         lit: root.tool-lit;

@@ -319,6 +319,7 @@ Compare, and Develop (Alt is Option on a Mac).
 | D | Develop: the Loupe with the edit panel |
 | Ctrl+1 or Ctrl+Alt+1 | Library, as it was left: the grid, the Loupe, or Compare |
 | Ctrl+2 or Ctrl+Alt+2 | Develop, on the open frame |
+| Ctrl+3 or Ctrl+Alt+3 | Export, on the selected frames |
 | I | Info: the frame's metadata, and back |
 | L | The lightbox, and back |
 | V | In Compare, two or four frames side by side |

@@ -51,6 +51,33 @@ component PositionGrid inherits Rectangle {
 }
 
 export component ExportSheet inherits Rectangle {
+    /// The Export module's right panel rather than a sheet over the
+    /// window: it fills the room it is given, stays up when Export is
+    /// pressed, has nothing to cancel, and leaves the keys with the
+    /// window but while a field or a control of its own has them.
+    in property <bool> docked: false;
+    /// Whether an export can start: always under the sheet, which opens
+    /// only then; the docked panel is up without a frame, too.
+    in property <bool> ready: true;
+    /// Docked: the keys go back to the window.
+    callback focus-keys();
+    function take-keys() {
+        if (root.docked) { root.focus-keys(); } else { keys.focus(); }
+    }
+    // The room round the rows, and a group's step in from its heading.
+    property <length> pad: root.docked ? Theme.space-2 : Theme.space-5;
+    property <length> group-in: root.docked ? 0px : Theme.space-4;
+    // Docked near the panel's least width: a long pair of words has no
+    // room side by side.
+    property <bool> narrow: root.docked && root.width < 320px;
+    /// Docked, what the sheet reads as it opens is read again as the
+    /// frames it would export change, or as their develop lands.
+    in property <bool> developing: false;
+    function reread() { if (root.docked) { root.sheet-opened(); } }
+    changed file-name => { root.reread(); }
+    changed frame-index => { root.reread(); }
+    changed set-count => { root.reread(); }
+    changed developing => { if (!root.developing) { root.reread(); } }
     in property <string> file-name;
     /// The frames selected: two or more are exported as a set, into a
     /// folder, each under its own edit.
@@ -106,7 +133,7 @@ export component ExportSheet inherits Rectangle {
     /// How many characters the row's folder holds: the sheet's row
     /// less its label, the button and the gaps, at a conservative 7px
     /// a character; the text also elides whatever still overflows.
-    property <int> folder-room: max(8, floor((root.sheet-width - 2 * Theme.space-5 - root.label-column - 88px - 2 * Theme.space-2) / 7px));
+    property <int> folder-room: max(8, floor((root.sheet-width - 2 * root.pad - root.label-column - 88px - 2 * Theme.space-2) / 7px));
     /// A watermark place's words: the setting keeps the English name.
     pure function position-words(place: string) -> string {
         return place == "Top left" ? @tr("watermark place" => "Top left")
@@ -206,12 +233,12 @@ export component ExportSheet inherits Rectangle {
     property <bool> naming: false;
     // The name row gone, or the queue's question answered, takes the
     // focused field or button with it: the keys are the sheet's again.
-    changed naming => { if (!root.naming) { keys.focus(); } }
-    changed confirm-clear => { keys.focus(); }
+    changed naming => { if (!root.naming) { root.take-keys(); } }
+    changed confirm-clear => { root.take-keys(); }
     /// Counted up by the window for a field or slider here letting go
     /// of the keys: the sheet's again, not the window's.
     in property <int> keys-back;
-    changed keys-back => { keys.focus(); }
+    changed keys-back => { root.take-keys(); }
     /// Counted up by the window for a key a focused slider here did
     /// not take (`SliderKeys.passed-key`): the sheet's, Enter included.
     in property <int> key-passed;
@@ -219,21 +246,21 @@ export component ExportSheet inherits Rectangle {
     property <string> new-name;
     // As wide as its rows ask, and never wider than the window: a long
     // label column in a narrow window would push the card off its edges.
-    property <length> sheet-width: min(540px + root.label-column - 68px, root.width - 2 * Theme.space-2);
+    property <length> sheet-width: root.docked ? root.width : min(540px + root.label-column - 68px, root.width - 2 * Theme.space-2);
 
-    background: #000000a0;
-    TouchArea { clicked => { root.export-open = false; } }
+    background: root.docked ? transparent : #000000a0;
+    TouchArea { enabled: !root.docked; clicked => { root.export-open = false; } }
     card := Rectangle {
         width: root.sheet-width;
         // The header and the buttons always show; the choices between
         // them scroll when the window is too short for all of them.
-        height: min(header.preferred-height + body.preferred-height + footer.preferred-height + 2px,
+        height: root.docked ? root.height : min(header.preferred-height + body.preferred-height + footer.preferred-height + 2px,
                     root.height - 2 * Theme.space-5);
         background: Theme.surface;
-        border-radius: Theme.radius-lg;
-        border-width: 1px;
+        border-radius: root.docked ? 0px : Theme.radius-lg;
+        border-width: root.docked ? 0px : 1px;
         border-color: Theme.border;
-        drop-shadow-blur: 32px;
+        drop-shadow-blur: root.docked ? 0px : 32px;
         drop-shadow-color: #00000099;
         clip: true;
         TouchArea { }
@@ -244,7 +271,10 @@ export component ExportSheet inherits Rectangle {
         keys := FocusScope {
             // No stop of its own: Tab goes round the card's controls.
             focus-on-tab-navigation: false;
-            init => { self.focus(); }
+            // Docked, the window keeps the keys: this hears only what a
+            // field in it turns away.
+            focus-on-click: !root.docked;
+            init => { if (!root.docked) { self.focus(); } }
             key-pressed(e) => {
                 // The open question first: the name row's Cancel, the
                 // queue's no; else the sheet's.
@@ -253,6 +283,8 @@ export component ExportSheet inherits Rectangle {
                         root.naming = false;
                     } else if (root.confirm-clear) {
                         root.confirm-clear = false;
+                    } else if (root.docked) {
+                        return reject;
                     } else {
                         root.export-open = false;
                     }
@@ -261,7 +293,7 @@ export component ExportSheet inherits Rectangle {
                 // The preset list opens on Enter and still lets the
                 // press come up: the list's, not Export's.
                 // The preset list takes no keys of its own now: nothing to hold Return for.
-                if (e.text == Key.Return) {
+                if (e.text == Key.Return && !root.docked) {
                     // Not while the queue's Clear is asked, nor while
                     // Export is off.
                     if (!e.repeat && !root.confirm-clear && root.sub-problem == "") {
@@ -274,7 +306,7 @@ export component ExportSheet inherits Rectangle {
             }
             VerticalLayout {
                 header := VerticalLayout {
-                    padding: Theme.space-5;
+                    padding: root.pad;
                     padding-bottom: Theme.space-3;
                     spacing: Theme.space-2;
                     title := Text {
@@ -366,8 +398,8 @@ export component ExportSheet inherits Rectangle {
                     follows-foot: true;
                     body := VerticalLayout {
                         alignment: start;
-                        padding-left: Theme.space-5;
-                        padding-right: Theme.space-5;
+                        padding-left: root.pad;
+                        padding-right: root.pad;
                         padding-top: Theme.space-3;
                         padding-bottom: Theme.space-3;
                         spacing: Theme.space-2;
@@ -375,12 +407,12 @@ export component ExportSheet inherits Rectangle {
                         Heading { text: @tr("Picture"); }
                         VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
+                            padding-left: root.group-in;
                             spacing: Theme.space-3;
                             HorizontalLayout {
                                 spacing: Theme.space-2;
                                 format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                format-row := Segmented { name: format-words.text; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"]; current <=> root.export-format; }
+                                format-row := Segmented { name: format-words.text; per-row: root.docked ? 3 : 0; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"]; current <=> root.export-format; }
                             }
                             // Only where the format has a quality to set.
                             if root.export-format == "JPEG": quality-slider := EditSlider {
@@ -399,7 +431,7 @@ export component ExportSheet inherits Rectangle {
                                 spacing: Theme.space-2;
                                 long-edge-words := Text { accessible-role: none; text: @tr("Long edge"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
                                 // Export size: the full size, with the pixel counts beside it
-                                Segmented { name: long-edge-words.text; options: ["Full", "4096", "2048", "1024", "Custom"]; labels: [@tr("Full"), "4096", "2048", "1024", @tr("Custom")]; current <=> root.export-size; }
+                                Segmented { name: long-edge-words.text; per-row: root.docked ? 3 : 0; options: ["Full", "4096", "2048", "1024", "Custom"]; labels: [@tr("Full"), "4096", "2048", "1024", @tr("Custom")]; current <=> root.export-size; }
                             }
                             if root.export-size == "Custom": HorizontalLayout {
                                 spacing: Theme.space-2;
@@ -430,7 +462,7 @@ export component ExportSheet inherits Rectangle {
                                 spacing: Theme.space-2;
                                 sharpen-words := Text { accessible-role: none; text: @tr("Sharpen"); width: root.label-column; overflow: elide; color: root.export-resizes() ? Theme.text : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; }
                                 // Export sharpen: the four levels
-                                Segmented { name: sharpen-words.text; options: ["Off", "Low", "Standard", "High"]; labels: [@tr("Off"), @tr("Low"), @tr("Standard"), @tr("High")]; current <=> root.export-sharpen; }
+                                Segmented { name: sharpen-words.text; per-row: root.docked ? 2 : 0; options: ["Off", "Low", "Standard", "High"]; labels: [@tr("Off"), @tr("Low"), @tr("Standard"), @tr("High")]; current <=> root.export-sharpen; }
                             }
                             // Under the row, when it would sharpen a frame
                             // whose edit's Output sharpen takes its place.
@@ -451,7 +483,7 @@ export component ExportSheet inherits Rectangle {
                         Heading { text: @tr("File"); }
                         VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
+                            padding-left: root.group-in;
                             spacing: Theme.space-3;
                             HorizontalLayout {
                                 spacing: Theme.space-2;
@@ -459,7 +491,7 @@ export component ExportSheet inherits Rectangle {
                                 color-words := Text { accessible-role: none; text: @tr("Color profile"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
                                 // One choice over two rows: ProPhoto and
                                 // the grey on the second.
-                                space-row := Segmented { name: color-words.text; options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", "ProPhoto RGB", "Gray Gamma 2.2"]; per-row: 3; enters: true; current <=> root.export-space; }
+                                space-row := Segmented { name: color-words.text; options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", "ProPhoto RGB", "Gray Gamma 2.2"]; per-row: root.docked ? 2 : 3; enters: true; current <=> root.export-space; }
                             }
                             // The profiles loaded from files, a row each, by
                             // their descriptions; then the button that loads
@@ -480,11 +512,12 @@ export component ExportSheet inherits Rectangle {
                             }
                             HorizontalLayout {
                                 spacing: Theme.space-2;
-                                Rectangle { width: root.label-column; }
+                                // Docked, under the labels too: its words are long.
+                                if !root.docked: Rectangle { width: root.label-column; }
                                 // Export sheet: load a color profile from an ICC file
                                 profile-choose-button := PanelButton {
                                     text: @tr("Add color profile from a file...");
-                                    clicked => { root.export-profile-choose(); keys.focus(); }
+                                    clicked => { root.export-profile-choose(); root.take-keys(); }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                             }
@@ -507,7 +540,7 @@ export component ExportSheet inherits Rectangle {
                         Heading { text: @tr("Name and path"); }
                         VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
+                            padding-left: root.group-in;
                             spacing: Theme.space-3;
                             // Typed, every export goes into it beside each frame
                             // with no chooser; left empty, the chooser asks.
@@ -559,7 +592,7 @@ export component ExportSheet inherits Rectangle {
                                 // One choice over two rows; the two that
                                 // write over a file share the second, and
                                 // are red once chosen.
-                                Segmented { name: if-it-exists-words.text; options: ["Increment", "Skip", "Overwrite", "Overwrite if changed"]; labels: [@tr("Increment"), @tr("Skip"), @tr("Overwrite"), @tr("Overwrite if changed")]; destructive: [false, false, true, true]; per-row: 2; current <=> root.export-on-exists; }
+                                Segmented { name: if-it-exists-words.text; options: ["Increment", "Skip", "Overwrite", "Overwrite if changed"]; labels: [@tr("Increment"), @tr("Skip"), @tr("Overwrite"), @tr("Overwrite if changed")]; destructive: [false, false, true, true]; per-row: root.narrow ? 1 : 2; current <=> root.export-on-exists; }
                             }
                         }
                         Rule { }
@@ -567,7 +600,7 @@ export component ExportSheet inherits Rectangle {
                         Heading { text: @tr("Watermark and border"); }
                         VerticalLayout {
                             // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
+                            padding-left: root.group-in;
                             spacing: Theme.space-3;
                             HorizontalLayout {
                                 spacing: Theme.space-2;
@@ -600,7 +633,7 @@ export component ExportSheet inherits Rectangle {
                                 }
                                 PanelButton {
                                     text: @tr("Choose...");
-                                    clicked => { root.export-mark-choose(); keys.focus(); }
+                                    clicked => { root.export-mark-choose(); root.take-keys(); }
                                 }
                             }
                             // Where it goes beside how big, how far in and how
@@ -682,6 +715,7 @@ export component ExportSheet inherits Rectangle {
                                     swatches: [transparent, #ffffff, #cccccc, #333333, #000000, transparent];
                                     tips: ["", @tr("White"), @tr("Light grey"), @tr("Dark grey"), @tr("Black"), ""];
                                     label-margin: Theme.space-2;
+                                    per-row: root.docked ? 5 : 0;
                                     enters: true;
                                     // The setting is two, on or off and a
                                     // color: the row shows them as one.
@@ -722,7 +756,7 @@ export component ExportSheet inherits Rectangle {
                 }
                 Rectangle { height: 1px; background: Theme.border; }
                 footer := VerticalLayout {
-                    padding: Theme.space-5;
+                    padding: root.pad;
                     padding-top: Theme.space-3;
                     spacing: Theme.space-3;
                     // Where Export writes, in the footer rather than among
@@ -742,18 +776,19 @@ export component ExportSheet inherits Rectangle {
                         }
                         folder-choose-button := PanelButton {
                             text: @tr("Choose...");
-                            clicked => { root.export-folder-choose(); keys.focus(); }
+                            clicked => { root.export-folder-choose(); root.take-keys(); }
                         }
                     }
                     HorizontalLayout {
                         spacing: Theme.space-2;
-                        cancel-button := PanelButton {
+                        if !root.docked: cancel-button := PanelButton {
                             text: @tr("Cancel");
                             clicked => { root.export-open = false; }
                         }
                         // What Export would send, kept to be sent later.
                         queue-add-button := PanelButton {
                             text: @tr("Add to queue");
+                            enabled: root.ready;
                             clicked => { root.export-open = false; root.queue-add(); }
                         }
                     }
@@ -762,7 +797,7 @@ export component ExportSheet inherits Rectangle {
                         text: @tr("Export");
                         icon: @image-url("../icons/image-down.svg");
                         primary: true;
-                        enabled: root.sub-problem == "";
+                        enabled: root.ready && root.sub-problem == "";
                         clicked => { root.export-open = false; root.export(); }
                     }
                     // The queue's sets, one row each, the bin at its end
@@ -902,9 +937,9 @@ export component ExportSheet inherits Rectangle {
             max(max(widest-pixels.preferred-width, widest-sharpen.preferred-width), max(widest-color.preferred-width, widest-metadata.preferred-width))),
         max(max(max(widest-subfolder.preferred-width, widest-if-it-exists.preferred-width), max(widest-watermark.preferred-width, widest-text.preferred-width)),
             max(max(widest-image.preferred-width, widest-border.preferred-width), widest-folder.preferred-width)),
-        max(widest-quality.preferred-width, widest-width.preferred-width) + Theme.space-2), 68px, 150px);
+        max(widest-quality.preferred-width, widest-width.preferred-width) + Theme.space-2), 68px, root.narrow ? 80px : root.docked ? 96px : 150px);
     // The watermark's sliders, beside its grid, by their own labels.
-    property <length> mark-column: clamp(max(max(widest-size.preferred-width, widest-margin.preferred-width), widest-opacity.preferred-width) + Theme.space-2, 68px, 150px);
+    property <length> mark-column: clamp(max(max(widest-size.preferred-width, widest-margin.preferred-width), widest-opacity.preferred-width) + Theme.space-2, 68px, root.narrow ? 80px : root.docked ? 96px : 150px);
     // Laid out and never drawn: their words are transparent, which the
     // renderers skip outright (no layer, as an opacity would make, and
     // no glyphs), and not hidden, so a test can read each one's width

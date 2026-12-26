@@ -16,6 +16,20 @@ greycard never changes the raw. The export is a new file.
 With two or more frames selected, the menu's title says **Export 3
 frames**, and each frame is written under its own edit.
 
+### The Export module
+
+**Export** in the left module strip, or **Ctrl+3**, shows the open frame
+with the Export menu's choices beside it, in the right panel. They are
+the same choices: a change in one place is there in the other. The
+panel stays up after **Export** or **Add to queue**, so you can move
+along the filmstrip and export as you go. Two or more frames selected
+are exported together, as from the menu.
+
+The editing tools and their keys are away here; **D** goes back to
+Develop. **Ctrl+E** exports at once, and **Ctrl+Shift+E** or **F8**
+brings back the right panel when it is hidden. The picture does not
+show the watermark or the border.
+
 ### Export again at once
 
 **Ctrl+E** exports the selected frames with the menu's choices as they

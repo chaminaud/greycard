@@ -65,9 +65,9 @@ pub(crate) fn tab(hidden: Panes, kept: Panes) -> TabPanes {
 
 /// Workspaces that persist sidebar fold state independently
 /// (`App.workspace`): Library, over its grid, Loupe and Compare alike,
-/// and Develop. A file's "cull", from when the Loupe had its own, is
+/// Develop, and Export. A file's "cull", from when the Loupe had its own, is
 /// let be.
-const VIEWS: [&str; 2] = ["library", "develop"];
+const VIEWS: [&str; 3] = ["library", "develop", "export"];
 
 /// Saved `[left, right]` fold state for `view`, falling back to legacy
 /// `hide_left`/`hide_right` when migrating an older settings file (with
@@ -226,6 +226,7 @@ pub(crate) fn strips(app: &App) -> Strips {
 fn layout(app: &App, view: &str) -> crate::WorkspaceLayout {
     match view {
         "library" => app.get_library_layout(),
+        "export" => app.get_export_layout(),
         _ => app.get_develop_layout(),
     }
 }
@@ -233,6 +234,7 @@ fn layout(app: &App, view: &str) -> crate::WorkspaceLayout {
 fn set_layout(app: &App, view: &str, layout: crate::WorkspaceLayout) {
     match view {
         "library" => app.set_library_layout(layout),
+        "export" => app.set_export_layout(layout),
         _ => app.set_develop_layout(layout),
     }
 }

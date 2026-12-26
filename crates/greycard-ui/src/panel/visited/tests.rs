@@ -1058,6 +1058,16 @@ fn the_top_bar_s_buttons_go_back_and_forward() {
     crate::testing::click_id(&app, "TopBar::forward-button");
     turn();
     assert_eq!(app.get_screen(), "develop/");
+    // Export is a screen of its own, and back from it is Develop.
+    app.invoke_workspace_asked("export".into());
+    turn();
+    assert_eq!(app.get_screen(), "export/");
+    crate::testing::click_id(&app, "TopBar::back-button");
+    turn();
+    assert_eq!(app.get_screen(), "develop/");
+    crate::testing::click_id(&app, "TopBar::forward-button");
+    turn();
+    assert_eq!(app.get_screen(), "export/");
     crate::testing::remove_scratch(state, &dir);
 }
 

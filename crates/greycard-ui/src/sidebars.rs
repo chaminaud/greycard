@@ -40,6 +40,13 @@ pub(crate) const MODULES: &[Entry] = &[
         action: "develop",
         icon: icon!("color-rings.svg"),
     },
+    Entry {
+        id: "export",
+        // Module strip: Export workspace
+        name: || tr!("Export"),
+        action: "workspace-export",
+        icon: icon!("image-down.svg"),
+    },
 ];
 
 /// Entries pinned to the bottom of the left module strip.
@@ -107,6 +114,15 @@ pub(crate) const LIBRARY_TOOLS: &[Entry] = &[Entry {
     name: || tr!("Info"),
     action: "info",
     icon: icon!("info.svg"),
+}];
+
+/// Export's right tool strip: the export's settings, shown and hidden.
+pub(crate) const EXPORT_TOOLS: &[Entry] = &[Entry {
+    id: "export",
+    // Tool strip: the Export module's settings panel
+    name: || tr!("Export settings"),
+    action: "export",
+    icon: icon!("sliders-horizontal.svg"),
 }];
 
 /// Entries pinned to the bottom of Develop's right tool strip.
@@ -197,6 +213,7 @@ pub(crate) fn show(app: &App) {
     app.set_develop_tools(model(DEVELOP_TOOLS));
     app.set_develop_tool_foot(model(DEVELOP_TOOL_FOOT));
     app.set_library_tools(model(LIBRARY_TOOLS));
+    app.set_export_tools(model(EXPORT_TOOLS));
     app.set_view_keys(view_keys());
 }
 

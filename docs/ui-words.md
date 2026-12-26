@@ -49,7 +49,7 @@ The word we use, the words we do not, and what it means.
 
 | Kind | What it is | Members |
 |---|---|---|
-| module | The two workplaces on the left strip | Library, Develop |
+| module | The three workplaces on the left strip | Library, Develop, Export |
 | view | A way of showing frames within a module | Grid, Loupe, Compare, Lightbox |
 | tab | A page of Develop's right panel | Edit, Effects, Film, Masks, Info |
 | tool | Something used on the picture itself | Crop, Retouch, the brush, the droppers |
@@ -60,7 +60,7 @@ The word we use, the words we do not, and what it means.
 | menu | Anything that opens over the window | Export menu, Settings, the frame menu |
 
 Never pane, sidebar, sheet, or dialog. In a sentence, Library,
-Develop, Loupe, and Compare keep their capitals; grid, lightbox, and
+Develop, Export, Loupe, and Compare keep their capitals; grid, lightbox, and
 filmstrip are lowercase.
 
 ### Verbs

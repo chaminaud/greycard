@@ -206,7 +206,8 @@ pub struct Settings {
     pub hide_strip: bool,
     pub hide_grid_strip: bool,
     /// Per-workspace sidebar fold state (`[left, right]` hidden) for
-    /// `"library"` (its grid, Loupe and Compare alike) and `"develop"`; a
+    /// `"library"` (its grid, Loupe and Compare alike), `"develop"`, and
+    /// `"export"`; a
     /// `"cull"` from an earlier build is let be. Missing entries fall back to
     /// `hide_left` and `hide_right`, except Library's right panel, which
     /// starts closed (`panes::show_folds`).
