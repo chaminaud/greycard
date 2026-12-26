@@ -2297,6 +2297,31 @@ fn a_made_folder_is_kept_while_its_root_is_offline() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// A root that never answers keeps its made folders, one that would
+/// not be found among them, until it answers again.
+#[test]
+fn a_made_folder_is_kept_while_its_root_does_not_answer() {
+    let dir = scratch("made-silent");
+    let (app, state, worker) = archive(&dir, None);
+    let root = dir.join("archive");
+    let day = root.join("day");
+    let gone = day.join("new");
+    crate::roots::tests::NOT_ANSWERING.with(|n| n.borrow_mut().push(root.clone()));
+    made(&mut state.borrow_mut(), &app, &day, gone.clone());
+    land_sent(&state, &app, &worker);
+    crate::roots::tests::NOT_ANSWERING.with(|n| n.borrow_mut().clear());
+    assert_eq!(rows(&app)[3], ("new".into(), 2, 0, false));
+    assert!(state.borrow().views.tree.made.contains(&gone));
+    {
+        let mut st = state.borrow_mut();
+        st.views.tree.stale = true;
+        want(&mut st, &app);
+    }
+    land_sent(&state, &app, &worker);
+    assert!(state.borrow().views.tree.made.is_empty());
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// A folder made from the tree that has gone from the disk is not
 /// shown, and is let go.
 #[test]
