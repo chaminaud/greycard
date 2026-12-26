@@ -6,12 +6,14 @@ previews.... Its entry **New folder...**, after that one, asks a
 name on the collection sheet's card and makes the folder inside the
 row's folder. Under an offline root the entry is greyed, and asked
 all the same it puts up no sheet: nothing is made on a drive that is
-not there.
+not there. Under an archive root it is greyed too: frames cannot be
+moved into an archive, so the folder would stay empty.
 
 **What is made.** One folder, with `create_dir`, never
 `create_dir_all`: a parent gone since the tree was built is an
 error, not a path rebuilt. The name is trimmed and refused when it
-is empty, `.` or `..`, holds a slash or a backslash, or names
+is empty, `.` or `..`, holds a slash, a backslash, or a colon (on
+Windows `D:new` joined to a path is one on another drive), or names
 anything already there, link included. The sheet checks it as it is
 typed, and its Create button stays grey while the name will not do.
 A refusal from the disk (permissions, a read-only share) is shown on

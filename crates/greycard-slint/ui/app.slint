@@ -1576,6 +1576,8 @@ export component App inherits Window {
     in property <[FolderRow]> folder-tree: [];
     /// The tree's root is offline: nothing is made in it.
     in property <bool> folder-tree-offline: false;
+    /// The tree's root is an archive: nor is anything made in it.
+    in property <bool> folder-tree-archive: false;
     in-out property <bool> folder-tree-subfolders: false;
     /// The open folder's row in the tree, -1 for none; and a count that
     /// goes up when a folder is opened anew other than by a click on
@@ -8904,6 +8906,7 @@ export component App inherits Window {
                                 reorder-ended(commit) => { return left-stack.end(commit); }
                                 rows: root.folder-tree;
                                 offline: root.folder-tree-offline;
+                                archive: root.folder-tree-archive;
                                 open-row: root.folder-tree-open-row;
                                 reveal: root.folder-tree-reveal;
                                 moved: root.folder-tree-moved;

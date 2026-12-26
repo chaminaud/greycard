@@ -276,7 +276,10 @@ Library.
 
 - Click a folder to open its frames. Click its triangle to fold or
   unfold it without opening it.
-- Right-click a folder for **Make local previews...**, below.
+- Right-click a folder for **Make local previews...**, below, or
+  **New folder...** to make an empty folder inside it. The new folder
+  stays in the tree while it is empty, ready to move frames into.
+  Under an offline root or an archive, **New folder...** is grey.
 - The count beside a folder is its own frames when it is unfolded, and
   everything under it when it is folded.
 - **With subfolders** off (the default) opens a folder's own frames

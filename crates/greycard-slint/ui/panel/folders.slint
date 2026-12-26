@@ -16,6 +16,8 @@ export component FoldersSection inherits Section {
     in property <[FolderRow]> rows;
     /// The tree's root is offline: New folder... is greyed.
     in property <bool> offline;
+    /// The tree's root is an archive: greyed too.
+    in property <bool> archive;
     /// The open folder's row, -1 for none, and a count that goes up
     /// when that row is to be brought into the list's view.
     in property <int> open-row: -1;
@@ -176,8 +178,9 @@ export component FoldersSection inherits Section {
             PopItem {
                 // A folder's menu in the FOLDERS tree: make a folder inside it
                 text: @tr("New folder...");
-                // Nothing is made on a drive that is not there.
-                enabled: !root.offline;
+                // Nothing is made on a drive that is not there, or in an
+                // archive, which frames cannot be moved into.
+                enabled: !root.offline && !root.archive;
                 activated => { root.new-folder(root.menu-row); root.menu-done(); }
             }
         }

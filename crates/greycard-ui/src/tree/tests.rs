@@ -914,6 +914,27 @@ fn an_offline_root_makes_no_folder() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// An archive root offers no new folder, since frames cannot be moved
+/// into it: New folder... is greyed, and asked all the same, it puts
+/// up no sheet.
+#[test]
+fn an_archive_root_makes_no_folder() {
+    let dir = scratch("make-archive");
+    let (app, state, _worker) = archive(&dir, None);
+    let root = dir.join("archive");
+    assert!(!app.get_folder_tree_archive());
+    {
+        let mut st = state.borrow_mut();
+        assert!(st.views.library.roots.set_archive(&root, true));
+        show(&st, &app);
+    }
+    assert!(app.get_folder_tree_archive(), "New folder... greyed");
+    app.invoke_folder_tree_new_folder(0);
+    assert!(!app.get_folder_sheet_open());
+    assert!(state.borrow().views.tree.making.is_none());
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The two ways an archive lays out a client: `cedar` with its raws
 /// in it and an export folder beside them, and `birch` with nothing
 /// of its own, a same-named folder of raws under it and an export

@@ -820,6 +820,7 @@ pub(crate) fn show(st: &State, app: &App) {
     let root = shown.map(|(r, _)| r);
     app.set_folder_tree_shown(root.is_some());
     app.set_folder_tree_offline(root.is_some_and(|r| st.views.library.offline.contains(r)));
+    app.set_folder_tree_archive(root.is_some_and(|r| st.views.library.roots.is_archive(r)));
     // Over a folder from the disk the list is its own frames whatever
     // the switch was left at, so it shows off; turned on, it opens the
     // folder with those under it.

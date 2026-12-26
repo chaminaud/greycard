@@ -17,14 +17,18 @@ pub(crate) fn checked(parent: &Path, typed: &str) -> Result<PathBuf, String> {
         return Err(String::new());
     }
     if name == "." || name == ".." {
-        return Err(tr!("that is no name for a folder"));
+        return Err(tr!("That name cannot be used for a folder."));
     }
     if name.contains(['/', '\\']) {
-        return Err(tr!("a folder's name has no slash"));
+        return Err(tr!("A folder's name cannot have a slash."));
+    }
+    // On Windows `D:new` joined to the parent is a path on another drive.
+    if name.contains(':') {
+        return Err(tr!("A folder's name cannot have a colon."));
     }
     let path = parent.join(name);
     if path.symlink_metadata().is_ok() {
-        return Err(tr!("{} is already there", name));
+        return Err(tr!("\"{name}\" is there already.", name = name));
     }
     Ok(path)
 }
@@ -33,18 +37,23 @@ pub(crate) fn checked(parent: &Path, typed: &str) -> Result<PathBuf, String> {
 /// is not made when it has gone.
 pub(crate) fn make_folder(parent: &Path, typed: &str) -> Result<PathBuf, String> {
     let path = checked(parent, typed)?;
-    std::fs::create_dir(&path).map_err(|e| tr!("not made: {e}", e = e))?;
+    std::fs::create_dir(&path).map_err(|e| tr!("The folder was not made: {e}", e = e))?;
     Ok(path)
 }
 
 /// The folder sheet put up for a new folder in the folder of `row`,
-/// unless another sheet is up or the tree's root is offline.
+/// unless another sheet is up or the tree's root is offline or an
+/// archive.
 fn ask(st: &mut State, app: &App, row: i32) {
     if app.invoke_sheet_open() {
         return;
     }
     if app.get_folder_tree_offline() {
         tracing::info!("library: no new folder under an offline root");
+        return;
+    }
+    if app.get_folder_tree_archive() {
+        tracing::info!("library: no new folder under an archive root");
         return;
     }
     let Some(parent) = super::row_folder(st, row) else {
@@ -139,7 +148,7 @@ mod tests {
         let dir = scratch("refused");
         std::fs::create_dir(dir.join("there")).unwrap();
         assert_eq!(make_folder(&dir, "   "), Err(String::new()));
-        for typed in [".", "..", "a/b", "a\\b", "there"] {
+        for typed in [".", "..", "a/b", "a\\b", "D:new", "there"] {
             assert!(make_folder(&dir, typed).is_err(), "{typed}");
         }
         assert!(!dir.join("a").exists());
