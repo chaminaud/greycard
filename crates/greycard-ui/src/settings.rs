@@ -1987,6 +1987,8 @@ mod tests {
             border: true,
             border_width: 2.5,
             border_color: "Match".into(),
+            command: "up {file}".into(),
+            command_timeout: "5".into(),
         };
         let mine = Settings {
             shared: Shared {

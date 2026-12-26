@@ -2409,6 +2409,7 @@ fn a_flip_back_keeps_a_step_an_export_still_holds() {
             settings: crate::export::Settings::default(),
             preset: None,
             stems: vec!["IMG_0000".into()],
+            command: None,
         },
         crate::export::OnExists::Increment,
     )

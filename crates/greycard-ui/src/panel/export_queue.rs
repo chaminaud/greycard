@@ -627,13 +627,17 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
     // A subfolder the sheet was queued with that no longer reads as
     // one (a file edited by hand) goes beside each file, as an entry
     // with no folder always has.
-    let (folder, sub, settings, on_exists, preset, name) = (
+    let (folder, sub, settings, on_exists, preset, name, command) = (
         entry.folder.clone(),
         entry.sheet.subfolder().ok().flatten(),
         entry.sheet.settings(),
         entry.sheet.on_exists(),
         entry.preset.clone(),
         entry.sheet.name.clone(),
+        crate::after_export::Command::of(&entry.sheet).unwrap_or_else(|why| {
+            tracing::warn!("export queue: the command is not run: {why}");
+            None
+        }),
     );
     // The deleted versions out of the entry, and the places of the rest
     // moved up with them; the entry's own fields were read above. An
@@ -711,6 +715,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         settings,
         preset,
         stems,
+        command,
     };
     let Some(set) = crate::panel::deliver::start_set(st, app, set, on_exists) else {
         st.work.queue_run = None;

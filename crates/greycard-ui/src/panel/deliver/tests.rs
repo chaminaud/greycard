@@ -2368,6 +2368,7 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
         app.set_export_mark("Text".into());
         app.set_export_size("Custom".into());
         app.set_export_border(true);
+        app.set_export_command("up {file}".into());
         app.set_export_open(true);
         crate::testing::settle(&app);
         let one = |id: &str| {
@@ -2390,6 +2391,8 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
             ("if-it-exists-words", "widest-if-it-exists"),
             ("watermark-words", "widest-watermark"),
             ("text-words", "widest-text"),
+            ("command-words", "widest-command"),
+            ("timeout-words", "widest-timeout"),
         ] {
             let need = one(words).size().width;
             let has = one(label).size().width;
@@ -2503,20 +2506,20 @@ fn the_export_sheet_fits_a_short_window_and_its_choices_scroll() {
     let (title, _) = shown_id(&app, "ExportSheet::title").expect("the title");
     let (cancel, _) = shown_id(&app, "ExportSheet::cancel-button").expect("Cancel");
     let (folder, _) = shown_id(&app, "ExportSheet::folder-line-text").expect("the Folder row");
-    // The watermark's strength is past the fold, until the choices
+    // The command, the last of the choices, is past the fold until they
     // are scrolled to it.
     assert!(
-        shown_id(&app, "ExportSheet::opacity-slider").is_none(),
+        shown_id(&app, "ExportSheet::command-field").is_none(),
         "the choices are taller than their view"
     );
     let (format, _) = shown_id(&app, "ExportSheet::format-row").expect("the Format row");
     for _ in 0..20 {
         wheel(&app, format.x + 4.0, format.y + 4.0, -60.0);
     }
-    let (opacity, size) =
-        shown_id(&app, "ExportSheet::opacity-slider").expect("scrolled to Opacity");
+    let (command, size) =
+        shown_id(&app, "ExportSheet::command-field").expect("scrolled to Command");
     assert!(
-        opacity.y + size.height <= folder.y,
+        command.y + size.height <= folder.y,
         "above the folder and buttons"
     );
     assert_eq!(
@@ -5862,6 +5865,7 @@ fn exported_unlisted(
             settings: crate::export::Settings::default(),
             preset: None,
             stems: vec![stem.into()],
+            command: None,
         },
         crate::export::OnExists::Increment,
     )

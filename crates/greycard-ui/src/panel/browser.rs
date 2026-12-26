@@ -2777,6 +2777,9 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 queue_probes: _,
                 queue_busy: _,
                 merge_relist: _,
+                // The files an export wrote, run on as it named them.
+                export_commands: _,
+                command_stops: _,
                 // Words, no path.
                 export_said: _,
                 // Their own types, which follow what they keep or let

@@ -114,3 +114,6 @@
 
 # A typeface, by its name: the paths' face before the system's own is set.
 "Menlo"
+
+# The export command's example, typed as it is.
+"immich upload {file}"

@@ -78,6 +78,7 @@ Use the arrow keys to navigate the menu, Enter to activate a row, Right to open
 | **If it exists** | **Increment**, **Overwrite**, **Overwrite if changed**, **Skip** | Increment | What happens when a file of that name is already there. See [When a file is already there](#when-a-file-is-already-there). |
 | **Watermark** | **Off**, **Text**, **PNG** | Off | A mark laid over the picture. See [Watermark](#watermark). |
 | **Border** | **Off**, four colors, **Picture average** | Off | A band of color around the picture. See [Border](#border). |
+| **Command** | a program and its arguments | empty | Runs on each exported file. See [Run a command after the export](#run-a-command-after-the-export). |
 | **Output folder** | **Choose...** | the last folder chosen | Where **Export** writes, at the foot of the menu. See [Where the files go](#where-the-files-go). |
 
 ### A profile from a file
@@ -365,6 +366,47 @@ go stays on the list, in red, until its **×** dismisses it.
 If an edit uses something this computer has not got, such as a
 Subject mask whose model is not downloaded, the file is still written
 without it, and the status line says so.
+
+## Run a command after the export
+
+**Command**, under **After export**, hands each exported file to a
+program of your choice: an uploader, a copy to another machine, or a
+script. For Immich's own command line tool:
+
+```
+immich upload {file}
+```
+
+The command starts once the export is done, and runs once for each file
+it wrote. A file passed over by **If it exists** is not handed on, and
+an export you stop runs no command. In the command:
+
+| Mark | Becomes |
+|---|---|
+| `{file}` | the exported file's full path |
+| `{name}` | its name, with the extension |
+| `{folder}` | the folder it is in |
+
+With none of the three, the path is added at the end. Put double quotes
+around an argument with spaces in it, such as `--album "Trip 2026"`; a
+mark needs none. No shell reads the command, so `~`, `*`, `|`, and `$HOME`
+mean nothing in it: for those, run a script. On Windows, type a program
+that is a `.cmd` file with its ending, such as `immich.cmd`.
+
+**Timeout** ends a run that takes longer than that many minutes: 10
+when empty, 1440 (a day) at most.
+
+The runs are a job on the jobs list, with a **Stop** of its own that
+ends the program and leaves the rest. If the command fails, the exported
+files stay where they are, the other files are still handed on, and the
+status line says what the program said. That text is not written to the
+log, nor is the command. Closing greycard leaves the files not yet
+handed on.
+
+The command is kept in an export preset, and in a queued batch. It is
+saved as typed in greycard's settings, so keep a password or a key in
+the program's own configuration rather than in the command. **Edit in**
+and the command line do not run it.
 
 ## The export queue
 

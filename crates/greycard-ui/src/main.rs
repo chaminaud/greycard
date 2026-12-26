@@ -76,10 +76,10 @@ mod window_fit;
 // The modules with no window in them, in the library beside this
 // binary; named here as they were when they were the binary's own.
 pub(crate) use greycard_ui::{
-    archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
-    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
-    move_frames, naming, outline, placeholder, preset_fit, scrolling, selection, sort, strip, tags,
-    tool_results, wheel, zoom,
+    after_export, archive, carried, collections, cull, delete, display, edit_in, export_menu,
+    export_name, export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import,
+    instance, log, move_frames, naming, outline, placeholder, preset_fit, scrolling, selection,
+    sort, strip, tags, tool_results, wheel, zoom,
 };
 
 // The window's words: `crate::tr!` here as in the library, and the
@@ -913,6 +913,8 @@ impl State {
             work: owners::Work {
                 exporting: None,
                 export_held: Vec::new(),
+                export_commands: Vec::new(),
+                command_stops: Vec::new(),
                 export_gathered: Vec::new(),
                 export_choosing: false,
                 export_checks: 0,

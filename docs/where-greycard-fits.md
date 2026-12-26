@@ -170,7 +170,7 @@ Built, as of 0.15.0:
   you load, 8-bit and 16-bit TIFF, dithered 8-bit files, a caption and
   place in the file, presets, watermark, border, an Overwrite if
   changed that skips what is current, a queue that survives a restart,
-  a headless `--export`.
+  a command run on each file written, a headless `--export`.
 - **Merge.** A bracket to HDR, on a tripod or by hand, frames shot
   turning to a panorama, and a focus stack, each to a linear DNG that edits as a
   raw, with the frames denoised first if asked.

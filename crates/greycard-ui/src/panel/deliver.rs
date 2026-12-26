@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::after_export::Command;
 use crate::tr;
 use greycard_edit::mask::Shape;
 use greycard_edit::retouch::Method as RetouchMethod;
@@ -216,6 +217,8 @@ pub(crate) fn read_sheet(app: &App) -> Sheet {
         border: app.get_export_border(),
         border_width: app.get_export_border_width(),
         border_color: app.get_export_border_color().into(),
+        command: app.get_export_command().into(),
+        command_timeout: app.get_export_command_timeout().into(),
     }
 }
 
@@ -253,6 +256,8 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     app.set_export_border(s.border);
     app.set_export_border_width(s.border_width);
     app.set_export_border_color(s.border_color.as_str().into());
+    app.set_export_command(s.command.as_str().into());
+    app.set_export_command_timeout(s.command_timeout.as_str().into());
     show_embed(app);
 }
 
@@ -2122,6 +2127,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         let noted = note.is_some() || !left_out.is_empty();
                         state.borrow_mut().work.export_one_line = Some((set.clone(), line, noted));
                     }
+                    crate::panel::after_export::written(&mut state.borrow_mut(), &set, &path);
                     crate::panel::history::record_export(
                         &mut state.borrow_mut(),
                         app,
@@ -2209,6 +2215,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // The queue's entry: what is left of it kept, and the next
             // begun unless the set was stopped.
             crate::panel::export_queue::set_done(&mut st, app, &set, &tally, &line);
+            crate::panel::after_export::set_done(&mut st, app, &set);
         }
     }
 }
@@ -2755,6 +2762,7 @@ fn start_set_answered(
         settings,
         preset,
         stems,
+        command,
     } = set;
     // The settings' author and copyright as they stand now, whichever
     // sheet, preset, or queue entry the set was asked from.
@@ -2855,6 +2863,9 @@ fn start_set_answered(
             .enumerate()
             .map(|(i, f)| (set.clone(), i, f.edit.clone())),
     );
+    if let Some(command) = command {
+        crate::panel::after_export::begin(st, &set, command);
+    }
     WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.send(Job::ExportSet {
@@ -2876,6 +2887,8 @@ pub(crate) struct Pending {
     pub(crate) settings: export::Settings,
     pub(crate) preset: Option<String>,
     pub(crate) stems: Vec<String>,
+    /// What is run on each file written, once the set is done.
+    pub(crate) command: Option<Command>,
 }
 
 /// `start_set`, unless the policy is Overwrite and some of the files
@@ -3318,6 +3331,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
                 Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
                 Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
+                Some(crate::jobs::Kind::Command) => {
+                    crate::panel::after_export::stop(&mut state.borrow_mut(), &app, id);
+                }
                 Some(crate::jobs::Kind::Film) => {
                     crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
                 }
@@ -3590,7 +3606,7 @@ pub(crate) enum With {
 }
 
 /// Validate `sheet` before exporting: checks watermark text, ICC profile file,
-/// and subfolder path. Returns `None` if valid.
+/// subfolder path, and the command's timeout. Returns `None` if valid.
 pub(crate) fn sheet_problem(sheet: &Sheet) -> Option<String> {
     let settings = sheet.settings();
     if let Some(Err(e)) = settings.watermark.as_ref().map(|m| m.check()) {
@@ -3600,7 +3616,7 @@ pub(crate) fn sheet_problem(sheet: &Sheet) -> Option<String> {
         tracing::warn!("{e:#}");
         return Some(format!("{e:#}"));
     }
-    sheet.subfolder().err()
+    sheet.subfolder().err().or_else(|| Command::of(sheet).err())
 }
 
 /// Abort an invalid export and report `why` on the status bar. The
@@ -3767,6 +3783,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
     let on_exists = sheet.on_exists();
     let sub = sheet.subfolder().ok().flatten();
     let name = sheet.name.clone();
+    let command = Command::of(sheet).ok().flatten();
     // Only dialog exports enable Ctrl+E ("Export with the last settings").
     if menu.is_none() {
         remember_exported(&state.borrow());
@@ -3783,6 +3800,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             settings,
             preset,
             stems,
+            command,
         };
         start_or_ask(&mut st, app, set, on_exists);
         return;
@@ -3834,6 +3852,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             settings,
             preset,
             stems,
+            command,
         };
         start_or_ask(&mut st, app, set, on_exists);
     };

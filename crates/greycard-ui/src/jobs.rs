@@ -2,7 +2,8 @@
 //! each, behind the top bar's jobs button. Its producers: the export's
 //! sets, a card's import, a Lightroom catalog's write, the merges,
 //! camera match, the archives' copies, the model downloads, the
-//! index's passes, and the masks made for frames not open. Each keeps its own Stop where it has one; the row's
+//! index's passes, the masks made for frames not open, and an export's
+//! command. Each keeps its own Stop where it has one; the row's
 //! reaches it.
 //!
 //! The list is the UI thread's. A producer starts a job, says how far
@@ -63,6 +64,9 @@ pub(crate) enum Kind {
     /// The learned masks of frames not open, made for their pictures
     /// ([`masks_waiting`]).
     Masks,
+    /// An export's command on the files it wrote
+    /// (`panel::after_export`).
+    Command,
 }
 
 /// What a job is of: an export's set, which its row's Stop reaches
@@ -137,6 +141,7 @@ impl Job {
             Of::Work(Kind::Film) => tr!("Downloading film data"),
             Of::Work(Kind::Previews) => tr!("Making local previews"),
             Of::Work(Kind::Masks) => tr!("Finding masks"),
+            Of::Work(Kind::Command) => tr!("Running command"),
         }
     }
 

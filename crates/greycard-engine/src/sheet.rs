@@ -87,6 +87,14 @@ pub struct Sheet {
     /// One of `border::Color::name`.
     #[serde(rename = "export_border_color")]
     pub border_color: String,
+    /// The command the window runs on each file the export wrote, as
+    /// typed; empty for none. It may hold a key, so it is never logged.
+    #[serde(rename = "export_command")]
+    pub command: String,
+    /// The minutes a run of it may take, as typed; empty for the
+    /// command's own default.
+    #[serde(rename = "export_command_timeout")]
+    pub command_timeout: String,
 }
 
 impl Default for Sheet {
@@ -114,6 +122,8 @@ impl Default for Sheet {
             border: false,
             border_width: 5.0,
             border_color: BorderColor::default().name().into(),
+            command: String::new(),
+            command_timeout: String::new(),
         }
     }
 }
@@ -285,6 +295,11 @@ impl Sheet {
             s.border_width = off.border_width;
             s.border_color = off.border_color;
         }
+        s.command = s.command.trim().to_string();
+        s.command_timeout = s.command_timeout.trim().to_string();
+        if s.command.is_empty() {
+            s.command_timeout.clear();
+        }
         match s.mark.as_str() {
             MARK_TEXT => s.mark_image.clear(),
             MARK_IMAGE => {
@@ -305,7 +320,8 @@ impl Sheet {
         s
     }
 
-    /// Whether the two write the same file.
+    /// Whether the two write the same file and hand it to the same
+    /// command.
     pub fn same(&self, other: &Sheet) -> bool {
         self.normalized() == other.normalized()
     }
@@ -840,6 +856,21 @@ mod tests {
                 "The subfolder {yyyy} holds a token; tokens go in Name.".into()
             )
         );
+    }
+
+    /// The command is one of the sheet's choices; its timeout is one
+    /// only with a command to end.
+    #[test]
+    fn a_command_is_part_of_what_a_sheet_asks() {
+        let with = |command: &str, timeout: &str| Sheet {
+            command: command.into(),
+            command_timeout: timeout.into(),
+            ..Sheet::default()
+        };
+        assert!(with(" ", "5").same(&Sheet::default()));
+        assert!(with(" up {file} ", "5 ").same(&with("up {file}", "5")));
+        assert!(!with("up {file}", "").same(&Sheet::default()));
+        assert!(!with("up {file}", "5").same(&with("up {file}", "6")));
     }
 
     #[test]

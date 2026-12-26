@@ -3694,6 +3694,10 @@ export component App inherits Window {
     in-out property <bool> export-border: false;
     in-out property <float> export-border-width: 5;
     in-out property <string> export-border-color: "White";
+    /// The command run on each exported file, and the minutes a run may
+    /// take, both as typed.
+    in-out property <string> export-command: "";
+    in-out property <string> export-command-timeout: "";
     /// Ask the desktop for the watermark's PNG.
     callback export-mark-choose();
     /// The export presets by name, the one chosen (empty for none)
@@ -3732,6 +3736,8 @@ export component App inherits Window {
     changed export-border => { root.export-sheet-changed(); }
     changed export-border-width => { root.export-sheet-changed(); }
     changed export-border-color => { root.export-sheet-changed(); }
+    changed export-command => { root.export-sheet-changed(); }
+    changed export-command-timeout => { root.export-sheet-changed(); }
     // The import sheet: frames from a card into a folder, renamed,
     // verified, backed up and given a preset. Ctrl+Shift+I or the
     // grid's Import button opens it, through Rust, which looks for a
@@ -10072,6 +10078,8 @@ export component App inherits Window {
         export-border <=> root.export-border;
         export-border-width <=> root.export-border-width;
         export-border-color <=> root.export-border-color;
+        export-command <=> root.export-command;
+        export-command-timeout <=> root.export-command-timeout;
         export-mark-choose => { root.export-mark-choose(); }
         export-presets <=> root.export-presets;
         export-preset-labels: root.export-preset-labels;

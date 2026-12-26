@@ -3,6 +3,7 @@
 //! crate can reach them. The binary, `main.rs`, holds the window and
 //! names these at the paths it always has.
 
+pub mod after_export;
 pub mod archive;
 pub mod carried;
 pub mod collections;

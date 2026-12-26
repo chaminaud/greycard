@@ -294,6 +294,9 @@ pub fn plan(
     // still is as saved.
     let (sheet, chosen) =
         remembered.opening_sheet(req.export_preset.as_deref(), req.long_edge, req.on_exists)?;
+    if !sheet.command.trim().is_empty() {
+        tracing::warn!("the export's command runs from the editor alone; it is not run here");
+    }
     let sheet_settings = sheet.settings();
     // A profile file the sheet names that does not serve stops the run
     // before any frame is read, rather than fail each.

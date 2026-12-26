@@ -25,6 +25,10 @@ pub(crate) struct Work {
     /// whichever way they end (begun, canceled, overtaken) it goes,
     /// and with it the hold.
     pub(crate) export_gathered: Vec<(std::sync::Weak<()>, greycard_edit::Edit)>,
+    /// The sets being written whose files go to a command after.
+    pub(crate) export_commands: Vec<crate::panel::after_export::Waiting>,
+    /// The Stop of each command job not yet over, by the job's id.
+    pub(crate) command_stops: Vec<(i32, Arc<std::sync::atomic::AtomicBool>)>,
     /// A folder chooser for an export is up, or the overwrite sheet:
     /// Export waits for the answer.
     pub(crate) export_choosing: bool,
