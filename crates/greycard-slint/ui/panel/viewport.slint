@@ -364,6 +364,21 @@ export component Viewport inherits Rectangle {
         && !root.bare && root.picking == "" && root.placing == ""
         && root.retouch-mode == "" && !root.crop-mode && !root.level-mode
         && root.guide-mode == "";
+    /// The export's border and watermark over the picture (Export): the
+    /// picture's box with its border, and the mark in that box.
+    in property <bool> export-preview;
+    in property <length> export-x;
+    in property <length> export-y;
+    in property <length> export-w;
+    in property <length> export-h;
+    in property <length> export-band;
+    in property <color> export-color;
+    in property <image> export-mark;
+    in property <length> export-mark-x;
+    in property <length> export-mark-y;
+    in property <length> export-mark-w;
+    in property <length> export-mark-h;
+    in property <float> export-mark-opacity;
     in property <length> crop-left;
     // The crop may reach past the picture's edge (`Geometry.past_edge`):
     // each of its eight handles that stands off the picture, by the
@@ -572,6 +587,27 @@ export component Viewport inherits Rectangle {
             height: root.height;
             image-fit: fill;
             source: root.beside;
+        }
+    }
+    // The camera's picture standing in is at a scale of its own.
+    if root.export-preview && !root.placeholder: Rectangle {
+        x: root.export-x;
+        y: root.export-y;
+        width: root.export-w;
+        height: root.export-h;
+        // Half a pixel over the picture, so no seam shows at its edge.
+        if root.export-band > 0px: Rectangle {
+            border-width: root.export-band + 0.5phx;
+            border-color: root.export-color;
+        }
+        if root.export-mark-w > 0px: Image {
+            x: root.export-mark-x;
+            y: root.export-mark-y;
+            width: root.export-mark-w;
+            height: root.export-mark-h;
+            image-fit: fill;
+            source: root.export-mark;
+            opacity: root.export-mark-opacity;
         }
     }
     // Putting the tool down, or picking another, drops a part of a

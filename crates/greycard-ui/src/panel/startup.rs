@@ -1473,6 +1473,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         app.get_view_height().max(1) as u32,
                     );
                     st.develop.crop_mode = app.get_crop_mode();
+                    crate::panel::export_preview::make_room(st, &app);
                     let zoom = effective_zoom(st, vw, vh);
                     // What the view shows, for the worker's next
                     // develop to sharpen first.
@@ -1675,6 +1676,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         }
                     }
                     show_source_shape(st, &app);
+                    crate::panel::export_preview::show(st, &app, frame.size, zoom, (vw, vh));
                     if app.get_crop_mode() {
                         // An aspect held on the panel draws its box,
                         // though the edit and the picture keep theirs
@@ -1871,6 +1873,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         {
                             tracing::warn!("navigator {}: {e}", Path::new(&path).display());
                         }
+                        crate::panel::export_preview::mean_from(&app, picture.as_bytes());
                         // The frame as shown, a peek's too, as the
                         // scopes have it: the navigator keeps one
                         // height whatever its picture's shape, so

@@ -148,6 +148,9 @@ pub(crate) struct Develop {
     /// The mat: a band of the canvas around the fitted picture, by
     /// its key, kept in the settings.
     pub(crate) mat: bool,
+    /// The Export module's border, as a share of the long edge, which
+    /// the fit leaves room for; none elsewhere.
+    pub(crate) export_band: Option<f32>,
     /// The image pixel at the view's center.
     pub(crate) center: (f32, f32),
     /// What the view showed of the picture when the worker was last

@@ -27,8 +27,11 @@ are exported together, as from the menu.
 
 The editing tools and their keys are away here; **D** goes back to
 Develop. **Ctrl+E** exports at once, and **Ctrl+Shift+E** or **F8**
-brings back the right panel when it is hidden. The picture does not
-show the watermark or the border.
+brings back the right panel when it is hidden.
+
+The picture shows the border and the watermark as the file will have
+them, and follows every change. The left panel lists Library's folders
+and collections, so you can open another without leaving Export.
 
 ### Export again at once
 

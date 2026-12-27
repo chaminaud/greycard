@@ -32,4 +32,12 @@ What the sheet read once as it opened (whether a selected frame has an
 Output sharpen) the panel reads again when the selection changes or a
 develop lands.
 
-Left out: the border and the watermark drawn over the picture.
+**The preview.** `panel::export_preview` lays the border and the
+watermark over the picture from the sheet's own `Border` and `Mark`, so
+their size and place are the export's arithmetic. The window draws both
+over the viewport's texture; the picture on the GPU is untouched. The
+fit leaves room for the border. Picture average is the navigator's mean.
+The mark is composited in sRGB, whatever the file's space.
+
+**The left panel** holds Library's lists (`browsing`), and opening a
+folder there stays in Export.

@@ -1122,6 +1122,28 @@ export component App inherits Window {
         root.right-hidden = false;
         root.library-right-set = true;
     }
+    /// The left panel holds Library's lists (the roots, the folders, the
+    /// collections, the queue): in Library, and in Export, which lists
+    /// its frames from the same places.
+    property <bool> browsing: root.workspace == "library" || root.workspace == "export";
+    /// The export's border and watermark over the picture in Export
+    /// (`panel::export_preview`): the picture's box with its border, the
+    /// band, and the mark in that box.
+    in-out property <bool> export-preview-on;
+    in property <length> export-preview-x;
+    in property <length> export-preview-y;
+    in property <length> export-preview-w;
+    in property <length> export-preview-h;
+    in property <length> export-preview-band;
+    in property <color> export-preview-color;
+    in property <image> export-preview-mark;
+    in property <length> export-preview-mark-x;
+    in property <length> export-preview-mark-y;
+    in property <length> export-preview-mark-w;
+    in property <length> export-preview-mark-h;
+    in property <float> export-preview-mark-opacity;
+    /// The picture's mean, for the border's Picture average.
+    in-out property <color> export-picture-mean;
     in-out property <WorkspaceLayout> develop-layout;
     in-out property <WorkspaceLayout> export-layout;
     function swap-folds() {
@@ -1175,7 +1197,7 @@ export component App inherits Window {
         // screen, Library's over its grid, Loupe and Compare alike, and
         // the workspace going away keeps the fold it had. The fold
         // lands at once, as the sections around it appear.
-        let library = root.workspace == "library";
+        let library = root.browsing;
         if (library != root.collapsed-folders-is-library) {
             if (library) {
                 root.collapsed-folders-loupe = root.collapsed-folders;
@@ -2279,8 +2301,8 @@ export component App inherits Window {
         return root.left-order[i];
     }
     pure function left-shown(name: string) -> bool {
-        return name == "folders" ? root.folder-tree-shown && root.workspace == "library"
-            : name == "roots" || name == "collections" || name == "queue" ? root.workspace == "library"
+        return name == "folders" ? root.folder-tree-shown && root.browsing
+            : name == "roots" || name == "collections" || name == "queue" ? root.browsing
             : name == "presets" || name == "snapshots" || name == "history"
                 ? root.workspace == "develop" && !root.frozen
             : false;
@@ -6751,6 +6773,19 @@ export component App inherits Window {
                     mask-body-at(a, b, c) => { return root.mask-body-at(a, b, c); }
                     geo-moving: (root.angle-moving || root.perspective-moving)
                         && root.shown-tab == "Crop" && !root.right-hidden;
+                    export-preview: root.export-preview-on && root.workspace == "export";
+                    export-x: root.export-preview-x;
+                    export-y: root.export-preview-y;
+                    export-w: root.export-preview-w;
+                    export-h: root.export-preview-h;
+                    export-band: root.export-preview-band;
+                    export-color: root.export-preview-color;
+                    export-mark: root.export-preview-mark;
+                    export-mark-x: root.export-preview-mark-x;
+                    export-mark-y: root.export-preview-mark-y;
+                    export-mark-w: root.export-preview-mark-w;
+                    export-mark-h: root.export-preview-mark-h;
+                    export-mark-opacity: root.export-preview-mark-opacity;
                     crop-left: root.crop-left;
                     crop-past-edge: root.geo-past-edge;
                     crop-handles-out: root.crop-handles-out;
@@ -8750,7 +8785,7 @@ export component App inherits Window {
             title: root.workspace == "develop" ? @tr("DEVELOP")
                 : root.workspace == "export" ? @tr("EXPORT") : @tr("LIBRARY");
             // Library's way to a folder, left of the collapse.
-            if root.workspace == "library": left-open := PanelButton {
+            if root.browsing: left-open := PanelButton {
                 quiet: true;
                 // File menu
                 words: @tr("Open folder...");
@@ -8868,7 +8903,7 @@ export component App inherits Window {
                 // it runs its progress under it: the grid covers the
                 // status plate. Ctrl+Shift+I reaches the same sheet.
                 // Library's, over its grid, Loupe and Compare.
-                if root.workspace == "library": VerticalLayout {
+                if root.browsing: VerticalLayout {
                     vertical-stretch: 0;
                     spacing: 2px;
                     padding-left: Theme.space-1;
@@ -8928,7 +8963,7 @@ export component App inherits Window {
                 // stack, so no gap for it at the foot either.
                 if root.left-shown-count() > 0: left-stack := SectionStack {
                     vertical-stretch: 1;
-                    view: root.workspace == "library" ? "library" : "loupe";
+                    view: root.browsing ? "library" : "loupe";
                     count: root.left-order.length;
                     movable: root.left-movable();
                     viewport-x: left-sections-view.absolute-position.x;
@@ -8958,7 +8993,7 @@ export component App inherits Window {
                         resize-dragged(d) => { root.share-drag(d); }
                         resize-evened => { root.share-even(root.share-index(root.left-before(i)), root.share-index(section)); }
                         // The library's roots, with the grid: a row a root.
-                        if section == "roots" && root.workspace == "library": RootsSection {
+                        if section == "roots" && root.browsing: RootsSection {
                             reorderable: left-stack.movable;
                             reorder-started => { left-stack.start(i); }
                             reorder-moved(x, y) => { left-stack.move(x, y); }
@@ -8992,7 +9027,7 @@ export component App inherits Window {
                         // there, not unmade, so the tree keeps its scroll
                         // for the way back.
                         if section == "folders" && root.folder-tree-shown: Rectangle {
-                            property <bool> here: root.workspace == "library";
+                            property <bool> here: root.browsing;
                             visible: self.here;
                             min-height: self.here ? folders-section.min-height : 0px;
                             preferred-height: self.here ? folders-section.preferred-height : 0px;
@@ -9035,7 +9070,7 @@ export component App inherits Window {
                         // The collections, beside the roots and the folders.
                         // Its share of the pane's height (see `share-folders`):
                         // the section's own bounds, its weight, how it lies now.
-                        if section == "collections" && root.workspace == "library": Rectangle {
+                        if section == "collections" && root.browsing: Rectangle {
                             min-height: collections-section.min-height;
                             preferred-height: collections-section.preferred-height;
                             max-height: collections-section.max-height;
@@ -9075,7 +9110,7 @@ export component App inherits Window {
                         // first under the collections, rather than among the
                         // roots, since it is no folder; with nothing to fold,
                         // so folding one never hides the one way into its view.
-                        if section == "queue" && root.workspace == "library": queue-header := QueueHeader {
+                        if section == "queue" && root.browsing: queue-header := QueueHeader {
                             reorderable: left-stack.movable;
                             reorder-started => { left-stack.start(i); }
                             reorder-moved(x, y) => { left-stack.move(x, y); }

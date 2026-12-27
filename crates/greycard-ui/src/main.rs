@@ -1079,6 +1079,7 @@ impl State {
                 fill: false,
                 crop_mode: false,
                 mat: false,
+                export_band: None,
                 center: (0.0, 0.0),
                 seen_told: None,
                 settle_for: None,

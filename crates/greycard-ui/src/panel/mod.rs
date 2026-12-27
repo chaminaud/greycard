@@ -19,6 +19,7 @@ pub(crate) mod drag;
 pub(crate) mod edit;
 pub(crate) mod edit_in;
 pub(crate) mod export_menu;
+pub(crate) mod export_preview;
 pub(crate) mod export_profiles;
 pub(crate) mod export_queue;
 pub(crate) mod film;

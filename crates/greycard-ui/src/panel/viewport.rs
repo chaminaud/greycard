@@ -2130,7 +2130,10 @@ pub(crate) fn show_zoom_prefs(app: &App, remembered: &crate::settings::Settings)
 /// Whether the default view (`zoom == 0`) currently fills the viewport.
 /// Compare view and crop mode always stay on Fit.
 pub(crate) fn fills(st: &State) -> bool {
-    st.develop.fill && compared(st) <= 1 && !st.develop.crop_mode
+    st.develop.fill
+        && compared(st) <= 1
+        && !st.develop.crop_mode
+        && st.develop.export_band.is_none()
 }
 
 /// Reports the glide destination during an active glide so intermediate frames
@@ -2288,10 +2291,22 @@ pub(crate) fn chosen_zoom(st: &State, vw: u32, vh: u32) -> f32 {
 /// The view's cell, matted on one frame alone.
 fn zoom_cell(st: &State, vw: u32, vh: u32) -> (u32, u32) {
     let cell = view_cell(st, vw, vh);
-    if st.develop.mat && tiles_up(st) <= 1 {
+    let cell = if st.develop.mat && tiles_up(st) <= 1 {
         zoom::matted(cell)
     } else {
         cell
+    };
+    // The Export module's border is outside the picture, and the fit
+    // brings both in.
+    match st.develop.export_band {
+        Some(band) => {
+            let (iw, ih) = st.develop.image_size;
+            let (iw, ih) = (iw.max(1) as f32, ih.max(1) as f32);
+            let both = 2.0 * band * iw.max(ih);
+            let less = |room: u32, i: f32| ((room as f32 * i / (i + both)) as u32).max(1);
+            (less(cell.0, iw), less(cell.1, ih))
+        }
+        None => cell,
     }
 }
 

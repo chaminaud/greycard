@@ -2960,6 +2960,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 crop_mode: _,
                 zoom_glide: _,
                 mat: _,
+                export_band: _,
                 center: _,
                 seen_told: _,
                 settle_for: _,
