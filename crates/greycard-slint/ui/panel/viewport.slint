@@ -425,6 +425,10 @@ export component Viewport inherits Rectangle {
     in property <float> send-fraction;
     in property <bool> send-stopping;
     callback send-stop();
+    /// The last send's album as a link, in the send's place once it is
+    /// over; empty for none.
+    in property <string> send-link;
+    callback send-link-open();
     in property <string> placeholder-status;
     /// The plate put away with the panels, by Tab.
     in property <bool> plate-hidden: false;
@@ -2150,11 +2154,13 @@ export component Viewport inherits Rectangle {
     plate := Rectangle {
         visible: !root.plate-hidden
             && (status-text.text != "" || root.busy || root.filling || root.sync-note != ""
-                || root.sending);
+                || root.sending || root.send-link != "");
         x: Theme.space-3 + root.plate-inset;
         y: parent.height - self.height - Theme.space-3;
         width: root.sending
             ? send-stop-text.x + send-stop-text.width + Theme.space-3
+            : root.send-link != ""
+            ? send-link-text.x + send-link-text.width + Theme.space-3
             : status-text.width + 2 * Theme.space-3 + (root.busy || root.filling ? 72px : 0)
                 + (root.sync-note != "" ? sync-text.width + Theme.space-3 : 0);
         // Where the send's part begins: after the words before it.
@@ -2205,6 +2211,23 @@ export component Viewport inherits Rectangle {
             height: 100%;
             TouchArea {
                 clicked => { root.sync-retry(); }
+            }
+        }
+        send-link-text := Text {
+            visible: root.send-link != "" && !root.sending;
+            accessible-role: button;
+            accessible-action-default => { root.send-link-open(); }
+            text: root.send-link;
+            color: Theme.accent;
+            font-size: Theme.font-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            x: plate.send-x;
+            height: 100%;
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                enabled: root.send-link != "" && !root.sending;
+                clicked => { root.send-link-open(); }
             }
         }
         // The send going: its bar over the set, its words, and Stop.

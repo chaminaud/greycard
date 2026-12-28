@@ -115,6 +115,11 @@ pub fn load(path: &Path) -> Accounts {
 /// it so a crash leaves the old file or the new, and on Unix readable
 /// by the owner alone from the moment it is made.
 pub fn save(path: &Path, accounts: &Accounts) -> std::io::Result<()> {
+    write_private(path, accounts)
+}
+
+/// `value` as JSON to `path`, as [`save`] says.
+pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -125,7 +130,7 @@ pub fn save(path: &Path, accounts: &Accounts) -> std::io::Result<()> {
         }
         builder.create(dir)?;
     }
-    let text = serde_json::to_string_pretty(accounts).expect("strings write as JSON");
+    let text = serde_json::to_string_pretty(value).expect("strings write as JSON");
     let part = path.with_extension("json.part");
     // One left by a crash may have been made with other permissions,
     // which an open keeps.

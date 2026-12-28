@@ -34,6 +34,16 @@ impl Form {
         self
     }
 
+    /// A small file held in memory, as the field `name`, sent as
+    /// `file_name`.
+    pub fn small_file(mut self, name: &str, file_name: &str, mime: &str, data: &[u8]) -> Self {
+        self.head
+            .extend_from_slice(file_head(&self.boundary, name, file_name, mime).as_bytes());
+        self.head.extend_from_slice(data);
+        self.head.extend_from_slice(b"\r\n");
+        self
+    }
+
     /// The `Content-Type` header's value.
     pub fn content_type(&self) -> String {
         format!("multipart/form-data; boundary={}", self.boundary)
@@ -50,16 +60,7 @@ impl Form {
         len: u64,
     ) -> (impl Read + use<R>, u64) {
         let mut head = self.head;
-        head.extend_from_slice(
-            format!(
-                "--{}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n\
-                 Content-Type: {mime}\r\n\r\n",
-                self.boundary,
-                quoted(name),
-                quoted(file_name)
-            )
-            .as_bytes(),
-        );
+        head.extend_from_slice(file_head(&self.boundary, name, file_name, mime).as_bytes());
         let tail = format!("\r\n--{}--\r\n", self.boundary).into_bytes();
         let total = head.len() as u64 + len + tail.len() as u64;
         (
@@ -69,6 +70,16 @@ impl Form {
             total,
         )
     }
+}
+
+/// What comes before a file's bytes in the form.
+fn file_head(boundary: &str, name: &str, file_name: &str, mime: &str) -> String {
+    format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n\
+         Content-Type: {mime}\r\n\r\n",
+        quoted(name),
+        quoted(file_name)
+    )
 }
 
 /// A name inside the header's quotes: a quote or a line break in it
@@ -121,6 +132,23 @@ mod tests {
             "--XyZ\r\nContent-Disposition: form-data; name=\"deviceId\"\r\n\r\ngreycard\r\n\
              --XyZ\r\nContent-Disposition: form-data; name=\"assetData\"; filename=\"a%22b.jpg\"\r\n\
              Content-Type: image/jpeg\r\n\r\nJPEGDATA\r\n--XyZ--\r\n"
+        );
+        assert_eq!(len, out.len() as u64);
+    }
+
+    #[test]
+    fn a_small_file_goes_before_the_large_one() {
+        let (mut body, len) = Form::new("B")
+            .small_file("sidecarData", "a.xmp", "application/xml", b"<x/>")
+            .with_file("assetData", "a.jpg", "image/jpeg", &b"J"[..], 1);
+        let mut out = String::new();
+        body.read_to_string(&mut out).unwrap();
+        assert_eq!(
+            out,
+            "--B\r\nContent-Disposition: form-data; name=\"sidecarData\"; filename=\"a.xmp\"\r\n\
+             Content-Type: application/xml\r\n\r\n<x/>\r\n\
+             --B\r\nContent-Disposition: form-data; name=\"assetData\"; filename=\"a.jpg\"\r\n\
+             Content-Type: image/jpeg\r\n\r\nJ\r\n--B--\r\n"
         );
         assert_eq!(len, out.len() as u64);
     }

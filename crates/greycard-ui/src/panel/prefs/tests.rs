@@ -1898,7 +1898,7 @@ fn the_export_rows_are_the_export_sheets_own() {
     use slint::platform::Key;
     let space = || app.get_export_space();
     let round = |wanted: &str| {
-        (0..80).any(|_| {
+        (0..120).any(|_| {
             press(&app, Key::Tab);
             press(&app, Key::RightArrow);
             space() == wanted

@@ -16,6 +16,8 @@ workspace = true
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# What Immich knows a file by.
+sha1.workspace = true
 thiserror.workspace = true
 ureq.workspace = true
 

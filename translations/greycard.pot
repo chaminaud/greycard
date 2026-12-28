@@ -3278,11 +3278,21 @@ msgid "Fill"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid ""
+"Replace puts the new version in its place, in every album it is in, and the "
+"old one in the server's trash:"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over this file:"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over each of these files:"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid "Keep both sends the new version and leaves the old one where it is."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
@@ -7678,6 +7688,20 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} was sent to {account} before"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{n} file was sent to {account} before"
+msgid_plural "{n} files were sent to {account} before"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{title}: replace?"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already"
 msgstr ""
 
@@ -9915,6 +9939,22 @@ msgid "not sent: the account {name} is gone"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking what is there..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing the old versions..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
 msgid "{account}: filing into {album}..."
 msgstr ""
 
@@ -9939,6 +9979,14 @@ msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "Open {album}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{album} is open in the browser"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/send.rs
 msgid "stopping the send... the window closes once what went is filed"
@@ -9976,6 +10024,14 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/send.rs
 msgid "; {n} failed, {file} first: {why}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} replaced"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} not replaced, {file} first: {why}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/sort.rs

@@ -3478,6 +3478,13 @@ msgctxt "zoom"
 msgid "Fill"
 msgstr "채움"
 
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid ""
+"Replace puts the new version in its place, in every album it is in, and the "
+"old one in the server's trash:"
+msgstr "바꾸기는 이전 버전이 있는 모든 앨범에서 그 자리에 새 버전을 넣고, 이전 버전을 서버의 휴지통으로 옮깁니다:"
+
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over this file:"
 msgstr "'덮어쓰기'는 다음 파일을 덮어씁니다:"
@@ -3485,6 +3492,11 @@ msgstr "'덮어쓰기'는 다음 파일을 덮어씁니다:"
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over each of these files:"
 msgstr "'덮어쓰기'는 다음 파일을 각각 덮어씁니다:"
+
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid "Keep both sends the new version and leaves the old one where it is."
+msgstr "모두 유지는 새 버전을 보내고 이전 버전은 그대로 둡니다."
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Keep both writes each beside the one there, under the next free name."
@@ -8151,6 +8163,22 @@ msgid "exporting {n} frame..."
 msgid_plural "exporting {n} frames..."
 msgstr[0] "사진 {n}장 내보내는 중..."
 
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} was sent to {account} before"
+msgstr "{name}은(는) 이전에 {account}(으)로 보냈습니다"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{n} file was sent to {account} before"
+msgid_plural "{n} files were sent to {account} before"
+msgstr[0] "{n}개 파일을 이전에 {account}(으)로 보냈습니다"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{title}: replace?"
+msgstr "{title}: 바꾸시겠습니까?"
+
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already"
 msgstr "{name}이(가) 이미 있습니다"
@@ -10609,6 +10637,26 @@ msgstr[0] "연결됨: 앨범 {n}개"
 msgid "not sent: the account {name} is gone"
 msgstr "보내지 않음: 계정 {name}이(가) 없습니다"
 
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking what is there..."
+msgstr "{account}: 이미 있는 파일 확인 중..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking..."
+msgstr "{account}: 확인 중..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing the old versions..."
+msgstr "{account}: 이전 버전을 바꾸는 중..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing..."
+msgstr "{account}: 바꾸는 중..."
+
 #: crates/greycard-ui/src/panel/send.rs
 msgid "{account}: filing into {album}..."
 msgstr "{account}: {album}에 넣는 중..."
@@ -10633,6 +10681,16 @@ msgstr "{account} {i}/{n}, {percent}%"
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] " (+{n}세트)"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "Open {album}"
+msgstr "{album} 열기"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{album} is open in the browser"
+msgstr "브라우저에서 {album}을(를) 열었습니다"
 
 #: crates/greycard-ui/src/panel/send.rs
 msgid "stopping the send... the window closes once what went is filed"
@@ -10668,6 +10726,16 @@ msgstr " ({n}개는 이미 있음)"
 #: crates/greycard-ui/src/panel/send.rs
 msgid "; {n} failed, {file} first: {why}"
 msgstr "; {n}개 실패, 처음은 {file}: {why}"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} replaced"
+msgstr "; {n}개 바꿈"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} not replaced, {file} first: {why}"
+msgstr "; {n}개 바꾸지 못함, 처음은 {file}: {why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

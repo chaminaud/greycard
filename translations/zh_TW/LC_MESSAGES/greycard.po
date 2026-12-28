@@ -3465,6 +3465,13 @@ msgctxt "zoom"
 msgid "Fill"
 msgstr "填滿視窗"
 
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid ""
+"Replace puts the new version in its place, in every album it is in, and the "
+"old one in the server's trash:"
+msgstr "「取代」會在舊版本所在的每個相簿中以新版本取代它，並將舊版本移到伺服器的垃圾桶："
+
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over this file:"
 msgstr "「覆寫」會覆寫此檔案："
@@ -3472,6 +3479,11 @@ msgstr "「覆寫」會覆寫此檔案："
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over each of these files:"
 msgstr "「覆寫」會覆寫以下每個檔案："
+
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid "Keep both sends the new version and leaves the old one where it is."
+msgstr "「保留兩者」會傳送新版本，舊版本保持原樣。"
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Keep both writes each beside the one there, under the next free name."
@@ -8039,6 +8051,22 @@ msgid "exporting {n} frame..."
 msgid_plural "exporting {n} frames..."
 msgstr[0] "正在匯出 {n} 張相片..."
 
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} was sent to {account} before"
+msgstr "{name} 之前已傳送到 {account}"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{n} file was sent to {account} before"
+msgid_plural "{n} files were sent to {account} before"
+msgstr[0] "{n} 個檔案之前已傳送到 {account}"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{title}: replace?"
+msgstr "{title}：取代？"
+
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already"
 msgstr "{name} 已存在"
@@ -10446,6 +10474,26 @@ msgstr[0] "已連線：{n} 個相簿"
 msgid "not sent: the account {name} is gone"
 msgstr "未傳送：帳號 {name} 已不存在"
 
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking what is there..."
+msgstr "{account}：正在檢查已有的檔案..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking..."
+msgstr "{account}：正在檢查..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing the old versions..."
+msgstr "{account}：正在取代舊版本..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing..."
+msgstr "{account}：正在取代..."
+
 #: crates/greycard-ui/src/panel/send.rs
 msgid "{account}: filing into {album}..."
 msgstr "{account}：正在歸入 {album}..."
@@ -10470,6 +10518,16 @@ msgstr "{account} {i}/{n}，{percent}%"
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] "（+{n} 組）"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "Open {album}"
+msgstr "開啟 {album}"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{album} is open in the browser"
+msgstr "已在瀏覽器中開啟 {album}"
 
 #: crates/greycard-ui/src/panel/send.rs
 msgid "stopping the send... the window closes once what went is filed"
@@ -10505,6 +10563,16 @@ msgstr "（{n} 個已存在）"
 #: crates/greycard-ui/src/panel/send.rs
 msgid "; {n} failed, {file} first: {why}"
 msgstr "；{n} 個失敗，首個為 {file}：{why}"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} replaced"
+msgstr "；已取代 {n} 個"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} not replaced, {file} first: {why}"
+msgstr "；{n} 個未取代，首個為 {file}：{why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

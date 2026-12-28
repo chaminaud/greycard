@@ -3,28 +3,36 @@
 //!
 //! Through Immich's REST API with an API key (`x-api-key`), made under
 //! Account Settings > API Keys. The key needs `asset.upload`,
-//! `album.read`, `album.create` and `albumAsset.create`, or all.
+//! `album.read`, `album.create` and `albumAsset.create`, and to replace
+//! a version sent before `asset.copy` and `asset.delete`, or all.
 //!
 //! - `GET /api/albums` lists the albums, and checks the key.
+//! - `POST /api/assets/bulk-upload-check` says by their SHA-1 which
+//!   files the server has, so those are not sent.
 //! - `POST /api/assets`, a multipart form, sends one file. The answer's
 //!   `status` is `created` or `duplicate`; a duplicate (the server has
 //!   a file of that content already) still has an id, and is filed.
 //! - `PUT /api/albums/{id}/assets` files the ids sent into an album;
 //!   `POST /api/albums` makes one, with them in it.
+//! - `PUT /api/assets/copy` gives a new file the albums, shared links,
+//!   stack and favorite of the version it replaces, and
+//!   `DELETE /api/assets` puts that version in the server's trash.
 //!
 //! The files go one at a time and are filed once all have gone, so a
 //! set stopped or failing halfway still files what went.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
 
 use crate::multipart::{Form, mime_of};
 use crate::transport::{Answer, Body, Http, Method, Transport};
 use crate::{
-    Config, Destination, Error, Field, FieldKind, Plugin, Report, Result, Run, Step, Target,
-    name_of,
+    Config, Destination, Earlier, Error, Field, FieldKind, Item, Plugin, Report, Result, Run, Step,
+    Target, Went, name_of,
 };
 
 /// The plugin.
@@ -61,6 +69,10 @@ impl Plugin for Immich {
         &FIELDS
     }
 
+    fn replaces(&self) -> bool {
+        true
+    }
+
     fn targets(&self, config: &Config) -> Result<Vec<Target>> {
         Client::new(self, config, &Http::default())?.albums()
     }
@@ -69,7 +81,7 @@ impl Plugin for Immich {
         &self,
         config: &Config,
         to: &Destination,
-        files: &[PathBuf],
+        files: &[Item],
         step: &mut dyn FnMut(Step),
         run: &Arc<Run>,
     ) -> Result<Report> {
@@ -131,6 +143,56 @@ fn refusal(answer: &Answer) -> Error {
     }
 }
 
+/// How many files the server is asked about in one call.
+const ASKED_AT_ONCE: usize = 1000;
+
+/// A file's SHA-1, in hex, read through once; [`Error::Canceled`] when
+/// `run` is stopped meanwhile.
+fn sha1_of(path: &Path, run: &Run) -> Result<String> {
+    use std::io::Read;
+    let file_err = |source| Error::File {
+        path: path.to_path_buf(),
+        source,
+    };
+    let mut file = std::fs::File::open(path).map_err(file_err)?;
+    let mut hash = Sha1::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        if run.stopped() {
+            return Err(Error::Canceled);
+        }
+        match file.read(&mut buf).map_err(file_err)? {
+            0 => return Ok(format!("{:x}", hash.finalize())),
+            n => hash.update(&buf[..n]),
+        }
+    }
+}
+
+/// An XMP sidecar that says `description` and nothing else: Immich
+/// reads it over the file's own words, and the file stays as exported.
+fn description_xmp(description: &str) -> String {
+    let words = description
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n \
+         <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  \
+         <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n   \
+         <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{words}</rdf:li></rdf:Alt></dc:description>\n  \
+         </rdf:Description>\n \
+         </rdf:RDF>\n\
+         </x:xmpmeta>\n"
+    )
+}
+
+/// A file the server has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Has {
+    id: String,
+    trashed: bool,
+}
+
 /// The server, under one setup, through one transport.
 pub struct Client<'a> {
     root: String,
@@ -162,6 +224,30 @@ impl<'a> Client<'a> {
         body: Body,
         run: Option<&Arc<Run>>,
     ) -> Result<Value> {
+        let answer = self.ask(method, path, body, run)?;
+        serde_json::from_str(&answer.body).map_err(|_| {
+            // A web page where the API should be: a proxy's, or the
+            // address of something else.
+            Error::Answer(format!(
+                "{}{path} did not answer as Immich does (HTTP {})",
+                self.root, answer.status
+            ))
+        })
+    }
+
+    /// A call whose answer says nothing but that it was done.
+    fn done(&self, method: Method, path: &str, body: Value) -> Result<()> {
+        self.ask(method, path, Body::Json(body), None).map(|_| ())
+    }
+
+    /// A call's answer, when it is no refusal.
+    fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        run: Option<&Arc<Run>>,
+    ) -> Result<Answer> {
         let url = format!("{}{path}", self.root);
         let headers = [
             ("x-api-key", self.key.as_str()),
@@ -174,14 +260,7 @@ impl<'a> Client<'a> {
         if !(200..300).contains(&answer.status) {
             return Err(refusal(&answer));
         }
-        serde_json::from_str(&answer.body).map_err(|_| {
-            // A web page where the API should be: a proxy's, or the
-            // address of something else.
-            Error::Answer(format!(
-                "{url} did not answer as Immich does (HTTP {})",
-                answer.status
-            ))
-        })
+        Ok(answer)
     }
 
     /// The albums, by name.
@@ -205,8 +284,57 @@ impl<'a> Client<'a> {
         Ok(albums)
     }
 
+    /// Which files of these SHA-1s the server has, by the SHA-1.
+    fn having(&self, sums: &[&str]) -> Result<HashMap<String, Has>> {
+        let mut had = HashMap::new();
+        for sums in sums.chunks(ASKED_AT_ONCE) {
+            let assets: Vec<Value> = sums
+                .iter()
+                .map(|s| json!({ "id": s, "checksum": s }))
+                .collect();
+            let v = self.call(
+                Method::Post,
+                "/assets/bulk-upload-check",
+                Body::Json(json!({ "assets": assets })),
+            )?;
+            let results = v
+                .get("results")
+                .and_then(Value::as_array)
+                .ok_or_else(|| Error::Answer("the check of the files has no results".into()))?;
+            had.extend(results.iter().filter_map(|r| {
+                // Only a duplicate has an asset.
+                Some((
+                    r.get("id")?.as_str()?.to_string(),
+                    Has {
+                        id: r.get("assetId")?.as_str()?.to_string(),
+                        trashed: r.get("isTrashed").and_then(Value::as_bool) == Some(true),
+                    },
+                ))
+            }));
+        }
+        Ok(had)
+    }
+
+    /// Put the asset `new` in the place of `old`: in its albums, shared
+    /// links and stack, a favorite if it was, and `old` in the server's
+    /// trash. `old` goes only once `new` has all that.
+    fn replace(&self, old: &str, new: &str) -> Result<()> {
+        // Not its sidecar: the new file brings its own words.
+        self.done(
+            Method::Put,
+            "/assets/copy",
+            json!({ "sourceId": old, "targetId": new, "sidecar": false }),
+        )?;
+        self.done(
+            Method::Delete,
+            "/assets",
+            json!({ "ids": [old], "force": false }),
+        )
+    }
+
     /// Send one file; its asset's id and whether the server had it.
-    fn upload(&self, path: &std::path::Path, run: &Arc<Run>) -> Result<(String, bool)> {
+    fn upload(&self, item: &Item, run: &Arc<Run>) -> Result<(String, bool)> {
+        let path = item.path.as_path();
         let file_err = |source| Error::File {
             path: path.to_path_buf(),
             source,
@@ -229,12 +357,20 @@ impl<'a> Client<'a> {
                 .unwrap_or(0),
             std::process::id()
         );
-        let form = Form::new(boundary)
+        let mut form = Form::new(boundary)
             .text("deviceAssetId", &device_asset)
             .text("deviceId", DEVICE)
             .text("fileCreatedAt", &when)
             .text("fileModifiedAt", &when)
             .text("filename", &name);
+        if let Some(words) = &item.description {
+            form = form.small_file(
+                "sidecarData",
+                &format!("{name}.xmp"),
+                "application/xml",
+                description_xmp(words).as_bytes(),
+            );
+        }
         let content_type = form.content_type();
         let (reader, len) = form.with_file("assetData", &name, mime_of(path), file, meta.len());
         let started = std::time::Instant::now();
@@ -305,7 +441,7 @@ impl<'a> Client<'a> {
     pub fn send(
         &self,
         to: &Destination,
-        files: &[PathBuf],
+        files: &[Item],
         step: &mut dyn FnMut(Step),
         run: &Arc<Run>,
     ) -> Result<Report> {
@@ -325,26 +461,77 @@ impl<'a> Client<'a> {
             }
         };
         let mut report = Report::default();
-        let mut ids = Vec::new();
-        for (index, path) in files.iter().enumerate() {
+        step(Step::Checking);
+        let mut sums: Vec<Result<String>> = Vec::new();
+        for item in files {
+            match sha1_of(&item.path, run) {
+                Err(Error::Canceled) => {
+                    report.canceled = true;
+                    return Ok(report);
+                }
+                sum => sums.push(sum),
+            }
+        }
+        // The versions to be replaced are asked about too: one the user
+        // has deleted since, or that is no longer the file we sent, is
+        // left alone.
+        let mut asked: Vec<&str> = sums
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .chain(
+                files
+                    .iter()
+                    .filter_map(|f| f.replaces.as_ref())
+                    .map(|e| e.sha1.as_str()),
+            )
+            .collect();
+        asked.sort_unstable();
+        asked.dedup();
+        let had = match self.having(&asked) {
+            Ok(had) => Some(had),
+            // Gone, or the key refused: so would every file be.
+            Err(e @ (Error::Transport(_) | Error::Setup(_))) => return Err(e),
+            // A server without the check still says so of each file as
+            // it gets it.
+            Err(e) => {
+                log::warn!("immich: could not ask which files are there: {e}; sending them all");
+                None
+            }
+        };
+        let has = |sum: &str| had.as_ref().and_then(|h| h.get(sum));
+        for (index, (item, sum)) in files.iter().zip(sums).enumerate() {
             if run.stopped() {
                 report.canceled = true;
                 break;
             }
-            let name = name_of(path);
+            let name = name_of(&item.path);
             step(Step::Sending {
                 index,
                 total: files.len(),
                 name: name.clone(),
             });
-            match self.upload(path, run) {
-                Ok((id, duplicate)) => {
+            let went = sum.and_then(|sum| match has(&sum) {
+                // Filed, it would show in no album.
+                Some(h) if h.trashed => Err(Error::Refused(
+                    "it is in Immich's trash: restore it there".into(),
+                )),
+                Some(h) => {
+                    log::info!("immich: {name} there already, not sent");
+                    Ok((h.id.clone(), true, sum))
+                }
+                None => self
+                    .upload(item, run)
+                    .map(|(id, duplicate)| (id, duplicate, sum)),
+            });
+            match went {
+                Ok((id, duplicate, sha1)) => {
                     if duplicate {
                         report.duplicates += 1;
                     } else {
                         report.sent += 1;
                     }
-                    ids.push(id);
+                    report.went.push(Went { index, id, sha1 });
                 }
                 // Stopped in the middle of a file: whether the server
                 // kept it is unknown, so it is counted neither way.
@@ -355,7 +542,7 @@ impl<'a> Client<'a> {
                 // A server that is not there, a connection that stalled,
                 // or a key refused, fails every file after this one
                 // alike: the send stops, filing what went before it.
-                Err(e @ (Error::Transport(_) | Error::Setup(_))) if ids.is_empty() => {
+                Err(e @ (Error::Transport(_) | Error::Setup(_))) if report.went.is_empty() => {
                     return Err(e);
                 }
                 Err(e @ (Error::Transport(_) | Error::Setup(_))) => {
@@ -368,27 +555,84 @@ impl<'a> Client<'a> {
                 }
             }
         }
+        let ids: Vec<String> = report.went.iter().map(|w| w.id.clone()).collect();
         if let Some((id, name)) = album
             && !ids.is_empty()
         {
             step(Step::Filing {
                 album: name.clone(),
             });
-            match id {
-                Some(id) => self.file_into(&id, &ids)?,
-                None => {
-                    self.make_album(&name, &ids)?;
-                    report.made = true;
+            let id = match id {
+                Some(id) => {
+                    self.file_into(&id, &ids)?;
+                    id
                 }
-            }
+                None => {
+                    report.made = true;
+                    self.make_album(&name, &ids)?
+                }
+            };
             log::info!(
                 "immich: {} filed into {}the album {name}",
                 ids.len(),
                 if report.made { "the new " } else { "" }
             );
             report.album = Some(name);
+            report.link = Some(self.album_page(&id));
+            report.album_id = Some(id);
+        }
+        let replacing: Vec<(&Item, &Earlier, String)> = report
+            .went
+            .iter()
+            .filter_map(|w| {
+                let item = &files[w.index];
+                Some((item, item.replaces.as_ref()?, w.id.clone()))
+            })
+            // Never a file of this very send, unchanged or gone back to.
+            .filter(|(_, old, _)| !ids.contains(&old.id))
+            .collect();
+        if !replacing.is_empty() {
+            step(Step::Replacing);
+        }
+        for (item, old, new) in replacing {
+            let name = name_of(&item.path);
+            let there = match &had {
+                Some(_) => has(&old.sha1).is_some_and(|h| h.id == old.id && !h.trashed),
+                None => {
+                    report.unreplaced.push((
+                        name,
+                        "the server could not say whether the version sent before is there".into(),
+                    ));
+                    continue;
+                }
+            };
+            if !there {
+                log::info!("immich: {name}: the version sent before is gone; nothing to replace");
+                continue;
+            }
+            match self.replace(&old.id, &new) {
+                Ok(()) => {
+                    log::info!("immich: {name} took the place of the version sent before");
+                    report.replaced += 1;
+                }
+                Err(e) => {
+                    log::warn!("immich: {name} not put in the place of the one before: {e}");
+                    let every = matches!(e, Error::Transport(_) | Error::Setup(_));
+                    report.unreplaced.push((name, e.to_string()));
+                    // As with the files: the rest would fail alike.
+                    if every {
+                        break;
+                    }
+                }
+            }
         }
         Ok(report)
+    }
+
+    /// An album's page in Immich's web app.
+    fn album_page(&self, id: &str) -> String {
+        let web = self.root.strip_suffix("/api").unwrap_or(&self.root);
+        format!("{web}/albums/{id}")
     }
 }
 
@@ -404,6 +648,12 @@ mod tests {
     struct Fake {
         answers: Mutex<Vec<Answer>>,
         asked: Mutex<Vec<(Method, String, String)>>,
+        /// What it has, asked by SHA-1: the SHA-1, the id, and whether
+        /// it is in the trash. The asking is counted apart.
+        has: Vec<(String, &'static str, bool)>,
+        checks: Mutex<usize>,
+        /// No check: a server from before there was one.
+        old: bool,
     }
 
     impl Fake {
@@ -446,6 +696,35 @@ mod tests {
                     s
                 }
             };
+            if url.ends_with("/bulk-upload-check") {
+                *self.checks.lock().unwrap() += 1;
+                if self.old {
+                    return Ok(Answer {
+                        status: 404,
+                        body: String::new(),
+                    });
+                }
+                let v: Value = serde_json::from_str(&body).unwrap();
+                let results: Vec<Value> = v["assets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| {
+                        let sum = a["checksum"].as_str().unwrap();
+                        match self.has.iter().find(|(s, _, _)| s == sum) {
+                            Some((_, id, trashed)) => json!({
+                                "id": a["id"], "action": "reject", "reason": "duplicate",
+                                "assetId": id, "isTrashed": trashed
+                            }),
+                            None => json!({ "id": a["id"], "action": "accept" }),
+                        }
+                    })
+                    .collect();
+                return Ok(Answer {
+                    status: 200,
+                    body: json!({ "results": results }).to_string(),
+                });
+            }
             self.asked
                 .lock()
                 .unwrap()
@@ -466,7 +745,7 @@ mod tests {
             .collect()
     }
 
-    fn files(n: usize) -> (PathBuf, Vec<PathBuf>) {
+    fn files(n: usize) -> (std::path::PathBuf, Vec<Item>) {
         let dir = std::env::temp_dir().join(format!(
             "greycard-immich-{}-{n}-{:?}",
             std::process::id(),
@@ -478,10 +757,200 @@ mod tests {
             .map(|i| {
                 let p = dir.join(format!("f{i}.jpg"));
                 std::fs::write(&p, format!("picture {i}")).unwrap();
-                p
+                p.into()
             })
             .collect();
         (dir, files)
+    }
+
+    /// The SHA-1 of the file `files` makes at `i`.
+    fn sum(i: usize) -> String {
+        format!("{:x}", Sha1::digest(format!("picture {i}")))
+    }
+
+    fn went(index: usize, id: &str) -> Went {
+        Went {
+            index,
+            id: id.into(),
+            sha1: sum(index),
+        }
+    }
+
+    fn trip() -> Destination {
+        Destination::Existing {
+            id: "alb".into(),
+            name: "Trip".into(),
+        }
+    }
+
+    #[test]
+    fn a_files_sha1_is_the_published_one() {
+        let dir = std::env::temp_dir().join(format!("greycard-sha1-{}", std::process::id()));
+        std::fs::write(&dir, b"abc").unwrap();
+        assert_eq!(
+            sha1_of(&dir, &Run::new()).unwrap(),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        std::fs::remove_file(&dir).unwrap();
+    }
+
+    /// A file the server has by its SHA-1 is not sent, and is filed;
+    /// one in its trash is said, since no album would show it.
+    #[test]
+    fn a_file_the_server_has_is_filed_and_not_sent() {
+        let (dir, files) = files(3);
+        let fake = Fake {
+            has: vec![(sum(0), "x0", false), (sum(2), "x2", true)],
+            ..Fake::answering(&[(201, r#"{"id":"x1","status":"created"}"#), (200, "[]")])
+        };
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        let r = c.send(&trip(), &files, &mut |_| {}, &Run::new()).unwrap();
+        assert_eq!((r.sent, r.duplicates), (1, 1));
+        assert_eq!(r.failed.len(), 1);
+        assert_eq!(r.failed[0].0, "f2.jpg");
+        assert!(r.failed[0].1.contains("trash"));
+        let asked = fake.asked();
+        assert_eq!(asked.len(), 2, "one upload and the filing");
+        assert!(asked[0].2.contains("picture 1"));
+        assert_eq!(asked[1].2, r#"{"ids":["x0","x1"]}"#);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A title for a file with no caption goes beside it as a sidecar,
+    /// escaped; a file with none has no sidecar.
+    #[test]
+    fn a_description_goes_as_a_sidecar() {
+        let (dir, mut files) = files(2);
+        files[0].description = Some("Salt & <light>".into());
+        let fake = Fake::answering(&[
+            (201, r#"{"id":"x1","status":"created"}"#),
+            (201, r#"{"id":"x2","status":"created"}"#),
+        ]);
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        c.send(&Destination::Nowhere, &files, &mut |_| {}, &Run::new())
+            .unwrap();
+        let asked = fake.asked();
+        assert!(
+            asked[0]
+                .2
+                .contains("name=\"sidecarData\"; filename=\"f0.jpg.xmp\"")
+        );
+        assert!(asked[0].2.contains(">Salt &amp; &lt;light&gt;</rdf:li>"));
+        assert!(!asked[1].2.contains("sidecarData"));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    fn replacing(item: &mut Item, id: &str, sha1: &str) {
+        item.replaces = Some(Earlier {
+            id: id.into(),
+            sha1: sha1.into(),
+        });
+    }
+
+    /// The new version takes the old one's place, and only then does
+    /// the old go to the trash. One the user deleted, and an asset that
+    /// is no longer the file we sent, are left alone.
+    #[test]
+    fn a_new_version_replaces_only_what_was_sent() {
+        let (dir, mut files) = files(3);
+        replacing(&mut files[0], "old0", "s0");
+        replacing(&mut files[1], "old1", "s1");
+        replacing(&mut files[2], "old2", "s2");
+        let fake = Fake {
+            has: vec![
+                ("s0".into(), "old0", false),
+                ("s1".into(), "old1", true),
+                ("s2".into(), "another", false),
+            ],
+            ..Fake::answering(&[
+                (201, r#"{"id":"x0","status":"created"}"#),
+                (201, r#"{"id":"x1","status":"created"}"#),
+                (201, r#"{"id":"x2","status":"created"}"#),
+                (200, "[]"),
+                (204, ""),
+                (204, ""),
+            ])
+        };
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        let r = c.send(&trip(), &files, &mut |_| {}, &Run::new()).unwrap();
+        assert_eq!((r.sent, r.replaced), (3, 1));
+        assert!(r.unreplaced.is_empty());
+        let asked = fake.asked();
+        assert_eq!(asked.len(), 6);
+        assert_eq!(asked[4].0, Method::Put);
+        assert_eq!(asked[4].1, "http://nas:2283/api/assets/copy");
+        let copy: Value = serde_json::from_str(&asked[4].2).unwrap();
+        assert_eq!(
+            copy,
+            json!({ "sourceId": "old0", "targetId": "x0", "sidecar": false })
+        );
+        assert_eq!(asked[5].0, Method::Delete);
+        assert_eq!(asked[5].1, "http://nas:2283/api/assets");
+        let gone: Value = serde_json::from_str(&asked[5].2).unwrap();
+        assert_eq!(gone, json!({ "ids": ["old0"], "force": false }));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A key that may not copy: both versions stay, nothing is deleted,
+    /// and it is said once rather than tried for each file.
+    #[test]
+    fn a_version_that_cannot_be_replaced_stays() {
+        let (dir, mut files) = files(2);
+        replacing(&mut files[0], "old0", "s0");
+        replacing(&mut files[1], "old1", "s1");
+        let fake = Fake {
+            has: vec![("s0".into(), "old0", false), ("s1".into(), "old1", false)],
+            ..Fake::answering(&[
+                (201, r#"{"id":"x0","status":"created"}"#),
+                (201, r#"{"id":"x1","status":"created"}"#),
+                (200, "[]"),
+                (
+                    403,
+                    r#"{"message":"Missing required permission: asset.copy"}"#,
+                ),
+            ])
+        };
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        let r = c.send(&trip(), &files, &mut |_| {}, &Run::new()).unwrap();
+        assert_eq!((r.sent, r.replaced), (2, 0));
+        assert_eq!(r.unreplaced.len(), 1);
+        assert!(r.unreplaced[0].1.contains("asset.copy"));
+        assert!(fake.asked().iter().all(|a| a.0 != Method::Delete));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Exported again and come out the same: the file sent before is
+    /// this one, and stays.
+    #[test]
+    fn an_unchanged_file_replaces_nothing() {
+        let (dir, mut files) = files(1);
+        replacing(&mut files[0], "x0", &sum(0));
+        let fake = Fake {
+            has: vec![(sum(0), "x0", false)],
+            ..Fake::answering(&[(200, "[]")])
+        };
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        let r = c.send(&trip(), &files, &mut |_| {}, &Run::new()).unwrap();
+        assert_eq!((r.duplicates, r.replaced), (1, 0));
+        assert_eq!(fake.asked().len(), 1, "the filing alone");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A server with no check is sent every file, and nothing on it is
+    /// deleted, since it cannot say what is there.
+    #[test]
+    fn a_server_without_the_check_is_sent_everything() {
+        let (dir, mut files) = files(1);
+        replacing(&mut files[0], "old0", "s0");
+        let fake = Fake {
+            old: true,
+            ..Fake::answering(&[(201, r#"{"id":"x0","status":"created"}"#), (200, "[]")])
+        };
+        let c = Client::new(&Immich, &config(), &fake).unwrap();
+        let r = c.send(&trip(), &files, &mut |_| {}, &Run::new()).unwrap();
+        assert_eq!((r.sent, r.unreplaced.len()), (1, 1));
+        assert_eq!(fake.asked().len(), 2);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]
@@ -570,9 +1039,13 @@ mod tests {
                 sent: 1,
                 duplicates: 1,
                 album: Some("Trip".into()),
+                album_id: Some("alb".into()),
+                link: Some("http://nas:2283/albums/alb".into()),
+                went: vec![went(0, "x1"), went(1, "x2")],
                 ..Report::default()
             }
         );
+        assert_eq!(*fake.checks.lock().unwrap(), 1);
         let asked = fake.asked();
         assert_eq!(asked[0].1, "http://nas:2283/api/assets");
         assert!(asked[0].2.contains("name=\"deviceId\"\r\n\r\ngreycard\r\n"));

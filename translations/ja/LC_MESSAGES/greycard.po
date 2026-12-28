@@ -3481,6 +3481,13 @@ msgctxt "zoom"
 msgid "Fill"
 msgstr "全面"
 
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid ""
+"Replace puts the new version in its place, in every album it is in, and the "
+"old one in the server's trash:"
+msgstr "「置き換え」は、新しいバージョンを古いものが入っているすべてのアルバムでその場所に置き、古いものをサーバーのゴミ箱に移します："
+
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over this file:"
 msgstr "「上書き」は次のファイルを上書きします："
@@ -3488,6 +3495,11 @@ msgstr "「上書き」は次のファイルを上書きします："
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over each of these files:"
 msgstr "「上書き」は次の各ファイルを上書きします："
+
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid "Keep both sends the new version and leaves the old one where it is."
+msgstr "「両方を残す」は、新しいバージョンを送信し、古いものはそのまま残します。"
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Keep both writes each beside the one there, under the next free name."
@@ -8161,6 +8173,22 @@ msgid "exporting {n} frame..."
 msgid_plural "exporting {n} frames..."
 msgstr[0] "{n}枚を書き出し中..."
 
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} was sent to {account} before"
+msgstr "{name} は以前 {account} に送信されています"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{n} file was sent to {account} before"
+msgid_plural "{n} files were sent to {account} before"
+msgstr[0] "{n} 件は以前 {account} に送信されています"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{title}: replace?"
+msgstr "{title}：置き換えますか？"
+
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already"
 msgstr "{name}は既にあります"
@@ -10631,6 +10659,26 @@ msgstr[0] "接続しました：アルバム {n} 件"
 msgid "not sent: the account {name} is gone"
 msgstr "送信していません：アカウント {name} がありません"
 
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking what is there..."
+msgstr "{account}：既存のファイルを確認中..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking..."
+msgstr "{account}：確認中..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing the old versions..."
+msgstr "{account}：古いバージョンを置き換え中..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing..."
+msgstr "{account}：置き換え中..."
+
 #: crates/greycard-ui/src/panel/send.rs
 msgid "{account}: filing into {album}..."
 msgstr "{account}：{album} に整理中..."
@@ -10655,6 +10703,16 @@ msgstr "{account} {i}/{n}、{percent} %"
 msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] "（+{n} セット）"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "Open {album}"
+msgstr "{album} を開く"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{album} is open in the browser"
+msgstr "ブラウザーで {album} を開きました"
 
 #: crates/greycard-ui/src/panel/send.rs
 msgid "stopping the send... the window closes once what went is filed"
@@ -10690,6 +10748,16 @@ msgstr "（{n} 件は既存）"
 #: crates/greycard-ui/src/panel/send.rs
 msgid "; {n} failed, {file} first: {why}"
 msgstr "；{n} 件失敗、最初は {file}：{why}"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} replaced"
+msgstr "；{n} 件を置き換えました"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} not replaced, {file} first: {why}"
+msgstr "；{n} 件は置き換えられず、最初は {file}：{why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

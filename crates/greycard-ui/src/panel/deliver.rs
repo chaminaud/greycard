@@ -2162,7 +2162,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         let noted = note.is_some() || !left_out.is_empty();
                         state.borrow_mut().work.export_one_line = Some((set.clone(), line, noted));
                     }
-                    crate::panel::send::written(&set, &path);
+                    crate::panel::send::written(&set, index, &path);
                     crate::panel::history::record_export(
                         &mut state.borrow_mut(),
                         app,
@@ -2810,6 +2810,7 @@ fn start_set_answered(
         }
         return None;
     }
+    let keys = sent_keys(&frames, &stems, settings.format);
     let outs = queue::named_as(
         &set_sources(&frames),
         &stems,
@@ -2897,7 +2898,25 @@ fn start_set_answered(
         Some(send) if st.window.batch => {
             tracing::warn!("a batch run sends nothing to {}", send.plugin.name());
         }
-        Some(send) => crate::panel::send::begin(&set, send),
+        Some(send) => {
+            // What the file itself says goes with it; a service with no
+            // place for a title gets it as the caption, where there is
+            // none and the sheet's Metadata lets the words out.
+            let says = set.settings.metadata != export::Metadata::None;
+            let shots = keys
+                .into_iter()
+                .zip(&frames)
+                .map(|(key, f)| crate::panel::send::Shot {
+                    key,
+                    title: f
+                        .said
+                        .title
+                        .clone()
+                        .filter(|_| says && f.said.caption.is_none()),
+                })
+                .collect();
+            crate::panel::send::begin(&set, send, shots);
+        }
         None => {}
     }
     WORKER.with(|w| {
@@ -2925,6 +2944,62 @@ pub(crate) struct Pending {
     pub(crate) send: Option<crate::panel::send::SendTo>,
 }
 
+/// Which export each of `frames` is, for the record of what was sent:
+/// its raw, its version, and the name the sheet gives it.
+fn sent_keys(
+    frames: &SetFrames,
+    stems: &[String],
+    format: export::Format,
+) -> Vec<greycard_publish::sent::Key> {
+    frames
+        .iter()
+        .zip(stems)
+        .map(
+            |((source, _, _, _, version), stem)| greycard_publish::sent::Key {
+                source: source.clone(),
+                version: version.as_ref().map(|v| v.id.clone()).unwrap_or_default(),
+                name: format!("{stem}.{}", format.extension()),
+            },
+        )
+        .collect()
+}
+
+/// Whether the set has frames its account sent to the same album
+/// before: the overwrite sheet then asks, before anything is written,
+/// whether the new versions take their places. Asked once a set; a
+/// queued set, which starts unattended, is not asked and keeps both.
+fn sent_asked(st: &State, app: &App, set: &mut Pending) -> bool {
+    let keys = sent_keys(&set.frames, &set.stems, set.settings.format);
+    let Some(send) = set.send.as_mut().filter(|s| !s.asked) else {
+        return false;
+    };
+    send.asked = true;
+    let there = crate::panel::send::sent_before(send, &keys);
+    // A batch run sends nothing, and has nobody to ask.
+    if there.is_empty() || st.window.batch {
+        return false;
+    }
+    let title = match there.as_slice() {
+        [one] => tr!(
+            "{name} was sent to {account} before",
+            name = one,
+            account = send.name
+        ),
+        _ => tr!(
+            "{n} file was sent to {account} before"
+                | "{n} files were sent to {account} before" % there.len(),
+            account = send.name
+        ),
+    };
+    let files: Vec<slint::SharedString> = there.iter().map(|n| n.as_str().into()).collect();
+    app.set_overwrite_title(title.into());
+    app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
+    app.set_overwrite_sent(true);
+    app.set_export_open(false);
+    app.set_overwrite_open(true);
+    true
+}
+
 /// `start_set`, unless the policy is Overwrite and some of the files
 /// the set would write are there, or the policy is OverwriteIfChanged
 /// and some of those are not the frame's own, as its records of the
@@ -2937,7 +3012,20 @@ pub(crate) struct Pending {
 /// file the desktop's chooser named was confirmed in the chooser. The
 /// set's stems are named once, so the question and the set take the
 /// same names.
-fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnExists) {
+fn start_or_ask(st: &mut State, app: &App, mut set: Pending, on_exists: export::OnExists) {
+    if sent_asked(st, app, &mut set) {
+        say_on_the_way(
+            st,
+            app,
+            tr!("{title}: replace?", title = app.get_overwrite_title()),
+        );
+        // One question at a time, as below.
+        st.work.export_choosing = true;
+        st.work.export_pending = Some(set);
+        st.work.export_pending_policy = on_exists;
+        st.work.export_pending_there = Vec::new();
+        return;
+    }
     if matches!(
         on_exists,
         export::OnExists::Overwrite | export::OnExists::OverwriteIfChanged
@@ -2973,6 +3061,7 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
                 .collect();
             app.set_overwrite_title(title.as_str().into());
             app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
+            app.set_overwrite_sent(false);
             app.set_export_open(false);
             app.set_overwrite_open(true);
             say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
@@ -3001,10 +3090,21 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
 fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
     app.set_overwrite_open(false);
     let there = std::mem::take(&mut st.work.export_pending_there);
-    let Some(p) = st.work.export_pending.take() else {
+    let sent = app.get_overwrite_sent();
+    app.set_overwrite_sent(false);
+    let Some(mut p) = st.work.export_pending.take() else {
         return;
     };
     let policy = st.work.export_pending_policy;
+    // The question was of what was sent before; the files on the disk
+    // may still have one of their own.
+    if sent && matches!(answer, 1 | 2) {
+        if let Some(send) = p.send.as_mut() {
+            send.replace = answer == 2;
+        }
+        start_or_ask(st, app, p, policy);
+        return;
+    }
     let (on_exists, beside, over) = match answer {
         1 if policy == export::OnExists::OverwriteIfChanged => (policy, there, Vec::new()),
         1 => (export::OnExists::Increment, Vec::new(), Vec::new()),

@@ -77,6 +77,9 @@ export component LibraryBar inherits Rectangle {
     in property <float> send-fraction;
     in property <bool> send-stopping;
     callback send-stop();
+    /// The last send's album as a link; empty for none.
+    in property <string> send-link;
+    callback send-link-open();
     callback focus-keys();
     in property <string> archive-text;
     in property <[string]> archive-choices;
@@ -221,6 +224,20 @@ export component LibraryBar inherits Rectangle {
                     TouchArea {
                         mouse-cursor: MouseCursor.pointer;
                         clicked => { root.sync-retry(); }
+                    }
+                }
+                if root.import-line == "" && !root.sending && root.send-link != "": grid-send-link := Text {
+                    accessible-role: button;
+                    accessible-action-default => { root.send-link-open(); }
+                    text: root.send-link;
+                    color: Theme.accent;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.send-link-open(); }
                     }
                 }
                 // The send going: its bar, its words, and Stop.

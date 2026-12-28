@@ -21,6 +21,7 @@ pub mod command;
 pub mod immich;
 pub mod multipart;
 pub mod run;
+pub mod sent;
 pub mod store;
 mod time;
 pub mod transport;
@@ -79,9 +80,51 @@ pub enum Destination {
     New { name: String },
 }
 
+/// A file to send, and what is known of it besides.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Item {
+    pub path: PathBuf,
+    /// Words for the service's description that the file does not hold
+    /// itself: a title, where there is no caption. None leaves the
+    /// description to what the file says.
+    pub description: Option<String>,
+    /// What this file takes the place of, once it is in. Only what the
+    /// user agreed to have replaced.
+    pub replaces: Option<Earlier>,
+}
+
+impl From<PathBuf> for Item {
+    fn from(path: PathBuf) -> Self {
+        Self {
+            path,
+            ..Self::default()
+        }
+    }
+}
+
+/// A file sent before: its id on the service, and its SHA-1, which
+/// together say that what has the id is still that file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Earlier {
+    pub id: String,
+    pub sha1: String,
+}
+
+/// A file that is on the service once a send is over, whether it went
+/// now or was there already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Went {
+    /// Its place among the items.
+    pub index: usize,
+    pub id: String,
+    pub sha1: String,
+}
+
 /// What a plugin says as it goes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
+    /// The files are read, and the server asked which it has.
+    Checking,
     /// File `index` of `total` is going.
     Sending {
         index: usize,
@@ -90,6 +133,8 @@ pub enum Step {
     },
     /// The files are in; they are being put in the album.
     Filing { album: String },
+    /// The versions sent before are giving way to the new.
+    Replacing,
 }
 
 /// What came of a send.
@@ -107,6 +152,17 @@ pub struct Report {
     pub made: bool,
     /// The send was stopped before every file had gone.
     pub canceled: bool,
+    /// Every file that is on the service now.
+    pub went: Vec<Went>,
+    /// How many took the place of a version sent before.
+    pub replaced: usize,
+    /// The files that went but did not take the place asked for, by
+    /// name, and why: both versions are there.
+    pub unreplaced: Vec<(String, String)>,
+    /// The album's id on the service.
+    pub album_id: Option<String>,
+    /// The album's page, for a browser.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -151,6 +207,11 @@ pub trait Plugin: Send + Sync {
     fn lists_targets(&self) -> bool {
         true
     }
+    /// Whether a file can take the place of one sent before
+    /// ([`Item::replaces`]).
+    fn replaces(&self) -> bool {
+        false
+    }
     /// What is missing from `config` before it can be used, as a
     /// sentence; none when nothing is.
     fn missing(&self, config: &Config) -> Option<String> {
@@ -171,7 +232,7 @@ pub trait Plugin: Send + Sync {
         &self,
         config: &Config,
         to: &Destination,
-        files: &[PathBuf],
+        files: &[Item],
         step: &mut dyn FnMut(Step),
         run: &Arc<Run>,
     ) -> Result<Report>;
@@ -233,6 +294,15 @@ pub fn report_line(plugin: &str, r: &Report) -> String {
         let (name, why) = &r.failed[0];
         line.push_str(&format!("; {} failed: {name}: {why}", r.failed.len()));
     }
+    if r.replaced > 0 {
+        line.push_str(&format!("; {} replaced", r.replaced));
+    }
+    if let Some((name, why)) = r.unreplaced.first() {
+        line.push_str(&format!(
+            "; {} not replaced: {name}: {why}",
+            r.unreplaced.len()
+        ));
+    }
     if r.canceled {
         line.push_str("; stopped");
     }
@@ -271,7 +341,7 @@ mod tests {
             failed: vec![("a.jpg".into(), "HTTP 500".into())],
             album: Some("Trip".into()),
             made: true,
-            canceled: false,
+            ..Report::default()
         };
         assert_eq!(
             report_line("Immich", &r),

@@ -3219,6 +3219,9 @@ export component App inherits Window {
     in-out property <bool> overwrite-open: false;
     in property <string> overwrite-title: "";
     in property <[string]> overwrite-files;
+    /// The files are ones sent to a service before, and the question
+    /// whether the new versions replace them there.
+    in-out property <bool> overwrite-sent: false;
     callback overwrite-answered(int);
     // The camera match's sheet, from the Look section: the scope, the
     // groups found in it, the run's progress and its results.
@@ -3284,6 +3287,9 @@ export component App inherits Window {
     in property <float> send-fraction: 0;
     in property <bool> send-stopping: false;
     callback send-stop();
+    /// The last send's album as a link ("Open Trip"), empty for none.
+    in property <string> send-link: "";
+    callback send-link-open();
     /// The window asked to close with a send going: the question, and
     /// its answer to stop the send and close.
     in-out property <bool> send-quit-asked: false;
@@ -6802,6 +6808,8 @@ export component App inherits Window {
                     send-fraction: root.send-fraction;
                     send-stopping: root.send-stopping;
                     send-stop => { root.send-stop(); }
+                    send-link: root.send-link;
+                    send-link-open => { root.send-link-open(); }
                     placeholder-status: root.preparing ? "" : root.placeholder-status;
                     canvas-choice <=> root.canvas-choice;
                     canvas-colors: root.canvas-colors;
@@ -8598,6 +8606,8 @@ export component App inherits Window {
         send-fraction: root.send-fraction;
         send-stopping: root.send-stopping;
         send-stop => { root.send-stop(); }
+        send-link: root.send-link;
+        send-link-open => { root.send-link-open(); }
         focus-keys => { keys.focus(); }
         archive-text: root.archive-header;
         archive-choices: root.archive-header-choices;
@@ -9724,9 +9734,11 @@ export component App inherits Window {
     if root.overwrite-open: OverwriteSheet {
         overwrite-title: root.overwrite-title;
         overwrite-files: root.overwrite-files;
+        sent: root.overwrite-sent;
         overwrite-answered(a) => {
             root.overwrite-answered(a);
-            keys.focus();
+            // One answer may bring the next question, which has the keys.
+            if (!root.overwrite-open) { keys.focus(); }
         }
     }
 

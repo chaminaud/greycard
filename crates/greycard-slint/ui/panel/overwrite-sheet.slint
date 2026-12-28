@@ -2,7 +2,8 @@
 // write over files that are there, names every one of them first.
 // Keep both (the next free name, as Increment writes) is the default
 // and Enter's; Overwrite is red, never the default and never Enter's:
-// only a click reaches it (the delete sheet's rule).
+// only a click reaches it (the delete sheet's rule). With `sent` it asks
+// the same of files sent to a service before: Replace is then the red one.
 
 import { Theme } from "../theme.slint";
 import { PanelButton, ScrollPane } from "../controls.slint";
@@ -12,7 +13,9 @@ export component OverwriteSheet inherits Rectangle {
     in property <string> overwrite-title;
     /// The files that are there, one a line, by their whole paths.
     in property <[string]> overwrite-files;
-    /// 0 no, 1 keep both, 2 overwrite.
+    /// The files are a service's, sent before, and not the disk's.
+    in property <bool> sent: false;
+    /// 0 no, 1 keep both, 2 overwrite or replace.
     callback overwrite-answered(int);
 
     background: #000000a0;
@@ -55,11 +58,14 @@ export component OverwriteSheet inherits Rectangle {
                     wrap: word-wrap;
                 }
                 Text {
-                    text: root.overwrite-files.length == 1
+                    text: root.sent
+                        ? @tr("Replace puts the new version in its place, in every album it is in, and the old one in the server's trash:")
+                        : root.overwrite-files.length == 1
                         ? @tr("Overwrite writes over this file:")
                         : @tr("Overwrite writes over each of these files:");
                     font-size: Theme.font-sm;
                     color: Theme.text-secondary;
+                    wrap: word-wrap;
                 }
                 // Every file, however many: a long list scrolls.
                 ScrollPane {
@@ -77,7 +83,9 @@ export component OverwriteSheet inherits Rectangle {
                     }
                 }
                 Text {
-                    text: @tr("Keep both writes each beside the one there, under the next free name.");
+                    text: root.sent
+                        ? @tr("Keep both sends the new version and leaves the old one where it is.")
+                        : @tr("Keep both writes each beside the one there, under the next free name.");
                     font-size: Theme.font-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
@@ -90,7 +98,8 @@ export component OverwriteSheet inherits Rectangle {
                         clicked => { root.overwrite-answered(0); }
                     }
                     DangerButton {
-                        text: @tr("Overwrite");
+                        // Files sent before: put the new versions in their place
+                        text: root.sent ? @tr("Replace") : @tr("Overwrite");
                         icon: @image-url("../icons/save.svg");
                         clicked => { root.overwrite-answered(2); }
                     }

@@ -3418,6 +3418,13 @@ msgctxt "zoom"
 msgid "Fill"
 msgstr "Füllen"
 
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid ""
+"Replace puts the new version in its place, in every album it is in, and the "
+"old one in the server's trash:"
+msgstr "Ersetzen setzt die neue Version an die Stelle der alten, in jedem ihrer Alben, und legt die alte in den Papierkorb des Servers:"
+
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over this file:"
 msgstr "Überschreiben ersetzt diese Datei:"
@@ -3425,6 +3432,11 @@ msgstr "Überschreiben ersetzt diese Datei:"
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Overwrite writes over each of these files:"
 msgstr "Überschreiben ersetzt jede dieser Dateien:"
+
+# draft
+#: crates/greycard-slint/ui/panel/overwrite-sheet.slint
+msgid "Keep both sends the new version and leaves the old one where it is."
+msgstr "Beide behalten sendet die neue Version und lässt die alte, wo sie ist."
 
 #: crates/greycard-slint/ui/panel/overwrite-sheet.slint
 msgid "Keep both writes each beside the one there, under the next free name."
@@ -8156,6 +8168,23 @@ msgid_plural "exporting {n} frames..."
 msgstr[0] "{n} Bild wird exportiert..."
 msgstr[1] "{n} Bilder werden exportiert..."
 
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} was sent to {account} before"
+msgstr "{name} wurde schon an {account} gesendet"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{n} file was sent to {account} before"
+msgid_plural "{n} files were sent to {account} before"
+msgstr[0] "{n} Datei wurde schon an {account} gesendet"
+msgstr[1] "{n} Dateien wurden schon an {account} gesendet"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{title}: replace?"
+msgstr "{title}: ersetzen?"
+
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already"
 msgstr "{name} ist schon da"
@@ -10637,6 +10666,26 @@ msgstr[1] "Verbunden: {n} Alben"
 msgid "not sent: the account {name} is gone"
 msgstr "Nicht gesendet: Das Konto {name} gibt es nicht mehr"
 
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking what is there..."
+msgstr "{account}: Prüfen, was schon da ist..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: checking..."
+msgstr "{account}: Prüfen..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing the old versions..."
+msgstr "{account}: Ersetzen der alten Versionen..."
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{account}: replacing..."
+msgstr "{account}: Ersetzen..."
+
 #: crates/greycard-ui/src/panel/send.rs
 msgid "{account}: filing into {album}..."
 msgstr "{account}: Einordnen in {album}..."
@@ -10662,6 +10711,16 @@ msgid " (+{n} set)"
 msgid_plural " (+{n} sets)"
 msgstr[0] " (+{n} Satz)"
 msgstr[1] " (+{n} Sätze)"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "Open {album}"
+msgstr "{album} öffnen"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "{album} is open in the browser"
+msgstr "{album} ist im Browser geöffnet"
 
 #: crates/greycard-ui/src/panel/send.rs
 msgid "stopping the send... the window closes once what went is filed"
@@ -10702,6 +10761,16 @@ msgstr " ({n} schon vorhanden)"
 #: crates/greycard-ui/src/panel/send.rs
 msgid "; {n} failed, {file} first: {why}"
 msgstr "; {n} fehlgeschlagen, zuerst {file}: {why}"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} replaced"
+msgstr "; {n} ersetzt"
+
+# draft
+#: crates/greycard-ui/src/panel/send.rs
+msgid "; {n} not replaced, {file} first: {why}"
+msgstr "; {n} nicht ersetzt, zuerst {file}: {why}"
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

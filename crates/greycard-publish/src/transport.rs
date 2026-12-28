@@ -26,6 +26,7 @@ pub enum Method {
     Get,
     Post,
     Put,
+    Delete,
 }
 
 /// The server's answer: its status, and its body as text.
@@ -108,11 +109,13 @@ impl Transport for Http {
                 }
                 r.call()
             }
-            Method::Post | Method::Put => {
-                let mut r = if method == Method::Post {
-                    self.agent.post(url)
-                } else {
-                    self.agent.put(url)
+            Method::Post | Method::Put | Method::Delete => {
+                let mut r = match method {
+                    Method::Post => self.agent.post(url),
+                    Method::Put => self.agent.put(url),
+                    // Immich names what to delete in the body, which
+                    // ureq sends with a DELETE only when told to.
+                    _ => self.agent.delete(url).force_send_body(),
                 };
                 for (k, v) in headers {
                     r = r.header(*k, *v);
@@ -183,5 +186,39 @@ impl Transport for Http {
                 .collect();
             http.call(method, &url, &headers, body)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// Immich reads what to delete from the body, which a DELETE does
+    /// not have by habit: it goes out on the wire, whole.
+    #[test]
+    fn a_delete_carries_its_body() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/assets", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !String::from_utf8_lossy(&got).contains("\"old\"") {
+                let n = socket.read(&mut buf).unwrap();
+                assert!(n > 0, "ended before its body");
+                got.extend_from_slice(&buf[..n]);
+            }
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        let body = Body::Json(serde_json::json!({ "ids": ["old"] }));
+        let answer = Http::default()
+            .call(Method::Delete, &url, &[], body)
+            .unwrap();
+        assert_eq!((answer.status, answer.body.as_str()), (204, ""));
+        assert!(server.join().unwrap().starts_with("DELETE /api/assets "));
     }
 }

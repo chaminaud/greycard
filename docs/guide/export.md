@@ -447,14 +447,38 @@ servers, or two commands, are two accounts.
   `http://nas.local:2283` or `https://photos.example.org`.
 - **API key**: made in Immich under **Account Settings > API Keys**.
   It needs at least `asset.upload`, `album.read`, `album.create` and
-  `albumAsset.create`.
+  `albumAsset.create`, and `asset.copy` and `asset.delete` to replace
+  a version sent before.
 
 **Connect** checks the two and lists your albums; the sheet does it by
 itself the first time it opens on the account. Under **Album**, pick
 one, **New album** and type its name, or **No album**. A new album
 whose name is already an album's goes into that one, so a second
-export under the same name joins the first. A file Immich already has
-is still put in the album, and not sent twice.
+export under the same name joins the first. greycard first asks Immich
+which of the files it has, by their checksums: those are put in the
+album and not sent again. One that is in Immich's trash is counted as
+failed; restore it there.
+
+Once the files are in an album, **Open** and its name on the status
+line opens the album in your browser. The link stays for two minutes,
+or until the next send.
+
+**A new version of a photo.** Export a frame again after an edit, to
+the album it was sent to before, and greycard asks before it writes
+anything:
+
+- **Replace** puts the new version in the old one's place: in all of
+  its albums and shared links, in its stack, and a favorite if it was
+  one. The old version then goes to Immich's trash. If the trash is
+  turned off on your server, Immich deletes it for good.
+- **Keep both** sends the new version and leaves the old one.
+- **Cancel** exports nothing.
+
+Only what greycard sent from this computer is ever replaced, and only
+if it is still there. Changes made in Immich to the old version's
+description, rating, or tags are not carried over. A frame counts as
+sent before while its raw stays where it was and the export's name is
+the same. A set in the export queue is not asked about: it keeps both.
 
 Immich reads what the file's **Metadata** choice wrote into it:
 
@@ -463,7 +487,8 @@ Immich reads what the file's **Metadata** choice wrote into it:
 | Rating | Rating |
 | Keywords | Tags. `Places/Seattle` is the tag Seattle under Places. |
 | Caption | Description |
-| Title, color label | Not shown: Immich has no field for them. |
+| Title | Description, when the photo has no caption. Immich has no field for a title. |
+| Color label | Not shown: Immich has no field for it. |
 
 To nest a tag, type the keyword with `/` between its levels
 ([Keywords, a title, and a place](culling.md#keywords-a-title-and-a-place)).

@@ -9,7 +9,7 @@
 //! them. The accounts themselves (a plugin, a name, a server, a key)
 //! are set up in a window of their own, over the sheet from its Config
 //! button, with + and - to add and remove them; they are kept in
-//! `plugins.json` beside the settings, written as they are typed, and
+//! `export-plugin/accounts.json` beside the settings, written as they are typed, and
 //! never go into the settings, a preset, the queue or the log.
 //!
 //! The fields are drawn from what the plugin says it needs, so a
@@ -26,8 +26,9 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use greycard_publish::sent::{Key, Sent};
 use greycard_publish::store::{Account, Accounts};
-use greycard_publish::{self as publish, Config, Destination, FieldKind, Plugin, Target};
+use greycard_publish::{self as publish, Config, Destination, FieldKind, Item, Plugin, Target};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::sheet::{NEW_ALBUM, Sheet};
@@ -43,6 +44,19 @@ pub(crate) struct SendTo {
     pub(crate) name: String,
     pub(crate) to: Destination,
     pub(crate) scratch: Option<PathBuf>,
+    /// The versions sent before give way to these: the user's answer
+    /// when asked, and no until then.
+    pub(crate) replace: bool,
+    /// Whether the user was asked.
+    pub(crate) asked: bool,
+}
+
+/// A frame of a set to be sent: which export it is, and its title when
+/// it has no caption to say.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Shot {
+    pub(crate) key: Key,
+    pub(crate) title: Option<String>,
 }
 
 impl std::fmt::Debug for SendTo {
@@ -56,7 +70,10 @@ impl std::fmt::Debug for SendTo {
 struct Going {
     set: Arc<queue::Set>,
     send: SendTo,
-    files: Vec<PathBuf>,
+    /// Every frame of the set, by its place in it.
+    shots: Vec<Shot>,
+    /// The files written, each with its frame's place.
+    files: Vec<(usize, PathBuf)>,
 }
 
 /// What the window holds of Send to. The window's thread alone.
@@ -66,6 +83,12 @@ struct Held {
     /// or a machine with no configuration directory.
     accounts: Accounts,
     file: Option<PathBuf>,
+    /// What was sent before, so a new version can take its place.
+    sent: Sent,
+    /// The page of the last send's album, and how many there have been:
+    /// the link is taken away a while after its own send alone.
+    link: Option<(String, String)>,
+    links: u64,
     /// The albums the last Connect listed, by account.
     albums: HashMap<String, Vec<Target>>,
     /// The accounts Connect has been asked of this run: the sheet
@@ -89,7 +112,7 @@ thread_local! {
     static HELD: RefCell<Held> = RefCell::new(Held::default());
     /// The sends a test's window would have started: no network in a test.
     #[cfg(test)]
-    pub(crate) static SENT: RefCell<Vec<(SendTo, Vec<PathBuf>)>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static SENT: RefCell<Vec<(SendTo, Vec<Item>)>> = const { RefCell::new(Vec::new()) };
     /// A test's sends kept going, so their card can be looked at.
     #[cfg(test)]
     static HOLD: RefCell<bool> = const { RefCell::new(false) };
@@ -172,6 +195,8 @@ pub(crate) fn send_of(s: &Sheet) -> Option<SendTo> {
         name: account.name,
         to,
         scratch: None,
+        replace: false,
+        asked: false,
     })
 }
 
@@ -218,6 +243,21 @@ fn missing(plugin: &dyn Plugin, config: &Config) -> Option<String> {
             .map(|f| tr!("{field} is empty", field = field_words(f.key, f.label)))
             .unwrap_or(said),
     )
+}
+
+/// The files of a set about to be exported, `keys`, that `send` has
+/// sent before to the same place, by name.
+pub(crate) fn sent_before(send: &SendTo, keys: &[Key]) -> Vec<String> {
+    if !send.plugin.replaces() {
+        return Vec::new();
+    }
+    HELD.with(|h| {
+        let h = h.borrow();
+        keys.iter()
+            .filter(|k| h.sent.earlier(&send.account, &send.to, k).is_some())
+            .map(|k| k.name.clone())
+            .collect()
+    })
 }
 
 /// A folder of its own for a set sent and not kept, in the system's
@@ -524,7 +564,9 @@ fn remove(app: &App) {
         h.accounts.remove(&account.id);
         h.albums.remove(&account.id);
         h.fetched.retain(|f| *f != account.id);
+        h.sent.forget(&account.id);
         keep(&h);
+        keep_sent(&h);
     });
     tracing::info!("send to: the account {} removed", account.id);
     if app.get_export_send() == account.id {
@@ -541,6 +583,15 @@ fn remove(app: &App) {
 fn keep(h: &Held) {
     if let Some(file) = &h.file
         && let Err(e) = publish::store::save(file, &h.accounts)
+    {
+        tracing::warn!("{}: {e}", file.display());
+    }
+}
+
+/// The record of what was sent written beside the accounts.
+fn keep_sent(h: &Held) {
+    if let Some(file) = h.file.as_deref().map(publish::sent::path_beside)
+        && let Err(e) = publish::sent::save(&file, &h.sent)
     {
         tracing::warn!("{}: {e}", file.display());
     }
@@ -630,19 +681,20 @@ fn listed(app: &App, id: &str, albums: publish::Result<Vec<Target>>) {
 
 /// A set started that has somewhere to go: noted, so its files are
 /// gathered and sent once it is done.
-pub(crate) fn begin(set: &Arc<queue::Set>, send: SendTo) {
+pub(crate) fn begin(set: &Arc<queue::Set>, send: SendTo, shots: Vec<Shot>) {
     tracing::info!("the set {} will be sent to {}", set.place(), send.account);
     HELD.with(|h| {
         h.borrow_mut().going.push(Going {
             set: set.clone(),
             send,
+            shots,
             files: Vec::new(),
         })
     });
 }
 
-/// A file of `set` written.
-pub(crate) fn written(set: &Arc<queue::Set>, path: &std::path::Path) {
+/// The file of `set`'s frame `index` written.
+pub(crate) fn written(set: &Arc<queue::Set>, index: usize, path: &Path) {
     HELD.with(|h| {
         if let Some(g) = h
             .borrow_mut()
@@ -650,7 +702,7 @@ pub(crate) fn written(set: &Arc<queue::Set>, path: &std::path::Path) {
             .iter_mut()
             .find(|g| Arc::ptr_eq(&g.set, set))
         {
-            g.files.push(path.to_path_buf());
+            g.files.push((index, path.to_path_buf()));
         }
     });
 }
@@ -693,14 +745,44 @@ pub(crate) fn set_done(app: &App, set: &Arc<queue::Set>, tally: &queue::Tally) {
         return;
     };
     tracing::info!("sending {} to {name}", queue::frames(going.files.len()));
+    let (keys, files) = items(&going);
     enqueue(
         app,
         Job {
             send: going.send,
             config: account.config,
-            files: going.files,
+            files,
+            keys,
         },
     );
+}
+
+/// The files of a set as they are sent, and which export each is.
+fn items(going: &Going) -> (Vec<Key>, Vec<Item>) {
+    HELD.with(|h| {
+        let h = h.borrow();
+        going
+            .files
+            .iter()
+            .map(|(index, path)| {
+                let shot = going.shots.get(*index).cloned().unwrap_or_default();
+                let replaces = going
+                    .send
+                    .replace
+                    .then(|| {
+                        h.sent
+                            .earlier(&going.send.account, &going.send.to, &shot.key)
+                    })
+                    .flatten();
+                let item = Item {
+                    path: path.clone(),
+                    description: shot.title,
+                    replaces,
+                };
+                (shot.key, item)
+            })
+            .unzip()
+    })
 }
 
 /// A send waiting its turn: sends go one at a time, in the order their
@@ -708,7 +790,9 @@ pub(crate) fn set_done(app: &App, set: &Arc<queue::Set>, tally: &queue::Tally) {
 struct Job {
     send: SendTo,
     config: Config,
-    files: Vec<PathBuf>,
+    files: Vec<Item>,
+    /// Which export each file is, for the record of what was sent.
+    keys: Vec<Key>,
 }
 
 /// The send going now, as its card shows it.
@@ -720,11 +804,25 @@ struct Current {
     /// The file going now, by its place and name.
     index: usize,
     file: String,
-    /// The album being filed into, once the files have gone.
-    filing: Option<String>,
+    /// What it does besides sending a file, if it does.
+    doing: Doing,
     /// When it began, for the log's line as it ends.
     started: std::time::Instant,
 }
+
+/// What a send is at.
+enum Doing {
+    /// Asking the server which files it has.
+    Checking,
+    Sending,
+    /// Filing into the album of that name, the files gone.
+    Filing(String),
+    /// Taking the old versions away.
+    Replacing,
+}
+
+/// How long the link to a send's album stays when it is not used.
+const LINK_STAYS: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// When the window was asked to close with a send going: how long it
 /// waits for the send to stop and file what went before it closes
@@ -765,7 +863,7 @@ fn start_next(app: &App) {
     let sizes: Vec<u64> = job
         .files
         .iter()
-        .map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))
+        .map(|f| std::fs::metadata(&f.path).map(|m| m.len()).unwrap_or(0))
         .collect();
     tracing::info!(
         "send to: {} ({}) starts: {}, {}, to {}",
@@ -789,9 +887,9 @@ fn start_next(app: &App) {
             file: job
                 .files
                 .first()
-                .map(|f| publish_name(f))
+                .map(|f| publish_name(&f.path))
                 .unwrap_or_default(),
-            filing: None,
+            doing: Doing::Sending,
             started: std::time::Instant::now(),
         });
         if h.ticker.is_none() {
@@ -809,6 +907,7 @@ fn start_next(app: &App) {
             h.ticker = Some(timer);
         }
     });
+    show_link(app, None);
     app.set_send_running(true);
     app.set_send_stopping(false);
     refresh(app);
@@ -859,15 +958,23 @@ fn refresh(app: &App) {
         // The body holds the form's head and tail besides the file:
         // never more than the file is counted.
         let read = c.run.read().min(size);
-        let fraction = if c.filing.is_some() {
+        let fraction = if matches!(c.doing, Doing::Filing(_) | Doing::Replacing) {
             1.0
         } else if total > 0 {
             (before + read) as f32 / total as f32
         } else {
             c.index as f32 / n as f32
         };
-        let (mut long, short) = match &c.filing {
-            Some(album) => (
+        let (mut long, short) = match &c.doing {
+            Doing::Checking => (
+                tr!("{account}: checking what is there...", account = c.name),
+                tr!("{account}: checking...", account = c.name),
+            ),
+            Doing::Replacing => (
+                tr!("{account}: replacing the old versions...", account = c.name),
+                tr!("{account}: replacing...", account = c.name),
+            ),
+            Doing::Filing(album) => (
                 tr!(
                     "{account}: filing into {album}...",
                     account = c.name,
@@ -875,7 +982,7 @@ fn refresh(app: &App) {
                 ),
                 tr!("{account}: filing...", account = c.name),
             ),
-            None => (
+            Doing::Sending => (
                 if read > 0 {
                     tr!(
                         "{account}: {i}/{n} {file}, {part}",
@@ -921,11 +1028,14 @@ fn stepped(app: &App, step: publish::Step) {
     HELD.with(|h| {
         if let Some(c) = h.borrow_mut().current.as_mut() {
             match step {
+                publish::Step::Checking => c.doing = Doing::Checking,
+                publish::Step::Replacing => c.doing = Doing::Replacing,
                 publish::Step::Sending { index, name, .. } => {
+                    c.doing = Doing::Sending;
                     c.index = index;
                     c.file = name;
                 }
-                publish::Step::Filing { album } => c.filing = Some(album),
+                publish::Step::Filing { album } => c.doing = Doing::Filing(album),
             }
         }
     });
@@ -963,6 +1073,69 @@ fn finished(app: &App, line: String, failed: bool) {
         return;
     }
     start_next(app);
+}
+
+/// What a send came to: noted, so a later version can take its files'
+/// places, and its album offered as a link.
+pub(crate) fn noted(app: &App, account: &str, keys: &[Key], report: &publish::Report) {
+    if !report.went.is_empty() {
+        HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            // An account taken out while it sent has no record to keep.
+            if h.accounts.get(account).is_some() {
+                h.sent.note(account, keys, report);
+                keep_sent(&h);
+            }
+        });
+    }
+    show_link(app, report.album.clone().zip(report.link.clone()));
+}
+
+/// The link to an album, its name and its page, on the status line
+/// until it is used, the next send starts, or [`LINK_STAYS`] is up.
+fn show_link(app: &App, link: Option<(String, String)>) {
+    // On the status line once files are sent: opens the album's page in the browser
+    let words = link
+        .as_ref()
+        .map(|(album, _)| tr!("Open {album}", album = album))
+        .unwrap_or_default();
+    app.set_send_link(words.into());
+    let there = link.is_some();
+    let turn = HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        h.link = link;
+        h.links += 1;
+        h.links
+    });
+    if there {
+        let weak = app.as_weak();
+        slint::Timer::single_shot(LINK_STAYS, move || {
+            if let Some(app) = weak.upgrade()
+                && HELD.with(|h| h.borrow().links) == turn
+            {
+                show_link(&app, None);
+            }
+        });
+    }
+}
+
+/// The link clicked: the album in the browser.
+fn open_link(app: &App) {
+    let Some((album, url)) = HELD.with(|h| h.borrow().link.clone()) else {
+        return;
+    };
+    show_link(app, None);
+    tracing::info!("send to: opening {url}");
+    app.set_status(tr!("{album} is open in the browser", album = album).into());
+    // As the report's form: never from a test.
+    if cfg!(test) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Err(e) = crate::web::open_url(&url) {
+            tracing::warn!("send to: no browser would open {url}: {e}");
+        }
+    });
 }
 
 /// The jobs in line dropped, their scratch folders with them.
@@ -1054,11 +1227,13 @@ fn launch(app: &App, job: Job, run: Arc<publish::Run>) {
             send,
             config,
             files,
+            keys,
         } = job;
         let name = send.name.as_str();
         let mut step = |s: publish::Step| {
             let _ = weak.upgrade_in_event_loop(move |app| stepped(&app, s));
         };
+        let mut came_to = None;
         let (line, failed) = match send.plugin.send(&config, &send.to, &files, &mut step, &run) {
             Ok(report) => {
                 for (file, why) in &report.failed {
@@ -1066,7 +1241,11 @@ fn launch(app: &App, job: Job, run: Arc<publish::Run>) {
                 }
                 let line = report_line(name, &report);
                 tracing::info!("{line}");
-                let failed = !report.failed.is_empty();
+                for (file, why) in &report.unreplaced {
+                    tracing::warn!("{name}: {file} not replaced: {why}");
+                }
+                let failed = !report.failed.is_empty() || !report.unreplaced.is_empty();
+                came_to = Some(report);
                 (line, failed)
             }
             Err(e) => {
@@ -1080,7 +1259,12 @@ fn launch(app: &App, job: Job, run: Arc<publish::Run>) {
         if let Some(dir) = &send.scratch {
             discard(dir);
         }
-        let _ = ended.upgrade_in_event_loop(move |app| finished(&app, line, failed));
+        let _ = ended.upgrade_in_event_loop(move |app| {
+            finished(&app, line, failed);
+            if let Some(report) = came_to {
+                noted(&app, &send.account, &keys, &report);
+            }
+        });
     };
     if let Err(e) = std::thread::Builder::new().name("send".into()).spawn(work) {
         tracing::error!("send to: no thread to send on: {e}");
@@ -1092,7 +1276,7 @@ fn launch(app: &App, job: Job, run: Arc<publish::Run>) {
 /// once, unless the test holds it going (`HOLD`) to look at the card.
 #[cfg(test)]
 fn launch(app: &App, job: Job, _run: Arc<publish::Run>) {
-    let _ = &job.config;
+    let _ = (&job.config, &job.keys);
     if let Some(dir) = &job.send.scratch {
         discard(dir);
     }
@@ -1134,6 +1318,17 @@ pub(crate) fn report_line(plugin: &str, r: &publish::Report) -> String {
             why = why
         ));
     }
+    if r.replaced > 0 {
+        line.push_str(&tr!("; {n} replaced", n = r.replaced));
+    }
+    if let Some((file, why)) = r.unreplaced.first() {
+        line.push_str(&tr!(
+            "; {n} not replaced, {file} first: {why}",
+            n = r.unreplaced.len(),
+            file = file,
+            why = why
+        ));
+    }
     line
 }
 
@@ -1146,6 +1341,10 @@ pub(crate) fn install(app: &App) {
         h.accounts = file
             .as_deref()
             .map(publish::store::load)
+            .unwrap_or_default();
+        h.sent = file
+            .as_deref()
+            .map(|f| publish::sent::load(&publish::sent::path_beside(f)))
             .unwrap_or_default();
         h.file = file;
     });
@@ -1168,6 +1367,7 @@ pub(crate) fn install(app: &App) {
     on!(on_send_field_edited, |app, i, t| field_edited(&app, i, &t));
     on!(on_send_account_add, |app, i| add(&app, i));
     on!(on_send_account_remove, |app| remove(&app));
+    on!(on_send_link_open, |app| open_link(&app));
     on!(on_send_stop, |app| stop(&app));
     on!(on_send_quit_confirmed, |app| quit_confirmed(&app));
     on!(on_send_connect, |app| {
@@ -1305,6 +1505,31 @@ mod tests {
         assert_eq!(crate::testing::count_id(&app, "App::send-alert-close"), 0);
     }
 
+    /// A send into an album leaves a link to it, which goes once used,
+    /// or as the next send starts.
+    #[test]
+    fn a_sent_album_is_a_link_until_used() {
+        let app = crate::testing::window(1);
+        install(&app);
+        let report = publish::Report {
+            album: Some("Trip".into()),
+            link: Some("http://nas:2283/albums/alb".into()),
+            ..publish::Report::default()
+        };
+        noted(&app, "immich", &[], &report);
+        assert_eq!(app.get_send_link(), "Open Trip");
+        crate::testing::click_id(&app, "Viewport::send-link-text");
+        assert_eq!(app.get_send_link(), "");
+        assert_eq!(app.get_status(), "Trip is open in the browser");
+        noted(&app, "immich", &[], &report);
+        let dir = crate::testing::scratch_dir("send-link");
+        std::fs::create_dir_all(&dir).unwrap();
+        enqueue(&app, two_jobs(&dir).0);
+        assert_eq!(app.get_send_link(), "");
+        hold(Accounts::default());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// Two jobs for a command account, of two files each: their sizes
     /// read from a scratch folder.
     fn two_jobs(dir: &Path) -> (Job, Job) {
@@ -1329,9 +1554,10 @@ mod tests {
                 .map(|n| {
                     let p = dir.join(n);
                     std::fs::write(&p, vec![0u8; 3 * 1024 * 1024]).unwrap();
-                    p
+                    p.into()
                 })
                 .collect(),
+            keys: Vec::new(),
         };
         (job(["a.jpg", "b.jpg"]), job(["c.jpg", "d.jpg"]))
     }
@@ -1444,12 +1670,15 @@ mod tests {
             album: Some("Trip".into()),
             made: true,
             failed: vec![("a.jpg".into(), "HTTP 500".into())],
-            canceled: false,
+            replaced: 1,
+            unreplaced: vec![("b.jpg".into(), "HTTP 400".into())],
+            ..publish::Report::default()
         };
         assert_eq!(
             report_line("Immich", &r),
             "3 files sent to Immich, into the new album Trip (1 there already); \
-             1 failed, a.jpg first: HTTP 500"
+             1 failed, a.jpg first: HTTP 500; 1 replaced; \
+             1 not replaced, b.jpg first: HTTP 400"
         );
     }
 }
@@ -1552,6 +1781,26 @@ mod shots_tmp {
         app.set_grid_open(true);
         save(&app, &format!("{out}/6b-send-status-grid.png"));
         app.set_grid_open(false);
+        // 6c: over, with its album as a link, in both views.
+        app.set_send_running(false);
+        app.set_status("12 files sent to Immich (home NAS), into Iceland 2026; 2 replaced".into());
+        app.set_send_link("Open Iceland 2026".into());
+        save(&app, &format!("{out}/6c-send-link.png"));
+        app.set_grid_open(true);
+        save(&app, &format!("{out}/6d-send-link-grid.png"));
+        app.set_grid_open(false);
+        // 8: files sent before, asked about.
+        app.set_overwrite_title("2 files were sent to Immich (home NAS) before".into());
+        app.set_overwrite_files(ModelRc::new(VecModel::from(vec![
+            slint::SharedString::from("IMG_0001.jpg"),
+            "IMG_0002.jpg".into(),
+        ])));
+        app.set_overwrite_sent(true);
+        app.set_overwrite_open(true);
+        save(&app, &format!("{out}/8-replace.png"));
+        app.set_overwrite_open(false);
+        app.set_send_link("".into());
+        app.set_send_running(true);
         // 7: the window closing with it going.
         app.set_send_quit_asked(true);
         save(&app, &format!("{out}/7-send-close.png"));

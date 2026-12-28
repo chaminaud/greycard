@@ -6571,7 +6571,7 @@ fn a_set_sent_on_goes_once_it_is_done() {
             name: "Trip".into()
         }
     );
-    assert_eq!(sent[0].1, vec![path]);
+    assert_eq!(sent[0].1, vec![path.into()]);
 
     // Stopped: what was written stays here.
     app.invoke_export();
@@ -6618,7 +6618,7 @@ fn a_set_sent_on_goes_once_it_is_done() {
     deliver(&app, Outcome::SetDone { set, tally });
     let sent = SENT.with(|s| std::mem::take(&mut *s.borrow_mut()));
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].1, vec![written]);
+    assert_eq!(sent[0].1, vec![written.into()]);
     assert!(!scratch.exists(), "the scratch folder goes once sent");
 
     // The account's -: the sheet sends nowhere.
@@ -6626,5 +6626,134 @@ fn a_set_sent_on_goes_once_it_is_done() {
     assert_eq!(app.get_export_send(), "");
     assert_eq!(app.get_send_account_index(), 0);
     assert_eq!(app.get_send_fields().row_count(), 0);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A frame sent to an album before asks, before anything is written,
+/// whether its new version takes the old one's place there: no exports
+/// nothing, Keep both sends it beside, Replace says what it replaces.
+/// The disk's own question, where there is one, comes after. A title
+/// with no caption goes as the description.
+#[test]
+fn a_frame_sent_before_asks_whether_to_replace_it() {
+    use crate::panel::send::{SENT, noted};
+    use greycard_publish::sent::Key;
+    use greycard_publish::{Earlier, Item, Report, Went};
+    let app = crate::testing::window(1);
+    let dir = crate::testing::scratch_dir("export-resend");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    let source = state.borrow().files[0].clone();
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(dir.to_path_buf());
+        st.sidecars[0].meta.title = "Salt".into();
+    }
+    SENT.with(|s| s.borrow_mut().clear());
+    app.invoke_send_config_opened();
+    app.invoke_send_account_add(0);
+    app.invoke_send_field_edited(0, "http://nas:2283".into());
+    app.invoke_send_field_edited(1, "KEY".into());
+    app.invoke_send_album_chosen(1);
+    app.set_export_send_album_name("Trip".into());
+
+    // The set going written and done: the one item it sends.
+    let path = dir.join("IMG_0000.jpg");
+    let sent = || -> Item {
+        let set = state.borrow().work.exporting.clone().expect("the set");
+        deliver(
+            &app,
+            Outcome::SetFrameDone {
+                set: set.clone(),
+                index: 0,
+                source: source.clone(),
+                edit: Edit::default(),
+                version: None,
+                done: queue::Done::Exported {
+                    path: path.clone(),
+                    seconds: 1.0,
+                    note: None,
+                    left_out: Vec::new(),
+                    proof: Default::default(),
+                },
+            },
+        );
+        let tally = queue::Tally {
+            exported: 1,
+            ..queue::Tally::default()
+        };
+        deliver(&app, Outcome::SetDone { set, tally });
+        let mut sent = SENT.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        assert_eq!(sent.len(), 1);
+        sent.remove(0).1.remove(0)
+    };
+
+    // Never sent: no question.
+    app.invoke_export();
+    assert!(!app.get_overwrite_open());
+    let first = sent();
+    assert_eq!(first.description.as_deref(), Some("Salt"));
+    assert_eq!(first.replaces, None);
+
+    let key = Key {
+        source: source.clone(),
+        version: String::new(),
+        name: "IMG_0000.jpg".into(),
+    };
+    let report = Report {
+        went: vec![Went {
+            index: 0,
+            id: "x1".into(),
+            sha1: "s1".into(),
+        }],
+        album: Some("Trip".into()),
+        album_id: Some("alb".into()),
+        ..Report::default()
+    };
+    noted(&app, "immich", &[key], &report);
+    let ask = || {
+        app.invoke_export();
+        assert!(app.get_overwrite_open() && app.get_overwrite_sent());
+        assert_eq!(
+            app.get_overwrite_title(),
+            "IMG_0000.jpg was sent to Immich before"
+        );
+        assert!(state.borrow().work.exporting.is_none(), "nothing yet");
+    };
+    // No.
+    ask();
+    app.invoke_overwrite_answered(0);
+    assert!(!app.get_overwrite_open());
+    assert!(state.borrow().work.exporting.is_none() && !state.borrow().work.export_choosing);
+    // Keep both; the caption, when there is one, is the file's to say.
+    state.borrow_mut().sidecars[0].meta.caption = "By the sea".into();
+    ask();
+    app.invoke_overwrite_answered(1);
+    let both = sent();
+    assert_eq!((both.replaces, both.description), (None, None));
+    // Replace, with the file on the disk to be asked about after.
+    std::fs::write(&path, b"jpeg").unwrap();
+    app.set_export_on_exists("Overwrite".into());
+    ask();
+    app.invoke_overwrite_answered(2);
+    assert!(app.get_overwrite_open() && !app.get_overwrite_sent());
+    assert!(state.borrow().work.exporting.is_none());
+    app.invoke_overwrite_answered(2);
+    assert!(!app.get_overwrite_open());
+    assert_eq!(
+        sent().replaces,
+        Some(Earlier {
+            id: "x1".into(),
+            sha1: "s1".into()
+        })
+    );
+    // Another album has none of it.
+    app.set_export_on_exists("Increment".into());
+    app.set_export_send_album_name("Other".into());
+    app.invoke_export();
+    assert!(!app.get_overwrite_open());
+    sent();
+    app.invoke_send_account_remove();
     crate::testing::remove_dir_retry(&dir);
 }

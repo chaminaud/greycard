@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Config, Destination, Error, Field, FieldKind, Plugin, Report, Result, Run, Step, Target,
+    Config, Destination, Error, Field, FieldKind, Item, Plugin, Report, Result, Run, Step, Target,
     name_of,
 };
 
@@ -92,14 +92,15 @@ impl Plugin for Command {
         &self,
         config: &Config,
         _to: &Destination,
-        files: &[PathBuf],
+        files: &[Item],
         step: &mut dyn FnMut(Step),
         progress: &Arc<Run>,
     ) -> Result<Report> {
         let words = words_of(config)?;
         let limit = timeout_of(config)?;
         let mut report = Report::default();
-        for (index, file) in files.iter().enumerate() {
+        for (index, item) in files.iter().enumerate() {
+            let file = item.path.as_path();
             if progress.stopped() {
                 report.canceled = true;
                 break;
@@ -483,7 +484,7 @@ mod tests {
         use super::*;
 
         /// A script in a scratch folder, and three files beside it.
-        fn scratch(name: &str, script: &str) -> (PathBuf, PathBuf, Vec<PathBuf>) {
+        fn scratch(name: &str, script: &str) -> (PathBuf, PathBuf, Vec<Item>) {
             let dir = std::env::temp_dir().join(format!(
                 "greycard-publish-command-{name}-{}",
                 std::process::id()
@@ -499,7 +500,7 @@ mod tests {
                 .map(|n| {
                     let p = dir.join(n);
                     std::fs::write(&p, n).unwrap();
-                    p
+                    p.into()
                 })
                 .collect();
             (dir, sh, files)
@@ -525,7 +526,7 @@ mod tests {
             assert!(report.failed.is_empty());
             assert_eq!(steps.len(), 3);
             let ran = std::fs::read_to_string(&log).unwrap();
-            let want: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+            let want: Vec<String> = files.iter().map(|f| f.path.display().to_string()).collect();
             assert_eq!(ran.lines().collect::<Vec<_>>(), want);
             greycard_core::testing::remove_dir_retry(&dir);
         }

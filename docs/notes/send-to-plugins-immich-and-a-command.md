@@ -116,7 +116,12 @@ that no longer answers the filing), it closes anyway.
 **What an Immich send does.** An album by name is looked up first, so
 a second set under one name joins the first's album rather than make
 another, and a wrong key or address fails before any file goes. The
-files go one at a time, streamed from the disk (a 16-bit TIFF can be
+files are then hashed and the server asked which it has
+(`POST /api/assets/bulk-upload-check`, SHA-1), so what it has is filed
+without its bytes going again: before, the whole file went only to be
+answered "duplicate". One it has in its trash is a failure that says
+so, since no album would show it. A server that refuses the question
+is sent every file, as before. The files go one at a time, streamed from the disk (a 16-bit TIFF can be
 hundreds of megabytes). A file Immich already has by its content comes
 back as a duplicate with its id and is still filed, so a set sent
 twice duplicates nothing. A file refused is counted and the rest go
@@ -124,15 +129,58 @@ on; a server that cannot be reached (15 s to connect, five minutes for
 an answer), a connection that stalls, or a key refused (401, 403)
 stops the send, filing what went, rather than wait on the server once
 a file. A file stopped in the middle is counted neither sent nor
-failed: whether the server kept it is unknown. The files are filed into the album, or the album made with them,
-at the end. The client uses four endpoints stable across Immich's 1.x
-and 2.x (`GET /api/albums`, `POST /api/assets`, `POST /api/albums`,
-`PUT /api/albums/{id}/assets`), each behind a `Transport` trait so the
+failed: whether the server kept it is unknown. The files are filed
+into the album, or the album made with them, at the end. Beside the
+check, the client uses four endpoints stable across Immich's 1.x and
+2.x (`GET /api/albums`, `POST /api/assets`, `POST /api/albums`,
+`PUT /api/albums/{id}/assets`), and two only to replace, each behind a `Transport` trait so the
 tests answer for the server, request by request.
 
-**What Immich reads of the file.** Nothing beside the file is sent:
-the upload's form has no rating, tag or description, since Immich
-takes them from the XMP the export wrote. §195 left open which fields
+**A new version in the old one's place.** What was sent is kept in
+`sent.json` beside the accounts, as private as they are: the account,
+the album, the raw, its version, the export's name, and the id and
+SHA-1 of what went. A frame found there is asked about on Export,
+before anything is written, in the overwrite question's own sheet;
+Keep both is Enter's and Replace only a click's. Asked there and not
+as the send begins, it never comes up over an edit; the queue, which
+starts unattended, does not ask and keeps both.
+
+The record is why nothing else is ever put up for replacing. A search
+of the album by file name needs no record and would work across
+machines, but finds another camera's `IMG_0001.jpg` too, and what is
+replaced goes to the trash. The price is that a raw moved or renamed,
+or sent from another machine, is a new photo.
+
+Replacing is the new file sent and filed, then
+`PUT /api/assets/copy` from the old (albums, shared links, stack,
+favorite; not the sidecar, whose words are the old version's), then
+`DELETE /api/assets` without `force`, which is Immich's trash. The old
+one goes only after the copy is answered well, and only if the check
+says its SHA-1 is still under the id we were given and not in the
+trash. A copy or a deletion refused (a key without `asset.copy` or
+`asset.delete`, an Immich without the copy) leaves both versions, and
+says so in the warning. An export that comes out the same byte for
+byte replaces nothing.
+
+**The link.** An album filed into is a link on the status line,
+`{server}/albums/{id}` under the address the user typed. It goes when
+used, when the next send starts, or after two minutes, so the Loupe's
+plate does not stay up for it.
+
+**The title.** Immich has no title, so a title with no caption goes as
+the description, unless the sheet's Metadata is None. It goes in a
+small XMP sidecar in the upload's form: Immich reads that over the
+file's own words. Writing it into the file would change the copy kept
+in the folder, and `PUT /api/assets/{id}` after the upload would need
+one more permission and race Immich's own reading of the file. A file
+Immich has already keeps the description it has there.
+
+None of this has met a live server yet: the tests answer for one, from
+the sources and the API description of Immich 3.4.3.
+
+**What Immich reads of the file.** But for that title, nothing beside
+the file is sent: the upload's form has no rating, tag or description,
+since Immich takes them from the XMP the export wrote. §195 left open which fields
 land; Christian Heussy ran that check (discussion 292; Immich 3.4.3,
 greycard 0.15.0) on raws with sidecars and on exported JPEGs, in an
 external library and uploaded through `POST /assets`, all three alike.
