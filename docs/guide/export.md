@@ -456,6 +456,25 @@ whose name is already an album's goes into that one, so a second
 export under the same name joins the first. A file Immich already has
 is still put in the album, and not sent twice.
 
+Immich reads what the file's **Metadata** choice wrote into it:
+
+| In greycard | In Immich |
+| --- | --- |
+| Rating | Rating |
+| Keywords | Tags. `Places/Seattle` is the tag Seattle under Places. |
+| Caption | Description |
+| Title, color label | Not shown: Immich has no field for them. |
+
+To nest a tag, type the keyword with `/` between its levels
+([Keywords, a title, and a place](culling.md#keywords-a-title-and-a-place)).
+A `|` is part of the word: `Places|Seattle` is one tag.
+
+What you change in Immich on a file sent this way stays in Immich. If
+Immich also reads your raws' folder as an external library, it writes
+its changes into the XMP sidecars there. A rating changed in Immich
+then shows in greycard once the folder is indexed again. A tag added
+in Immich does not.
+
 **Command.** Type the program and its arguments, as you would in a
 terminal: greycard runs it once for each file written. In it,
 `{file}` is the file's full path, `{name}` its name, and `{folder}`
@@ -500,6 +519,7 @@ Closing greycard while a send is going asks first: **Keep sending**,
 or **Stop and close**, which puts what already went into its album
 and then closes.
 
+## Edit in another app
 
 To finish a frame in another editor, add its app once with **Add...**
 under **Settings > Export > Edit in**: an application on a

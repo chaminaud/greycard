@@ -130,6 +130,30 @@ and 2.x (`GET /api/albums`, `POST /api/assets`, `POST /api/albums`,
 `PUT /api/albums/{id}/assets`), each behind a `Transport` trait so the
 tests answer for the server, request by request.
 
+**What Immich reads of the file.** Nothing beside the file is sent:
+the upload's form has no rating, tag or description, since Immich
+takes them from the XMP the export wrote. §195 left open which fields
+land; Christian Heussy ran that check (discussion 292; Immich 3.4.3,
+greycard 0.15.0) on raws with sidecars and on exported JPEGs, in an
+external library and uploaded through `POST /assets`, all three alike.
+`xmp:Rating` is the rating, `dc:subject` the tags, `dc:description`
+the description; `dc:title` and `xmp:Label` have no field there.
+Keyword levels (§973) nest: with `lr:hierarchicalSubject` in the file
+Immich takes the tags from it, and no flat copy of a level appears
+beside them. That second run was through an external library, by
+sidecar and by embedded XMP; nesting after an upload was not run
+separately. So the plugin needs no tag calls, and no `tag.*`
+permission on the key.
+
+**What comes back.** Nothing, from a file sent. Under an external
+library Immich writes its edits into the sidecar: it changes
+`xmp:Rating` and `dc:description`, adds `tiff:ImageDescription`, and
+keeps `dc:title`, `xmp:Label`, `greycard:Flag` and `dc:subject`. A
+rating so changed shows after `greycard library index`. A tag added in
+Immich goes to `digiKam:TagsList` alone, and by §973's rule a path
+whose leaf `dc:subject` lacks, from a writer other than Adobe's, was
+removed; so the tag stays in Immich. That is left as it is here.
+
 **What a command does.** The line is split into words by greycard,
 never by a shell, so a file's name is one argument whatever it holds
 and nothing in it runs. Single quotes keep a word as typed; in double
